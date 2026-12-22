@@ -75,6 +75,10 @@ type source struct {
 type Node struct {
 	node *sitter.Node
 	*source
+	// up is the node this one was reached from, nil at the root. Every node is
+	// reached from the root, so it stands in for tree-sitter's parent lookup, which
+	// descends from the root on each call. It never changes once set.
+	up *Node
 }
 
 // Parse parses Nix source into a syntax tree with a background context, so the
@@ -213,17 +217,7 @@ func missingAnonymousTokens(node Node) []Node {
 
 // rawChildren returns all children of node, named and anonymous alike.
 func rawChildren(node Node) []Node {
-	if node.node == nil {
-		return nil
-	}
-	node.nav.Lock()
-	count := int(node.node.ChildCount())
-	children := make([]Node, 0, count)
-	for i := 0; i < count; i++ {
-		children = append(children, wrapNode(node.node.Child(i), node.source))
-	}
-	node.nav.Unlock()
-	return children
+	return node.children(false)
 }
 
 // dropShadowedGenerics removes generic (unclassified) syntax-error diagnostics
@@ -539,7 +533,11 @@ func (n Node) ChildByFieldName(name string) Node {
 	n.nav.Lock()
 	child := n.node.ChildByFieldName(name)
 	n.nav.Unlock()
-	return wrapNode(child, n.source)
+	if child == nil {
+		return wrapNode(nil, n.source)
+	}
+	up := n
+	return Node{node: child, source: n.source, up: &up}
 }
 
 // NamedChildren returns this node's named children without comments, which the
@@ -554,29 +552,76 @@ func (n Node) NamedChildren() []Node {
 // NamedChildrenWithComments returns this node's named children including
 // comments, for code that must tell whether a position is inside one.
 func (n Node) NamedChildrenWithComments() []Node {
+	return n.children(true)
+}
+
+// maxIndexedChildren is the widest node whose children are fetched by index.
+// Tree-sitter counts siblings from the first one on each indexed fetch, so wider
+// nodes use a cursor. A cursor costs an allocation, which narrow nodes avoid.
+const maxIndexedChildren = 16
+
+// children returns this node's children in source order, or only the named ones.
+func (n Node) children(named bool) []Node {
 	if n.node == nil {
 		return nil
 	}
-
 	n.nav.Lock()
 	defer n.nav.Unlock()
-	count := int(n.node.NamedChildCount())
+	count, fetch := int(n.node.ChildCount()), n.node.Child
+	if named {
+		count, fetch = int(n.node.NamedChildCount()), n.node.NamedChild
+	}
+	if count == 0 {
+		return nil
+	}
+	up := n
 	children := make([]Node, 0, count)
-	for i := 0; i < count; i++ {
-		children = append(children, wrapNode(n.node.NamedChild(i), n.source))
+	if n.node.ChildCount() <= maxIndexedChildren {
+		for i := range count {
+			children = append(children, Node{node: fetch(i), source: n.source, up: &up})
+		}
+		return children
+	}
+	cursor := sitter.NewTreeCursor(n.node)
+	defer cursor.Close()
+	for ok := cursor.GoToFirstChild(); ok; ok = cursor.GoToNextSibling() {
+		if child := cursor.CurrentNode(); !named || child.IsNamed() {
+			children = append(children, Node{node: child, source: n.source, up: &up})
+		}
 	}
 	return children
 }
 
-// Parent returns the node's parent.
-func (n Node) Parent() Node {
-	if n.node == nil {
-		return Node{}
+// ChildrenTouching returns the named children whose span contains the byte offset
+// or ends at it, in source order. It does not visit the other children.
+func (n Node) ChildrenTouching(offset int) []Node {
+	if n.node == nil || offset < n.StartByte() || offset > n.EndByte() {
+		return nil
 	}
 	n.nav.Lock()
-	parent := n.node.Parent()
-	n.nav.Unlock()
-	return wrapNode(parent, n.source)
+	defer n.nav.Unlock()
+	up := n
+	var touching []Node
+	cursor := sitter.NewTreeCursor(n.node)
+	defer cursor.Close()
+	for ok := cursor.GoToFirstChildForByte(uint32(offset)) >= 0; ok; ok = cursor.GoToNextSibling() {
+		child := cursor.CurrentNode()
+		if int(child.StartByte()) > offset {
+			break
+		}
+		if child.IsNamed() {
+			touching = append(touching, Node{node: child, source: n.source, up: &up})
+		}
+	}
+	return touching
+}
+
+// Parent returns the node's parent, or the zero Node at the root.
+func (n Node) Parent() Node {
+	if n.up == nil {
+		return Node{source: n.source}
+	}
+	return *n.up
 }
 
 // IsZero reports whether this wrapper has no underlying node.
