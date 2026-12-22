@@ -30,6 +30,15 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Comments that silence a diagnostic.** `# nixls: ignore unused-binding` covers its own
   line or the next one, and `# nixls: ignore-file` at the top covers the file. The quick
   fix "Ignore ... here" writes the comment. `# deadnix: skip` works too.
+- **Actions that rewrite code without changing its meaning.** Replace a `with` by the
+  full names or remove one that is not used, write a list as `with pkgs; [ ... ]`, turn
+  `x = a.x;` into `inherit (a) x;` and back, and turn `a.b = 1;` into `a = { b = 1; };`
+  and back. An action is missing when nixls is not certain about every name.
+- **Where a name comes from, in hover.** The parameter, `let`, `inherit` or `with` that
+  brings a name into scope, with a link to a file when there is one.
+- **Attributes of derivations.** Hover explains the attributes of `mkDerivation`,
+  `mkShell`, `buildGoModule`, `fetchFromGitHub` and similar functions, and completion
+  offers the ones you did not set yet. It also completes licenses in `meta.license`.
 
 ### Changed (2026-12-22)
 

@@ -166,7 +166,7 @@ func TestArgumentHover(t *testing.T) {
 		{"import ./pkg.nix { po¦rt = 1; }", "```nix\nport ? 8080\n```\n\nArgument of `import ./pkg.nix`.\n\nPort to listen on."},
 		{"import ./pkg.nix { host¦ = 1; }", "```nix\nhost\n```\n\nRequired argument of `import ./pkg.nix`."},
 		{"{ pkgs }: pkgs.callPackage ./pkg.nix { ho¦st = 1; }", "```nix\nhost\n```\n\nArgument of `pkgs.callPackage ./pkg.nix`."},
-		{"{ pkgs }: pkgs.mkShell { inputs¦From = [ ]; }", "```nix\ninputsFrom\n```\n\nArgument of `pkgs.mkShell`.\n\nList of derivations whose build inputs the shell also gets."},
+		{"{ pkgs }: pkgs.mkShell { inputs¦From = [ ]; }", "**inputsFrom** `list of packages`\n\nPackages whose build dependencies to have in the shell.\n\nDefault: `[ ]`\n\n```nix\ninputsFrom = [ self.packages.${system}.default ];\n```"},
 	}
 	for _, tc := range tests {
 		h, uri, at := callFixture(t, tc.src)

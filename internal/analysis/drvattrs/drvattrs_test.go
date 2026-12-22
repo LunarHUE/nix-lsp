@@ -156,6 +156,8 @@ func TestSlotAt(t *testing.T) {
 		{"license list", head + "  meta.license = with lib.licenses; [ mit as| ];\n})\n", "mkDerivation meta.license", "as", ""},
 		{"license under with", head + "  meta.license = with lib.licenses; gp|;\n})\n", "mkDerivation meta.license", "gp", ""},
 
+		{"set of a license", head + "  meta.license = { sp| };\n})\n", "", "", ""},
+		{"after a dot of a license", head + "  meta.license.|\n})\n", "", "", ""},
 		{"license without its set", head + "  meta.license = mi|;\n})\n", "", "", ""},
 		{"licenses elsewhere", head + "  pname = lib.licenses.mi|;\n})\n", "", "", ""},
 		{"value", head + "  src = fo|;\n})\n", "", "", ""},
@@ -278,6 +280,29 @@ func TestComplete(t *testing.T) {
 	for _, attr := range Complete("buildGoModule", nil, "vendorHash", nil) {
 		if !attr.Required {
 			t.Error("vendorHash is not marked as required")
+		}
+	}
+}
+
+// The hover shows an example as a binding, and a default as an expression. Dots stand
+// for what is left out.
+func TestExamplesParse(t *testing.T) {
+	for _, builder := range strings.Fields(`mkDerivation overrideAttrs buildGoModule buildRustPackage buildNpmPackage
+		buildPythonPackage mkShell runCommand runCommandWith writeShellApplication fetchurl fetchzip fetchpatch
+		fetchgit fetchFromGitHub fetchFromGitea fetchFromCodeberg fetchFromGitLab fetchFromSourcehut fetchPypi
+		fetchCrate fetchsvn fetchhg`) {
+		for _, path := range [][]string{nil, {"meta"}, {"passthru"}, {"env"}, {"cargoLock"}} {
+			for _, attr := range Complete(builder, path, "", nil) {
+				for _, expr := range []string{attr.Example, attr.Default} {
+					if expr == "" {
+						continue
+					}
+					tree, err := syntax.Parse([]byte("{ a = " + strings.ReplaceAll(expr, "...", "") + "; }"))
+					if err != nil || tree.Root().HasError() {
+						t.Errorf("%s: %s %s: %q does not parse", builder, strings.Join(path, "."), attr.Name, expr)
+					}
+				}
+			}
 		}
 	}
 }

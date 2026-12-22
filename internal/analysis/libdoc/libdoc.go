@@ -90,6 +90,13 @@ func Lookup(path []string) (Entry, bool) {
 	return e, true
 }
 
+// Has reports whether there is an entry at path below lib. Unlike Lookup it does
+// not decompress the documentation.
+func Has(path []string) bool {
+	_, ok := find(strings.Join(path, "."))
+	return ok
+}
+
 // Lib returns the function at path below lib, or nil. Builtins are not included.
 func Lib(path []string) *signature.Function {
 	e, _ := Lookup(path)

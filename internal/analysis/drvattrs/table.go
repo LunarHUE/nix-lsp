@@ -73,7 +73,7 @@ var (
 		{Name: "mesonBuildType", Type: "string", Summary: "The Meson build type.", Default: `"plain"`},
 		{Name: "qmakeFlags", Type: "list of strings", Summary: "Arguments for `qmake`, read by its setup hook.", Default: "[ ]"},
 		{Name: "ninjaFlags", Type: "list of strings", Summary: "Arguments for `ninja`, read by its setup hook.", Default: "[ ]"},
-		{Name: "prefix", Type: "string", Summary: "The directory to install under. The configure script gets it as `--prefix`.", Default: "$out"},
+		{Name: "prefix", Type: "string", Summary: "The directory to install under. The configure script gets it as `--prefix`.", Default: `"$out"`},
 		{Name: "prefixKey", Type: "string", Summary: "The option that passes `prefix` to the configure script.", Default: `"--prefix="`, Example: `"PREFIX="`},
 		{Name: "makefile", Type: "string", Summary: "The name of the makefile, when it is not a standard one."},
 		{Name: "makeFlags", Type: "list of strings", Summary: "Arguments for `make` in the build, check and install phases.", Default: "[ ]", Example: `[ "PREFIX=$(out)" ]`},
@@ -96,7 +96,7 @@ var (
 		{Name: "separateDebugInfo", Type: "boolean", Summary: "Builds with debug information and puts it in a separate output named `debug`. It works on Linux only.", Default: "false"},
 		{Name: "unpackPhase", Type: "shell code", Summary: "Replaces the phase that unpacks the sources."},
 		{Name: "patchPhase", Type: "shell code", Summary: "Replaces the phase that applies `patches`."},
-		{Name: "configurePhase", Type: "shell code", Summary: "Replaces the phase that prepares the build, which runs `./configure` if there is one.", Example: "runHook preConfigure ... runHook postConfigure"},
+		{Name: "configurePhase", Type: "shell code", Summary: "Replaces the phase that prepares the build, which runs `./configure` if there is one.", Example: "''\n  runHook preConfigure\n  ./configure --prefix=$out\n  runHook postConfigure\n''"},
 		{Name: "buildPhase", Type: "shell code", Summary: "Replaces the phase that builds the package, which runs `make`. Call `runHook preBuild` and `runHook postBuild` in your own version."},
 		{Name: "checkPhase", Type: "shell code", Summary: "Replaces the phase that tests the build. It only runs when `doCheck` is on."},
 		{Name: "installPhase", Type: "shell code", Summary: "Replaces the phase that installs the package into `$out`, which runs `make install`. Call `runHook preInstall` and `runHook postInstall` in your own version."},
@@ -361,7 +361,7 @@ var (
 	shellAttrs = []Attr{
 		{Name: "packages", Type: "list of packages", Summary: "The packages to have in the shell.", Default: "[ ]", Example: "[ go gopls ]"},
 		{Name: "inputsFrom", Type: "list of packages", Summary: "Packages whose build dependencies to have in the shell.", Default: "[ ]", Example: "[ self.packages.${system}.default ]"},
-		{Name: "shellHook", Type: "shell code", Summary: "Runs when the shell starts.", Example: "export FOO=bar"},
+		{Name: "shellHook", Type: "shell code", Summary: "Runs when the shell starts.", Example: `"export FOO=bar"`},
 		{Name: "name", Type: "string", Summary: "The name of the shell.", Default: `"nix-shell"`},
 	}
 

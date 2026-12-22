@@ -45,7 +45,7 @@ type CompletionItem struct {
 // completionItem/resolve can fill in its Documentation on demand rather than
 // rendering full markdown for every item in the list. LSP round-trips the data
 // field verbatim, so it stays minimal and versionless: Source selects the
-// dataset ("option", "package", "wellknown", "builtin" or "lib") and Path/Attr
+// dataset ("option", "package", "wellknown", "builtin", "lib" or "derivation") and Path/Attr
 // identify the entry to look up. Items with nothing to resolve (groups, locals) carry no Data.
 type CompletionData struct {
 	Source string   `json:"source"`
@@ -70,6 +70,7 @@ type CompletionList struct {
 // completion answers textDocument/completion. In the workspace root flake.nix it
 // first offers declared input names inside a follows target string or the outputs
 // formals, exactly as before. When that does not apply, any workspace .nix file
+// offers the attributes of a derivation in the arguments of a builder, and otherwise
 // falls through to the arguments of the function being called, and then to dataset-
 // and scope-aware contextual completion (option paths, nixpkgs attributes, with-pkgs
 // names, and lexically visible local names). Every position that matches nothing
@@ -98,8 +99,15 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 	if err != nil {
 		return nil, err
 	}
-	if list := h.argumentCompletion(ctx, doc, file, pos); list != nil {
+	list, builder := derivationCompletion(doc, file, pos)
+	if list == nil {
+		list = h.argumentCompletion(ctx, doc, file, pos)
+	}
+	if list != nil {
 		return list, nil
+	}
+	if builder {
+		return nil, nil
 	}
 	if list := h.contextCompletion(doc, file, pos); list != nil {
 		return list, nil

@@ -95,14 +95,23 @@ func (m *meaning) at(n syntax.Node) string {
 		case Yes:
 			from, ok := m.path(env)
 			if !ok {
-				from = env.Text()
+				from = envText(env)
 			}
 			return from + "." + ref.Name
 		case Unknown:
-			return ref.Name + " may be from " + env.Text()
+			return ref.Name + " may be from " + envText(env)
 		}
 	}
 	return ref.Name + " is undefined"
+}
+
+// envText names an environment that is no path. The argument of a function is left
+// out, because a rewrite inside it changes the text but not where names come from.
+func envText(env syntax.Node) string {
+	for env.Kind() == "apply_expression" {
+		env = env.ChildByFieldName("function")
+	}
+	return env.Text()
 }
 
 // sameMeaning compares the meanings before and after a rewrite. The names inside an

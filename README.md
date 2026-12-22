@@ -25,10 +25,12 @@ The server speaks LSP/JSON-RPC over stdio. It publishes diagnostics and answers
 within-file document symbols (outline), go-to-definition (which also follows
 import paths and attribute selection into other files), find-all-references,
 folding ranges, document highlights, workspace-wide symbol search, signature
-help, five kinds of hover (flake inputs, NixOS options with full documentation,
-package versions, functions and their arguments, and locally bound values), and
-dot-triggered completion for option paths, package attributes, `lib` functions,
-`with pkgs;` names, and local bindings.
+help, hover (flake inputs, NixOS options with full documentation, package
+versions, functions and their arguments, derivation attributes, locally bound
+values, and where a name comes from), and completion for option paths, package
+attributes, `lib` functions, `with pkgs;` names, derivation attributes, and local
+bindings. Code actions fix problems and rewrite `with`, `inherit` and nested sets
+in another form with the same meaning.
 You can try it end-to-end
 in VS Code with the bundled development client under
 [editors/vscode](editors/vscode).

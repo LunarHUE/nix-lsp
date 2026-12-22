@@ -38,7 +38,7 @@ type Known struct {
 // extend, nor for lib, which differs between releases.
 func (k Known) Has(env syntax.Node, name string) Answer {
 	if path, ok := k.File.LibPath(env); ok {
-		if _, ok := libdoc.Lookup(append(slices.Clip(path), name)); ok {
+		if libdoc.Has(append(slices.Clip(path), name)) {
 			return Yes
 		}
 		return Unknown

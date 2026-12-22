@@ -17,6 +17,7 @@ import (
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/codes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/drvattrs"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fetchers"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fixes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
@@ -27,6 +28,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rename"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/renamed"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rewrite"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 	"github.com/wesleybaldwin/nix-lsp/internal/format"
@@ -134,6 +136,9 @@ var shapes = map[string]func(n int) string{
 	"text-open": func(n int) string {
 		return lines(n, "# hello\n") + lines(n, "{a=")
 	},
+	"with-list":  func(n int) string { return "with builtins; [\n" + lines(n, "  map\n") + "]\n" },
+	"selects":    func(n int) string { return "{ pkgs }: [\n" + lines(n, "  pkgs.a#\n") + "]\n" },
+	"derivation": func(n int) string { return "{ stdenv }: stdenv.mkDerivation {\n" + lines(n, "  a# = #;\n") + "}\n" },
 	"no-semicolon": func(n int) string {
 		return "{ config, ... }: {\n" + lines(n/10, "  services.openssh.a# = 1\n"+strings.Repeat("  b# = 1;\n", 9)) + "}\n"
 	},
@@ -290,6 +295,11 @@ var stages = map[string]func(in *input){
 		data, _ := json.Marshal(params)
 		in.handler.Handle(context.Background(), lsp.MethodTextDocumentCodeAction, data)
 	},
+	"rewrites of a list": func(in *input) {
+		if i := bytes.IndexByte(in.source, '['); i >= 0 {
+			rewrite.At(in.tree, in.scopes, in.tree.PositionAt(i), rewrite.Known{File: in.scopes})
+		}
+	},
 	"links":                       func(in *input) { links.Links(in.tree) },
 	"unused fixes":                func(in *input) { fixes.Unused(in.scopes, in.tree, syntax.Range{Start: in.middle, End: in.middle}) },
 	"unused fixes of a selection": func(in *input) { fixes.Unused(in.scopes, in.tree, in.tree.Root().Range()) },
@@ -301,6 +311,15 @@ var stages = map[string]func(in *input){
 		format.Edits(in.source, []byte(strings.ReplaceAll(string(in.source), ";", " ")))
 		format.Edits(in.source, []byte(strings.Repeat("z ", len(in.source)/2)))
 	},
+	"rewrites": func(in *input) { rewrite.At(in.tree, in.scopes, in.middle, rewrite.Known{File: in.scopes}) },
+	"rewrites of a with": func(in *input) {
+		if i := bytes.Index(in.source, []byte("with ")); i >= 0 {
+			rewrite.At(in.tree, in.scopes, in.tree.PositionAt(i), rewrite.Known{File: in.scopes})
+		}
+	},
+	"name sources":         func(in *input) { in.scopes.NameSources(in.middle) },
+	"derivation":           func(in *input) { drvattrs.At(in.tree, in.scopes, in.middle) },
+	"derivation slot":      func(in *input) { drvattrs.SlotAt(in.tree, in.scopes, in.middle) },
 	"request/prepare name": request(lsp.MethodTextDocumentPrepareRename),
 	"request/rename":       request(lsp.MethodTextDocumentRename),
 	"request/selection":    request(lsp.MethodTextDocumentSelectionRange),

@@ -171,7 +171,7 @@ var licenses string
 // returns the names in lib.licenses, which have no summary.
 func Complete(builder string, path []string, prefix string, alreadySet []string) []Attr {
 	var found []Attr
-	if n := len(path); n > 1 && path[n-2] == "meta" && path[n-1] == "license" {
+	if isLicense(path) {
 		if _, ok := lookup(builder, path); !ok {
 			return nil
 		}
@@ -195,4 +195,10 @@ func Complete(builder string, path []string, prefix string, alreadySet []string)
 		}
 	}
 	return slices.Clip(found)
+}
+
+// isLicense reports whether path leads to meta.license.
+func isLicense(path []string) bool {
+	n := len(path)
+	return n > 1 && path[n-2] == "meta" && path[n-1] == "license"
 }

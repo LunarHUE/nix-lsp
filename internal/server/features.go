@@ -80,8 +80,8 @@ type WorkspaceEdit struct {
 	DocumentChanges []documentEdit `json:"documentChanges,omitempty"`
 }
 
-// CodeAction is a single LSP quick fix. It carries either a client-executed
-// Command (git-add) or a WorkspaceEdit (the flake edit-based fixes), never both.
+// CodeAction is a single LSP quick fix or rewrite. It carries either a
+// client-executed Command (git-add) or a WorkspaceEdit (everything else), never both.
 type CodeAction struct {
 	Title       string               `json:"title"`
 	Kind        string               `json:"kind,omitempty"`
@@ -251,8 +251,9 @@ func (h *Handler) foldingRange(ctx context.Context, params json.RawMessage) (any
 
 // codeAction answers textDocument/codeAction with the quick fixes for the
 // diagnostics that overlap the requested range. Each fix is offered only where
-// its diagnostic is, so the lightbulb never shows one that would not help. An
-// editor that asks only for source actions gets those.
+// its diagnostic is, so the lightbulb never shows one that would not help. The
+// rewrites for the start of the range come last. An editor that asks only for some
+// kinds gets those.
 func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, error) {
 	decoded, err := decode[codeActionParams]("codeAction", params)
 	if err != nil {
@@ -260,19 +261,40 @@ func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, 
 	}
 	actions := []CodeAction{}
 	quickfix := quickfixRequested(decoded.Context.Only)
-	if !quickfix && !removeUnusedRequested(decoded.Context.Only) {
+	rewrites, source := rewriteRequested(decoded.Context.Only), removeUnusedRequested(decoded.Context.Only)
+	if !quickfix && !rewrites && !source {
 		return actions, nil
 	}
 	doc, err := h.document(ctx, decoded.TextDocument.URI)
 	if err != nil || doc == nil {
 		return actions, err
 	}
-	if !quickfix {
-		found, err := sourceActions(ctx, doc)
-		return append(actions, found...), err
-	}
 	requested := syntax.Range{Start: syntax.Position(decoded.Range.Start), End: syntax.Position(decoded.Range.End)}
+	if quickfix {
+		actions, err = h.quickFixes(ctx, doc, decoded.Context.Diagnostics, requested)
+	} else if source {
+		actions, err = sourceActions(ctx, doc)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if rewrites && doc.isNix() {
+		names, err := doc.file.Scopes(ctx)
+		if err != nil {
+			return nil, err
+		}
+		actions = append(actions, h.rewriteActions(doc, names, requested.Start)...)
+	}
+	if actions == nil {
+		actions = []CodeAction{} // not null
+	}
+	return actions, ctx.Err()
+}
 
+// quickFixes returns the fixes for the diagnostics in the requested range. shown are
+// the diagnostics that the editor sent.
+func (h *Handler) quickFixes(ctx context.Context, doc *document, shown []protocolDiagnostic, requested syntax.Range) ([]CodeAction, error) {
+	var actions []CodeAction
 	untracked, err := h.gitAddActions(ctx, doc, requested)
 	if err != nil {
 		return nil, err
@@ -298,7 +320,7 @@ func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, 
 	actions = append(actions, h.updateHashActions(ctx, doc, requested)...)
 	actions = withoutIgnored(doc.tree, actions)
 	if doc.isNix() {
-		actions = append(actions, ignoreActions(ctx, doc, decoded.Context.Diagnostics, requested)...)
+		actions = append(actions, ignoreActions(ctx, doc, shown, requested)...)
 	}
 	return actions, ctx.Err()
 }

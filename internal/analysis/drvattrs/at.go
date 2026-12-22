@@ -21,12 +21,14 @@ type Call struct {
 	// OnName reports that the position is on the last name of Path as it is written,
 	// not in its value.
 	OnName bool
+	// Name is where that name is, when OnName is set.
+	Name syntax.Range
 }
 
 // At returns the innermost builder call whose literal arguments hold pos. It gives
 // no answer in a set that is not part of those arguments, such as one in a list.
 func At(tree *syntax.Tree, file *scopes.File, pos syntax.Position) (Call, bool) {
-	set, path, onName, ok := enclosingSet(nodeAt(tree, tree.OffsetAt(pos)), pos)
+	set, path, name, ok := enclosingSet(nodeAt(tree, tree.OffsetAt(pos)), pos)
 	if !ok {
 		return Call{}, false
 	}
@@ -34,7 +36,7 @@ func At(tree *syntax.Tree, file *scopes.File, pos syntax.Position) (Call, bool) 
 	if !ok {
 		return Call{}, false
 	}
-	call := Call{Builder: builder, Path: append(above, path...), OnName: onName}
+	call := Call{Builder: builder, Path: append(above, path...), OnName: name != syntax.Range{}, Name: name}
 	if len(path) == 0 {
 		call.Set = setNames(root, call.Path, "")
 	} else {
@@ -82,12 +84,12 @@ func container(entry syntax.Node) syntax.Node {
 
 // enclosingSet returns the innermost set around n, and the path in it to the
 // attribute that n is part of. The path ends with the name at pos, if there is one.
-func enclosingSet(n syntax.Node, pos syntax.Position) (set syntax.Node, path []string, onName, ok bool) {
+func enclosingSet(n syntax.Node, pos syntax.Position) (set syntax.Node, path []string, name syntax.Range, ok bool) {
 	for ; !n.IsZero(); n = n.Parent() {
 		field := "attrs"
 		switch n.Kind() {
 		case "attrset_expression", "rec_attrset_expression":
-			return n, nil, false, true
+			return n, nil, name, true
 		case "binding":
 			field = "attrpath"
 		case "inherit", "inherit_from":
@@ -100,18 +102,21 @@ func enclosingSet(n syntax.Node, pos syntax.Position) (set syntax.Node, path []s
 		}
 		names := syntax.AttrPathOf(n.ChildByFieldName(field))
 		i := names.IndexAt(pos)
+		if i >= 0 {
+			name = names[i].Range()
+		}
 		switch {
 		case field == "attrs" && i < 0:
-			return syntax.Node{}, nil, false, false
+			return syntax.Node{}, nil, name, false
 		case field == "attrs":
 			names = names[i : i+1]
 		case i >= 0:
 			names = names[:i+1]
 		}
 		path, ok = names.Static()
-		return set, path, i >= 0, ok
+		return set, path, name, ok
 	}
-	return syntax.Node{}, nil, false, false
+	return syntax.Node{}, nil, name, false
 }
 
 // call returns the builder that set is an argument of, or that it is nested in the

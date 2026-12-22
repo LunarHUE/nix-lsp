@@ -5,7 +5,6 @@
 package rewrite
 
 import (
-	"context"
 	"slices"
 	"sort"
 	"strings"
@@ -100,7 +99,53 @@ func (s *source) hasComment(start, end int) bool {
 // rewrite returns the finished rewrite if its edits leave a file that parses.
 func (s *source) rewrite(title string, edits ...edit.Edit) (Rewrite, bool) {
 	slices.SortStableFunc(edits, func(a, b edit.Edit) int { return a.Start - b.Start })
-	return Rewrite{title, edits}, edit.Check(context.Background(), s.text, edits)
+	return Rewrite{title, edits}, s.parses(edits)
+}
+
+// parses reports whether the file still parses after sorted edits. The rest of the
+// file has no syntax errors, so only the part around the edits is parsed again.
+func (s *source) parses(edits []edit.Edit) bool {
+	start, end, isEntry := s.part(edits[0].Start, edits[len(edits)-1].End)
+	moved := slices.Clone(edits)
+	for i := range moved {
+		moved[i].Start -= start
+		moved[i].End -= start
+	}
+	text, ok := edit.Apply(s.text[start:end], moved)
+	if !ok {
+		return false
+	}
+	if isEntry {
+		text = slices.Concat([]byte("{"), text, []byte("}"))
+	}
+	tree, err := syntax.Parse(text)
+	return err == nil && !tree.Root().HasError()
+}
+
+// part returns the smallest part of the file around an edited range that parses the
+// same on its own as in its place: an entry of a set or let, or something in
+// brackets when the brackets stay. Otherwise it is the whole file.
+func (s *source) part(from, to int) (start, end int, isEntry bool) {
+	start, end = 0, len(s.text)
+	s.tree.Walk(func(n syntax.Node) bool {
+		first, last := n.StartByte(), n.EndByte()
+		if from < first || last < to {
+			return false
+		}
+		switch n.Kind() {
+		case "binding", "inherit", "inherit_from":
+			// Without a space before it, a new first word could join the last one.
+			if strings.IndexByte(" \t\n{;", s.text[first-1]) >= 0 {
+				start, end, isEntry = first, last, true
+			}
+		case "attrset_expression", "list_expression", "parenthesized_expression":
+			if first < from && to < last {
+				start, end, isEntry = first, last, false
+			}
+		}
+		return true
+	})
+	return start, end, isEntry
 }
 
 // pathOf returns the names of a variable or of a plain select from one, such as

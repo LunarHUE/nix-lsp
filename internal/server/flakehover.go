@@ -25,8 +25,9 @@ type MarkupContent struct {
 }
 
 // hover answers textDocument/hover. The first of these that applies wins: a flake
-// input, a path literal, a name in lib or an argument of a known function, a nixpkgs
-// package, a NixOS option, and what a local name is bound to. Every other position
+// input, a path literal, an attribute of a derivation, a name in lib or an argument of
+// a known function, a nixpkgs package, a NixOS option, a builtin, and what a local
+// name is bound to. Where a name comes from is added below. Every other position
 // returns null.
 func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error) {
 	decoded, err := decode[textDocumentPositionParams]("hover", params)
@@ -57,19 +58,23 @@ func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error
 	if hover := h.pathHover(doc, pos); hover != nil {
 		return hover, nil
 	}
+	// First, as it says more about an argument than callHover. The arguments of a builder are never options.
+	if hover := derivationHover(doc, file, pos); hover != nil {
+		return withSources(hover, doc, file, pos), nil
+	}
 	if hover := h.callHover(ctx, doc, file, pos); hover != nil {
-		return hover, nil
+		return withSources(hover, doc, file, pos), nil
 	}
 	if hover := h.packageHover(doc, file, pos); hover != nil {
-		return hover, nil
+		return withSources(hover, doc, file, pos), nil
 	}
 	if hover := h.optionHover(ctx, doc, pos); hover != nil {
-		return hover, nil
+		return withSources(hover, doc, file, pos), nil
 	}
 	if use, ok := file.BuiltinAt(doc.tree, pos); ok {
 		return wrapValueHover(builtinMarkdown(file.Dialect, use.Builtin, use.Name), use.Range), nil
 	}
-	if hover := valueHoverAt(file, pos); hover != nil {
+	if hover := withSources(valueHoverAt(file, pos), doc, file, pos); hover != nil {
 		return hover, nil
 	}
 	return nil, nil

@@ -327,7 +327,7 @@ func TestFlakeActionUsedInputHasNoAction(t *testing.T) {
 	// nixpkgs is consumed by the outputs formals, so it carries no diagnostic and
 	// no remove/add action.
 	line, char := posOf(t, unusedSugarFlake, "nixpkgs", 0)
-	if actions := requestCodeActions(t, handler, uri, line, char, line, char+7, nil); len(actions) != 0 {
+	if actions := requestCodeActions(t, handler, uri, line, char, line, char+7, []string{"quickfix"}); len(actions) != 0 {
 		t.Fatalf("actions on used input = %+v, want none", actions)
 	}
 }
@@ -359,7 +359,7 @@ func TestFlakeActionAbsentOnNonRootFile(t *testing.T) {
 	openDocument(t, handler, otherURI, unusedSugarFlake)
 
 	line, char := posOf(t, unusedSugarFlake, "dead", 0)
-	if actions := requestCodeActions(t, handler, otherURI, line, char, line, char+4, nil); len(actions) != 0 {
+	if actions := requestCodeActions(t, handler, otherURI, line, char, line, char+4, []string{"quickfix"}); len(actions) != 0 {
 		t.Fatalf("actions on non-root file = %+v, want none", actions)
 	}
 }

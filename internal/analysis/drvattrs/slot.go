@@ -1,8 +1,8 @@
 package drvattrs
 
 import (
+	"bytes"
 	"slices"
-	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -20,6 +20,8 @@ type Slot struct {
 	Prefix string
 	// Replace covers the whole name, also the part after the cursor.
 	Replace syntax.Range
+	// License reports that the name is a value, one of lib.licenses.
+	License bool
 }
 
 // word is the dotted name at the cursor.
@@ -29,6 +31,9 @@ type word struct {
 	chain, start, end int
 	above             []string // the names before the last dot
 	before, after     string   // the tokens on both sides
+	// license and builder report that the tokens allow a cursor in the value of a
+	// license, and in the arguments of a builder. Only then is it worth parsing.
+	license, builder bool
 }
 
 // wordAt returns false inside a string or a comment.
@@ -64,7 +69,39 @@ func wordAt(src []byte, offset int) (word, bool) {
 	}
 	slices.Reverse(w.above)
 	w.before = text(last)
+	w.license = inLicense(src, tokens[:last+1])
+	w.builder = slices.ContainsFunc(tokens, func(tok syntax.Token) bool {
+		return tok.Kind == syntax.TokenIdent && namesBuilder(string(src[tok.Start:tok.End]))
+	})
 	return w, w.before != "."
+}
+
+func namesBuilder(name string) bool {
+	return name == "overrideAttrs" || name == "overridePythonAttrs" || canonical(name) != ""
+}
+
+// inLicense reports whether the last '=' that is still open after tokens gives a
+// license its value.
+func inLicense(src []byte, tokens []syntax.Token) bool {
+	depth := 0
+	for _, tok := range slices.Backward(tokens) {
+		switch string(src[tok.Start:tok.End]) {
+		case "}", "]", ")", "in":
+			depth++
+		case "{", "${", "let":
+			if depth == 0 {
+				return false
+			}
+			depth--
+		case "[", "(":
+			depth = max(0, depth-1)
+		case "=":
+			if depth == 0 {
+				return bytes.HasSuffix(bytes.TrimRight(src[:tok.Start], " \t\n\""), []byte("license"))
+			}
+		}
+	}
+	return false
 }
 
 // SlotAt returns where the name at pos goes, in code that may be half-typed.
@@ -75,16 +112,18 @@ func SlotAt(tree *syntax.Tree, file *scopes.File, pos syntax.Position) (Slot, bo
 		return Slot{}, false
 	}
 	call, ok := Call{}, false
-	if w.before != "{" { // a ';' may end the head of a with
+	if w.license && w.before != "{" { // a ';' may end the head of a with
 		call, ok = licenseSlot(tree, file, w)
 	}
-	if !ok && (w.before == "{" || w.before == ";") {
+	license := ok
+	if !ok && w.builder && (w.before == "{" || w.before == ";") {
 		call, ok = nameSlot(tree, file, w)
 	}
 	return Slot{
 		Call:    call,
 		Prefix:  string(src[w.start:offset]),
 		Replace: syntax.Range{Start: tree.PositionAt(w.start), End: tree.PositionAt(w.end)},
+		License: license,
 	}, ok
 }
 
@@ -92,6 +131,10 @@ func nameSlot(tree *syntax.Tree, file *scopes.File, w word) (Call, bool) {
 	src, start := tree.Content(), tree
 	complete := w.after == "=" || w.after == "."
 	if !complete && w.chain != w.end {
+		// `meta.` before `src = 1;` reads as one path, without an error.
+		if len(w.above) == 0 && !tree.Root().HasError() {
+			return Call{}, false // some other name, such as a parameter
+		}
 		var err error
 		if start, err = syntax.Parse(slices.Concat(src[:w.chain], src[w.end:])); err != nil {
 			return Call{}, false
@@ -112,6 +155,9 @@ func nameSlot(tree *syntax.Tree, file *scopes.File, w word) (Call, bool) {
 		}
 		if builder, root, path, ok := (finder{candidate, in}).call(set); ok {
 			path = append(path, w.above...)
+			if isLicense(path) {
+				return Call{}, false // the names in lib.licenses are values, not attributes
+			}
 			return Call{Builder: builder, Path: path, Set: setNames(root, path, except)}, true
 		}
 	}
@@ -150,7 +196,7 @@ func licenseSlot(tree *syntax.Tree, file *scopes.File, w word) (Call, bool) {
 			continue
 		}
 		call, ok := At(candidate, scopes.AnalyzeIn(file.Dialect, candidate), pos)
-		if ok && !call.OnName && strings.HasSuffix(strings.Join(call.Path, "."), "meta.license") {
+		if ok && !call.OnName && isLicense(call.Path) {
 			call.Set = nil
 			return call, true
 		}

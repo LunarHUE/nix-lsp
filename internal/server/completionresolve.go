@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/drvattrs"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 )
 
@@ -33,6 +34,10 @@ func (h *Handler) completionResolve(ctx context.Context, params json.RawMessage)
 	case "lib":
 		if text := markdown(libMarkdown(h.snapshot(ctx).Dialect, item.Data.Path)); text != nil {
 			item.Documentation = text
+		}
+	case "derivation":
+		if text, ok := drvattrs.Hover(item.Data.Attr, item.Data.Path); ok {
+			item.Documentation = &MarkupContent{Kind: "markdown", Value: text}
 		}
 	}
 	return item, nil
