@@ -74,20 +74,7 @@ func (o *Outputs) Find(path []string) []Definition {
 		return nil
 	}
 	w := newWalker(o.file)
-	at := []hit{{value: o.root}}
-	for _, name := range path {
-		var next []hit
-		for _, from := range at {
-			hits, _ := w.step(from.value, name)
-			for _, h := range hits {
-				if h.spelled = h.named; !h.named {
-					h.named, h.at = from.named, from.at
-				}
-				next = append(next, h)
-			}
-		}
-		at = next
-	}
+	at := w.follow(o.root, path)
 	var defs []Definition
 	for _, h := range at {
 		d := Definition{Range: h.at, Value: w.written(h.value)}
@@ -108,6 +95,25 @@ func (o *Outputs) Find(path []string) []Definition {
 		return nil
 	}
 	return defs
+}
+
+// follow returns what path leads to from v.
+func (w *walker) follow(v value, path []string) []hit {
+	at := []hit{{value: v}}
+	for _, name := range path {
+		var next []hit
+		for _, from := range at {
+			hits, _ := w.step(from.value, name)
+			for _, h := range hits {
+				if h.spelled = h.named; !h.named {
+					h.named, h.at = from.named, from.at
+				}
+				next = append(next, h)
+			}
+		}
+		at = next
+	}
+	return at
 }
 
 func (d Definition) same(other Definition) bool {

@@ -183,6 +183,12 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   appears only where its own diagnostic does.
 - Document symbols (outline), go-to-definition, find-all-references, folding
   ranges, and document highlights.
+- Go-to-definition on a package, a `lib` function or a NixOS option opens its
+  source in the nixpkgs that the root `flake.lock` pins, if Nix has already
+  fetched it. nixls never downloads it.
+- Go-to-definition, find-all-references and completion for the flake's own
+  outputs, such as `self.packages.x86_64-linux.foo`. The closest `flake.nix`
+  above the file is the one that counts.
 - Hover on the root `flake.nix` inputs (declared url plus locked source, pinned
   ref, rev, and last-modified date from `flake.lock`), and go-to-definition on a
   `follows` target or an `outputs` formal jumps to the input's declaration.

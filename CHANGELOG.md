@@ -39,6 +39,12 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Attributes of derivations.** Hover explains the attributes of `mkDerivation`,
   `mkShell`, `buildGoModule`, `fetchFromGitHub` and similar functions, and completion
   offers the ones you did not set yet. It also completes licenses in `meta.license`.
+- **Jumps into nixpkgs.** Go to definition on a package, a `lib` function or a NixOS
+  option opens its source in the nixpkgs that `flake.lock` pins. This works when Nix has
+  already fetched that nixpkgs. nixls downloads nothing.
+- **The outputs of your own flake.** Go to definition, find references and completion
+  work on `self.packages.x86_64-linux.foo`, `inputs.self.nixosModules.bar` and the like,
+  also when `flake.nix` imports the output from another file.
 
 ### Changed (2026-12-22)
 

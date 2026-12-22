@@ -26,6 +26,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/links"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/outputs"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rename"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/renamed"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rewrite"
@@ -139,6 +140,9 @@ var shapes = map[string]func(n int) string{
 	"with-list":  func(n int) string { return "with builtins; [\n" + lines(n, "  map\n") + "]\n" },
 	"selects":    func(n int) string { return "{ pkgs }: [\n" + lines(n, "  pkgs.a#\n") + "]\n" },
 	"derivation": func(n int) string { return "{ stdenv }: stdenv.mkDerivation {\n" + lines(n, "  a# = #;\n") + "}\n" },
+	"own outputs": func(n int) string {
+		return "{ outputs = { self, ... }: {\n" + lines(n, "  packages.x86_64-linux.a# = self.packages.x86_64-linux.b#;\n") + "}; }\n"
+	},
 	"no-semicolon": func(n int) string {
 		return "{ config, ... }: {\n" + lines(n/10, "  services.openssh.a# = 1\n"+strings.Repeat("  b# = 1;\n", 9)) + "}\n"
 	},
@@ -263,6 +267,10 @@ var stages = map[string]func(in *input){
 	"repair":             func(in *input) { syntax.Repair(context.Background(), in.tree) },
 	"enrichment": func(in *input) {
 		datadiag.EnrichSyntaxDiagnostics(in.tree, scopes.SyntaxErrors(in.repair), in.options, in.syntax)
+	},
+	"own output references": func(in *input) { outputs.References(in.tree, in.scopes) },
+	"flake outputs": func(in *input) {
+		outputs.Of(in.tree, in.scopes).Find([]string{"packages", "x86_64-linux", "a1"})
 	},
 	"option path":        func(in *input) { scopes.OptionPathAt(in.tree, in.middle) },
 	"package path":       func(in *input) { scopes.WithPkgsAttrAt(in.scopes, in.tree, in.middle) },

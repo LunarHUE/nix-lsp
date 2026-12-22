@@ -14,7 +14,9 @@ import (
 //  2. In any function, `self` or `outputs` as a destructured argument, as in
 //     `{ self, ... }:`, unless it has a default other than null. The conventional
 //     `outputs` is `self.outputs`. Neither counts next to `super`, `prev`,
-//     `final` or `root`: those sets belong to overlays and to haumea.
+//     `final` or `root`: those sets belong to overlays and to haumea. Neither
+//     counts in a library's helper, `{ self, ... }: config: channels:`, because
+//     the flakes that call the library pass their own self.
 //  3. In any function, `inputs.self` for an argument `inputs` of either form.
 //  4. `self:` as the whole file, if what follows is a module's `{ ... }:`.
 //     Otherwise a plain `self:` is an overlay (`self: super:`) or a fixpoint
@@ -294,7 +296,24 @@ func (fn function) formal(b *scopes.Binding) meaning {
 	if fn.foreign {
 		return somethingElse
 	}
+	if !fn.outputs && isHelper(fn.node) {
+		return somethingElse
+	}
 	return ownFlake
+}
+
+// isHelper reports whether what follows `{ ... }:` is a plain argument that a
+// library's caller gives. An overlay, a system and a package set are not that.
+func isHelper(fn syntax.Node) bool {
+	body := syntax.Unwrap(fn.ChildByFieldName("body"))
+	if body.Kind() != "function_expression" || !body.ChildByFieldName("formals").IsZero() {
+		return false
+	}
+	switch body.ChildByFieldName("universal").Text() {
+	case "final", "_final", "system", "pkgs":
+		return false
+	}
+	return true
 }
 
 func (f *finder) meaningOfInherited(b *scopes.Binding, inherits int) meaning {

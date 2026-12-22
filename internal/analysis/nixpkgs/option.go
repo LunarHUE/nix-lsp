@@ -3,15 +3,18 @@ package nixpkgs
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
 // Option returns where the option with the given path is declared. The options
 // data names the files, relative to nixpkgs, and spells the path: both come from
-// an options.Doc, as Loc and Declarations. When no file has a binding for the
-// option, as for one that a function generates, the answer is the first file.
+// an options.Doc, as Loc and Declarations. Several modules can declare one option,
+// and those that only add to its type come last. When no file has a binding for
+// the option, as for one that a function generates, the answer is the first file.
 func (s *Source) Option(loc, declarations []string) (file string, r syntax.Range, ok bool) {
+	bound := false
 	for _, name := range declarations {
 		if !filepath.IsLocal(filepath.FromSlash(name)) {
 			continue // a URL or a module outside nixpkgs
@@ -21,22 +24,44 @@ func (s *Source) Option(loc, declarations []string) (file string, r syntax.Range
 			continue
 		}
 		if tree, err := syntax.Parse(src); err == nil {
-			if r, ok := declaration(tree, loc); ok {
-				return found, r, true
+			if binding, ok := Declaration(tree, loc); ok {
+				at := binding.ChildByFieldName("attrpath").Range()
+				if !onlyAdds(binding) {
+					return found, at, true
+				}
+				if !bound {
+					file, r, bound = found, at, true
+				}
 			}
 		}
-		if !ok {
-			file, ok = found, true
+		if file == "" {
+			file = found
 		}
 	}
-	return file, syntax.Range{}, ok
+	return file, r, file != ""
 }
 
-// declaration finds the binding that declares loc. Its names after the last
+// onlyAdds reports whether an option's binding gives it a type and does not
+// describe it. A module does so to add options to another module's submodule.
+func onlyAdds(binding syntax.Node) bool {
+	_, argument, _ := syntax.Application(binding.ChildByFieldName("expression"))
+	typed := false
+	for _, entry := range argument.Entries() {
+		switch path, _ := syntax.StaticPath(entry.ChildByFieldName("attrpath")); strings.Join(path, ".") {
+		case "type":
+			typed = true
+		case "description":
+			return false
+		}
+	}
+	return typed
+}
+
+// Declaration finds the binding that declares loc in a module. Its names after the last
 // `options` must be the end of loc: all of it for a module's own option, and the
 // rest for one in a submodule. The binding that spells out most of loc there wins,
 // then the one with the most names from loc around it, then the first.
-func declaration(tree *syntax.Tree, loc []string) (best syntax.Range, ok bool) {
+func Declaration(tree *syntax.Tree, loc []string) (best syntax.Node, ok bool) {
 	var most [2]int
 	tree.Walk(func(n syntax.Node) bool {
 		if n.Kind() != "binding" {
@@ -68,7 +93,7 @@ func declaration(tree *syntax.Tree, loc []string) (best syntax.Range, ok bool) {
 		}
 		score := [2]int{common(declared, loc), common(names, loc)}
 		if slices.Compare(score[:], most[:]) > 0 {
-			most, best, ok = score, last.Range(), true
+			most, best, ok = score, n, true
 		}
 		return true
 	})

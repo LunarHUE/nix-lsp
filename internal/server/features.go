@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 
@@ -154,19 +155,51 @@ func (h *Handler) definition(ctx context.Context, params json.RawMessage) (any, 
 	if err != nil || doc == nil {
 		return nil, err
 	}
-	pos := syntax.Position(decoded.Position)
-	location, err := h.definitionInFlake(ctx, doc, pos)
-	if err == nil && location == nil {
-		// Every place that sets an option, which includes the one at pos.
-		if places := h.evalDefinition(ctx, doc, pos); len(places) > 0 {
-			return places, nil
-		}
-		location, err = h.definitionIn(ctx, doc, pos)
+	locations, err := h.definitionsIn(ctx, doc, syntax.Position(decoded.Position))
+	switch {
+	case err != nil || len(locations) == 0:
+		return nil, err
+	case len(locations) == 1:
+		return &locations[0], nil
 	}
-	if err != nil || location == nil {
+	return locations, nil
+}
+
+// definitionsIn adds to definitionIn every place that sets an option, the flake's own
+// outputs and nixpkgs. What it finds in the workspace wins, unless that is only the
+// name at pos itself, as for an option that a module sets or `inherit (pkgs) hello;`.
+func (h *Handler) definitionsIn(ctx context.Context, doc *document, pos syntax.Position) ([]Location, error) {
+	if input, err := h.definitionInFlake(ctx, doc, pos); err != nil {
+		return nil, err
+	} else if input != nil {
+		return []Location{*input}, nil
+	}
+	isHere := func(l Location) bool {
+		r := syntax.Range{Start: syntax.Position(l.Range.Start), End: syntax.Position(l.Range.End)}
+		return l.URI == doc.uri && rangesOverlap(r, syntax.Range{Start: pos, End: pos})
+	}
+	if places := h.evalDefinition(ctx, doc, pos); len(places) > 1 || len(places) == 1 && !isHere(places[0]) {
+		return places, nil
+	}
+	local, err := h.definitionIn(ctx, doc, pos)
+	if err != nil {
 		return nil, err
 	}
-	return location, nil
+	if local != nil && !isHere(*local) {
+		return []Location{*local}, nil
+	}
+	if found, err := ownOutputDefinitions(ctx, doc, pos); err != nil || len(found) > 0 {
+		return found, err
+	}
+	if found, err := h.nixpkgsDefinition(ctx, doc, pos); err != nil {
+		return nil, err
+	} else if found != nil {
+		return []Location{*found}, nil
+	}
+	if local != nil {
+		return []Location{*local}, nil
+	}
+	return nil, nil
 }
 
 // definitionInFlake jumps from a follows target or an outputs formal in the root
@@ -232,7 +265,18 @@ func (h *Handler) references(ctx context.Context, params json.RawMessage) (any, 
 	if err != nil {
 		return nil, err
 	}
-	return append(locations, referencesAt(file, doc.uri, syntax.Position(decoded.Position), decoded.Context.IncludeDeclaration)...), nil
+	pos, declaration := syntax.Position(decoded.Position), decoded.Context.IncludeDeclaration
+	locations = append(locations, referencesAt(file, doc.uri, pos, declaration)...)
+	elsewhere, err := ownOutputReferences(ctx, doc, pos, declaration)
+	if err != nil {
+		return nil, err
+	}
+	for _, location := range elsewhere {
+		if !slices.Contains(locations, location) {
+			locations = append(locations, location)
+		}
+	}
+	return locations, nil
 }
 
 // foldingRange answers textDocument/foldingRange from the parse tree.

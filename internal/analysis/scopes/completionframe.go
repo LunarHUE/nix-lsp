@@ -196,6 +196,15 @@ func CompletionTrees(tree *syntax.Tree, pos syntax.Position) iter.Seq[*syntax.Tr
 	return completionTrees(tree, content, start, end, "")
 }
 
+// CompletionTreesWith is CompletionTrees with name in place of the word at pos. It
+// also returns the range of the word, which is empty when nothing is typed yet.
+func CompletionTreesWith(tree *syntax.Tree, pos syntax.Position, name string) (word syntax.Range, trees iter.Seq[*syntax.Tree]) {
+	content := tree.Content()
+	start, end := wordAt(content, tree.OffsetAt(pos))
+	word = syntax.Range{Start: tree.PositionAt(start), End: tree.PositionAt(end)}
+	return word, completionTrees(tree, content, start, end, name)
+}
+
 // completionTrees is CompletionTrees with text in place of the word.
 func completionTrees(tree *syntax.Tree, content []byte, start, end int, text string) iter.Seq[*syntax.Tree] {
 	return func(yield func(*syntax.Tree) bool) {

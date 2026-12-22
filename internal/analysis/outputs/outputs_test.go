@@ -199,15 +199,9 @@ func TestOtherFiles(t *testing.T) {
 	}
 }
 
-func TestLocate(t *testing.T) {
-	files := map[string]string{
-		"/w/flake.nix":         flakeOf("flake-parts.lib.mkFlake { inherit inputs; } { imports = [ ./parts ./gone.nix ]; flake.lib = import ./lib.nix nixpkgs; flake.m = ./m.nix; }"),
-		"/w/parts/default.nix": "{ imports = [ ../flake-module.nix ./default.nix ];\nflake.overlays.a = 1; }",
-		"/w/flake-module.nix":  "{\nflake.overlays.b = 1; }",
-		"/w/lib.nix":           "lib: {\ninherit (import ./more.nix) deep; inherit (import ./gone.nix) lost; }",
-		"/w/more.nix":          "{ deep = {\nf = 1; }; }",
-	}
-	open := func(path string) (string, *syntax.Tree, *scopes.File) {
+// opener opens the given files by path, and the default.nix in a directory.
+func opener(t *testing.T, files map[string]string) Open {
+	return func(path string) (string, *syntax.Tree, *scopes.File) {
 		path = filepath.ToSlash(path)
 		if _, ok := files[path]; !ok {
 			path += "/default.nix"
@@ -219,6 +213,17 @@ func TestLocate(t *testing.T) {
 		tree, file := parse(t, source)
 		return path, tree, file
 	}
+}
+
+func TestLocate(t *testing.T) {
+	files := map[string]string{
+		"/w/flake.nix":         flakeOf("flake-parts.lib.mkFlake { inherit inputs; } { imports = [ ./parts ./gone.nix ]; flake.lib = import ./lib.nix nixpkgs; flake.m = ./m.nix; }"),
+		"/w/parts/default.nix": "{ imports = [ ../flake-module.nix ./default.nix ];\nflake.overlays.a = 1; }",
+		"/w/flake-module.nix":  "{\nflake.overlays.b = 1; }",
+		"/w/lib.nix":           "lib: {\ninherit (import ./more.nix) deep; inherit (import ./gone.nix) lost; }",
+		"/w/more.nix":          "{ deep = {\nf = 1; }; }",
+	}
+	open := opener(t, files)
 	for path, want := range map[string]string{
 		"overlays.a": "/w/parts/default.nix:2",
 		"overlays.b": "/w/flake-module.nix:2",
@@ -236,6 +241,47 @@ func TestLocate(t *testing.T) {
 		}
 		if strings.Join(got, ", ") != want {
 			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestNames(t *testing.T) {
+	files := map[string]string{
+		"/w/flake.nix":   flakeOf("{ nixosModules = { a = 1; b.c = 2; }; lib = import ./lib.nix 1; packages.x86_64-linux.p = 1; checks = nixpkgs.lib.genAttrs [ \"x86_64-linux\" other ] (s: { t = 1; }); } // { more.x = 1; }"),
+		"/w/lib.nix":     "x: { f = 1; deep.g = 2; }",
+		"/m/flake.nix":   flakeOf("flake-parts.lib.mkFlake { inherit inputs; } { imports = [ ./parts.nix ]; flake.overlays.a = 1; perSystem = { pkgs, ... }: { packages.p = 1; }; }"),
+		"/m/parts.nix":   "{ flake = { overlays.b = 1; lib = { }; }; perSystem.packages.q = 1; }",
+		"/e/flake.nix":   flakeOf("flake-utils.lib.eachDefaultSystem (system: { packages = rec { a = 1; b = 2; }; })"),
+		"/bad/flake.nix": "{ outputs = { self }: { a = 1; b = self. ; }; }",
+	}
+	for question, want := range map[string]string{
+		"/w ":                      "checks lib more nixosModules packages",
+		"/w nixosModules":          "a b",
+		"/w nixosModules.b":        "c",
+		"/w lib":                   "deep f",
+		"/w lib.deep":              "g",
+		"/w packages":              "x86_64-linux",
+		"/w packages.*":            "p",
+		"/w checks":                "x86_64-linux",
+		"/w checks.x86_64-linux":   "t",
+		"/w nothing":               "",
+		"/w nixosModules.a":        "",
+		"/m ":                      "lib overlays packages",
+		"/m overlays":              "a b",
+		"/m packages.x86_64-linux": "p q",
+		"/e ":                      "packages",
+		"/e packages":              "",
+		"/e packages.*":            "a b",
+		"/bad ":                    "a b",
+		"/gone ":                   "",
+	} {
+		dir, path, _ := strings.Cut(question, " ")
+		var names []string
+		if path != "" {
+			names = split(path)
+		}
+		if got := strings.Join(Names(dir+"/flake.nix", names, opener(t, files)), " "); got != want {
+			t.Errorf("%s: %q, want %q", question, got, want)
 		}
 	}
 }

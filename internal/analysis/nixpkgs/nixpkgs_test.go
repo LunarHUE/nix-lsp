@@ -147,6 +147,17 @@ func TestOption(t *testing.T) {
 			t.Errorf("%s = %q, want %q", loc, got, want)
 		}
 	}
+	// The module that only adds to an option comes first in the data.
+	const addition = "nixos/modules/services/addition.nix"
+	for loc, want := range map[string]string{
+		"services.web.port":  web + ": port = lib.mkOption { };",
+		"services.web.extra": addition + ": options.services.web.extra = lib.mkOption { type = lib.types.str; };",
+	} {
+		file, r, ok := s.Option(strings.Split(loc, "."), []string{addition, web})
+		if got := show(t, s, file, r, ok); got != want {
+			t.Errorf("%s of two modules = %q, want %q", loc, got, want)
+		}
+	}
 	for _, declarations := range [][]string{nil, {"nixos/modules/gone.nix"}, {"https://example.org/x.nix"}, {"/etc/passwd"}, {"../nixpkgs_test.go"}} {
 		if file, _, ok := s.Option([]string{"a"}, declarations); ok {
 			t.Errorf("declarations %q lead to %s", declarations, file)

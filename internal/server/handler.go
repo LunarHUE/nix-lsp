@@ -15,6 +15,7 @@ import (
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/nixpkgs"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
@@ -61,6 +62,9 @@ type Handler struct {
 	eval        evalState
 	nix         nixState // runs the Nix commands the user clicks (see nixrun.go)
 
+	// storePath says where Nix keeps a source. Tests point it at a directory.
+	storePath func(narHash, name string) (string, bool)
+
 	mu       sync.Mutex
 	notifier lsp.Notifier
 	caller   lsp.Caller
@@ -72,7 +76,7 @@ type Handler struct {
 
 // NewHandler creates a handler with empty in-memory state.
 func NewHandler() *Handler {
-	h := &Handler{nix: nixState{runner: nixcmd.Exec{}, now: time.Now}}
+	h := &Handler{nix: nixState{runner: nixcmd.Exec{}, now: time.Now}, storePath: nixpkgs.StorePath}
 	h.openDatasets(nil, "")
 	h.session = NewSession(h.compute, h.publishDiagnostics)
 	h.keeper = project.NewKeeper(h.diskChanged)
