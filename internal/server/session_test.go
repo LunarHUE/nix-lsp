@@ -208,6 +208,10 @@ func (r *rig) wantFresh(context string) {
 	fresh.session.Update(func(next *Snapshot) []string {
 		*next = *snap
 		next.Disk = nil
+		next.Open = map[string]*Document{} // without what the checks kept
+		for path, doc := range snap.Open {
+			next.Open[path] = &Document{URI: doc.URI, Version: doc.Version, File: doc.File}
+		}
 		return nil
 	})
 	fresh.scan()
@@ -307,25 +311,134 @@ func TestOlderResultCannotWin(t *testing.T) {
 	})
 }
 
-func TestEditsAreDebounced(t *testing.T) {
+// slowed makes every compute of a file whose text has the word slow last as long as
+// the result says.
+func (r *rig) slowed(by time.Duration) *atomic.Int64 {
+	var cost atomic.Int64
+	cost.Store(int64(by))
+	r.hook = func(stage, path string) {
+		if doc := r.session.Snapshot().Open[path]; stage == "claimed" && doc != nil && bytes.Contains(doc.File.Content(), []byte("slow")) {
+			time.Sleep(time.Duration(cost.Load()))
+		}
+	}
+	return &cost
+}
+
+func TestEditsOfSlowFilesAreDebounced(t *testing.T) {
 	bubble(t, func(t *testing.T, r *rig) {
-		r.open("a.nix", 1, "{ y = ; }")
+		slow := r.slowed(editDebounce / 2)
+		r.open("a.nix", 1, "{ slow = ; }")
+		time.Sleep(editDebounce / 2)
 		synctest.Wait()
 		if r.total() != 1 {
 			t.Fatalf("%d publishes after open, want 1 without delay", r.total())
 		}
 		for version := 2; version < 50; version++ {
-			r.open("a.nix", version, brokenNix)
+			r.open("a.nix", version, "{ slow = ; z = ; }")
 			time.Sleep(editDebounce / 2)
 		}
 		if r.total() != 1 {
 			t.Errorf("%d publishes while typing, want none", r.total()-1)
 		}
 		r.settle()
+		r.settle()
 		if r.total() != 2 {
 			t.Errorf("%d publishes after typing, want 1", r.total()-1)
 		}
+		slow.Store(0)
 		r.wantFresh("after typing")
+	})
+}
+
+// A file that is checked at once shows the diagnostics of an edit almost at once. An
+// edit that comes before that still delays them.
+func TestQuickFilesAreCheckedSoon(t *testing.T) {
+	bubble(t, func(t *testing.T, r *rig) {
+		r.open("a.nix", 1, "{ y = ; }")
+		synctest.Wait()
+		for version := 2; version < 50; version++ {
+			r.open("a.nix", version, brokenNix)
+			time.Sleep(minDebounce / 2)
+		}
+		if r.total() != 1 {
+			t.Errorf("%d publishes in a burst of edits, want none", r.total()-1)
+		}
+		time.Sleep(minDebounce / 2)
+		synctest.Wait()
+		if r.total() != 2 {
+			t.Errorf("%d publishes after the burst, want 1", r.total()-1)
+		}
+		r.wantFresh("after the burst")
+	})
+}
+
+// The delay follows the last check of each text. Work that was cut short or that found
+// most of its answers ready does not make a slow file look quick.
+func TestDebounceFollowsTheCost(t *testing.T) {
+	bubble(t, func(t *testing.T, r *rig) {
+		const cost = 20 * time.Millisecond
+		slow := r.slowed(cost)
+		// after returns how long after an edit the diagnostics of text come.
+		version := 0
+		after := func(text string) time.Duration {
+			version++
+			start, before := time.Now(), r.total()
+			for r.open("a.nix", version, text); r.total() == before && time.Since(start) < time.Second; {
+				time.Sleep(time.Millisecond)
+				synctest.Wait()
+			}
+			return time.Since(start).Round(time.Millisecond)
+		}
+		want := func(when string, got, want time.Duration) {
+			t.Helper()
+			if got < want || got > want+time.Millisecond {
+				t.Errorf("%s: diagnostics after %v, want %v", when, got, want)
+			}
+		}
+		want("open", after("{ slow = ; }"), cost)
+		want("slow after slow", after("{ slow = ; a = 1; }"), costFactor*cost+cost)
+		// The same text again, now without a delay in the compute.
+		slow.Store(0)
+		r.session.Update(func(*Snapshot) []string { return []string{r.path("a.nix")} })
+		synctest.Wait()
+		slow.Store(int64(cost))
+		want("after a cheap repeat", after("{ slow = ; b = 1; }"), costFactor*cost+cost)
+		// An edit soon after the start of a check cancels it.
+		version++
+		slow.Store(int64(time.Millisecond))
+		r.open("a.nix", version, "{ slow = ; c = 1; }")
+		time.Sleep(costFactor*cost + time.Millisecond/2)
+		slow.Store(int64(cost))
+		want("after a check that was cut short", after("{ slow = ; d = 1; }"), costFactor*cost+cost)
+		want("quick after slow", after("{ e = ; }"), costFactor*cost)
+		want("quick after quick", after("{ f = ; }"), minDebounce)
+	})
+}
+
+// A quick file does not wait for the debounce of a slow one, nor the other way round.
+func TestDebouncesOfTwoFiles(t *testing.T) {
+	bubble(t, func(t *testing.T, r *rig) {
+		r.slowed(editDebounce)
+		r.open("slow.nix", 1, "{ slow = ; }")
+		r.open("quick.nix", 1, "{ a = ; }")
+		r.settle()
+		r.open("slow.nix", 2, "{ slow = ; b = ; }")
+		r.open("quick.nix", 2, "{ a = ; b = ; }")
+		time.Sleep(minDebounce)
+		synctest.Wait()
+		version := func(name string) int {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return *r.shown[r.uri(name)].Version
+		}
+		if version("quick.nix") != 2 || version("slow.nix") != 1 {
+			t.Errorf("after the short debounce the client shows versions %d and %d, want 2 and 1", version("quick.nix"), version("slow.nix"))
+		}
+		r.settle()
+		r.settle()
+		if version("slow.nix") != 2 {
+			t.Error("the slow file never got its check")
+		}
 	})
 }
 
@@ -724,8 +837,9 @@ func TestCleanFilesLeaveNothing(t *testing.T) {
 		if err := r.session.WaitIdle(ctx); err != nil {
 			t.Error(err)
 		}
-		if r.total() != 1 || r.entries() != 1 || r.session.Pending() != 0 {
-			t.Errorf("%d publishes, %d entries, %d pending, want 1, 1 and 0",
+		// The open file has an entry for the time that its check took.
+		if r.total() != 1 || r.entries() != 2 || r.session.Pending() != 0 {
+			t.Errorf("%d publishes, %d entries, %d pending, want 1, 2 and 0",
 				r.total(), r.entries(), r.session.Pending())
 		}
 		for range 2 {
@@ -733,6 +847,8 @@ func TestCleanFilesLeaveNothing(t *testing.T) {
 			r.scan("bad.nix")
 			r.settle()
 		}
+		r.close("0.nix")
+		r.settle()
 		if r.total() != 2 || r.entries() != 0 || r.queued() {
 			t.Errorf("%d publishes, %d entries, want 2 and none", r.total(), r.entries())
 		}

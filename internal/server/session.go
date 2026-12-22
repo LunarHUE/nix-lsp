@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,8 +21,11 @@ import (
 )
 
 const (
-	// editDebounce is how long an edited document must be quiet before its
-	// diagnostics are computed.
+	// An edited document must be quiet for costFactor times what its last check
+	// took before the next one, but at least for minDebounce and at most for
+	// editDebounce. So typing in a large file does not check it all the time.
+	costFactor   = 3
+	minDebounce  = 10 * time.Millisecond
 	editDebounce = 150 * time.Millisecond
 	// maxBackground bounds the computes that serve anything but an edited
 	// document. Those have one more slot to themselves, so they never wait for the
@@ -83,8 +87,9 @@ type Session struct {
 	items      map[string]*workItem
 	queue      []string // background paths, oldest first; may hold paths that no longer need work
 	running    int
-	background int // of running
-	waking     bool
+	background int         // of running
+	wake       *time.Timer // the pending wake, nil if there is none
+	wakeDue    time.Time
 	pending    int           // paths that are dirty or owned
 	idle       chan struct{} // closed while pending is 0
 
@@ -101,6 +106,10 @@ type workItem struct {
 	notBefore time.Time
 	cancel    context.CancelFunc // non-nil while a goroutine owns the path
 	packages  bool               // the last completed compute asked for the packages
+	// cost is the longest compute of the current text. Later ones find a part of
+	// their answers ready.
+	cost     time.Duration
+	debounce time.Duration // of the next edit, 0 if no compute has ended yet
 
 	// Only the owner touches these.
 	shownURI string // where the client may have diagnostics for the path, "" if nowhere
@@ -162,8 +171,9 @@ func (s *Session) Update(change func(next *Snapshot) []string) {
 		item.urgent = true
 		item.notBefore = time.Now()
 		if old != nil {
-			item.notBefore = item.notBefore.Add(editDebounce)
+			item.notBefore = item.notBefore.Add(cmp.Or(item.debounce, editDebounce))
 		}
+		item.cost = 0
 	}
 	for path := range prev.Open {
 		if next.Open[path] == nil {
@@ -369,9 +379,15 @@ func (s *Session) start(path string, urgent bool) {
 		s.background++
 	}
 	s.spawn(func() {
-		result, err := s.run(ctx, snap, path, item)
+		result, took, err := s.run(ctx, snap, path, item)
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		item.cost = max(item.cost, took)
+		debounce := min(max(costFactor*item.cost, minDebounce), editDebounce)
+		if err != nil { // it may have stopped early
+			debounce = max(debounce, item.debounce)
+		}
+		item.debounce = debounce
 		cancel()
 		item.cancel = nil
 		s.running--
@@ -399,14 +415,16 @@ func (s *Session) start(path string, urgent bool) {
 	})
 }
 
-// run computes and publishes path as its owner, and returns what compute did. It
-// does not hold s.mu.
-func (s *Session) run(ctx context.Context, snap *Snapshot, path string, item *workItem) (result Result, err error) {
+// run computes and publishes path as its owner, and returns what compute did and how
+// long it took. It does not hold s.mu.
+func (s *Session) run(ctx context.Context, snap *Snapshot, path string, item *workItem) (result Result, took time.Duration, err error) {
+	start := time.Now()
 	if panicked := guard(func() { result, err = s.compute(ctx, snap, path) }); panicked != nil {
 		err = panicked
 	}
+	took = time.Since(start)
 	if err != nil && ctx.Err() != nil && errors.Is(err, context.Canceled) {
-		return result, err
+		return result, took, err
 	}
 	if err == nil {
 		item.failed = false
@@ -420,12 +438,12 @@ func (s *Session) run(ctx context.Context, snap *Snapshot, path string, item *wo
 		result = address(snap, path)
 	}
 	if ctx.Err() != nil {
-		return result, err
+		return result, took, err
 	}
 	if err := guard(func() { s.show(result, item) }); err != nil {
 		log.Printf("nixls: publish diagnostics for %s: %v", path, err)
 	}
-	return result, err
+	return result, took, err
 }
 
 // show makes result the only diagnostics the client has for its path.
@@ -448,23 +466,27 @@ func (s *Session) show(result Result, item *workItem) {
 	}
 }
 
-// forget drops an idle entry that holds nothing worth remembering.
+// forget drops an idle entry that holds nothing worth remembering. An open document
+// keeps its debounce.
 func (s *Session) forget(path string, item *workItem) {
-	if !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed && !item.packages {
+	if s.snap.Open[path] == nil && !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed && !item.packages {
 		delete(s.items, path)
 	}
 }
 
-// wakeAt arranges a dispatch at due. One pending wake is enough: every debounce
-// has the same length, so a later request is never due earlier, and dispatch
-// arranges the next wake.
+// wakeAt arranges a dispatch at due. One pending wake is enough: it moves forward if
+// this one is due earlier, and dispatch arranges the next wake.
 func (s *Session) wakeAt(due time.Time) {
-	if s.waking {
+	if s.wake != nil {
+		if due.Before(s.wakeDue) {
+			s.wakeDue = due
+			s.wake.Reset(time.Until(due))
+		}
 		return
 	}
-	s.waking = true
+	timer := time.NewTimer(time.Until(due))
+	s.wake, s.wakeDue = timer, due
 	s.spawn(func() {
-		timer := time.NewTimer(time.Until(due))
 		defer timer.Stop()
 		select {
 		case <-timer.C:
@@ -472,7 +494,7 @@ func (s *Session) wakeAt(due time.Time) {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.waking = false
+		s.wake = nil
 		s.dispatch()
 	})
 }
