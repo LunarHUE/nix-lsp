@@ -5,9 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/testkit/fifo"
 )
 
 func pathTester(t *testing.T) *slotTester {
@@ -87,9 +88,7 @@ func TestCompletionPathsCapped(t *testing.T) {
 // that Nix can import.
 func TestCompletionPathsSkipSpecialFiles(t *testing.T) {
 	s := pathTester(t)
-	if err := syscall.Mkfifo(filepath.Join(s.root, "pipe"), 0o600); err != nil {
-		t.Skip(err)
-	}
+	fifo.Make(t, filepath.Join(s.root, "pipe"))
 	for link, target := range map[string]string{"pdevice": "/dev/zero", "pdir": "modules", "pbroken": "nowhere"} {
 		if err := os.Symlink(target, filepath.Join(s.root, link)); err != nil {
 			t.Fatal(err)

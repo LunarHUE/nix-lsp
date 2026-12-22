@@ -3,8 +3,9 @@ package project
 import (
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/testkit/fifo"
 )
 
 func discoverForTest(t *testing.T, start string) Workspace {
@@ -113,9 +114,7 @@ func TestCrawlOnlyRegularFiles(t *testing.T) {
 	symlink(t, "a.nix", filepath.Join(root, "link.nix"))
 	symlink(t, "d", filepath.Join(root, "dir.nix"))
 	symlink(t, "gone", filepath.Join(root, "dangling.nix"))
-	if err := syscall.Mkfifo(filepath.Join(root, "pipe.nix"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	fifo.Make(t, filepath.Join(root, "pipe.nix"))
 	files := discoverForTest(t, root).Files
 	got := relativePaths(t, root, files)
 	if len(got) != 3 || got[0] != "a.nix" || got[1] != "d/default.nix" || got[2] != "link.nix" {

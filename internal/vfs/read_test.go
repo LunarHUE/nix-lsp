@@ -6,13 +6,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/testkit/fifo"
 )
 
 func TestFIFORejected(t *testing.T) {
 	pipe := filepath.Join(t.TempDir(), "pipe.nix")
-	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	fifo.Make(t, pipe)
 	done := make(chan error, 1)
 	go func() {
 		_, err := New().Snapshot().ReadFile(pipe)
