@@ -32,10 +32,11 @@ export function several(): boolean {
 }
 
 // rootFor returns the root whose server reads uri. With several folders there is
-// none for a file that is not on disk, such as an old version from git.
+// none for a file that is not on disk, such as an old version from git or a new file
+// that was never saved.
 export function rootFor(uri: vscode.Uri): Root | undefined {
   const all = roots();
-  if (all.length === 1 || uri.scheme === "untitled") {
+  if (all.length === 1) {
     return all[0];
   }
   if (uri.scheme !== "file") {

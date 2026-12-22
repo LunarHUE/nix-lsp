@@ -380,13 +380,13 @@ function fits(server: Server, wanted: Root[]): boolean {
   );
 }
 
-function selector({ root, alone, first }: Server): DocumentSelector {
-  const untitled = { scheme: "untitled", language: "nix" };
+// selector leaves out files that were never saved, because the server refuses every
+// request about a file that is not on disk.
+function selector({ root, alone }: Server): DocumentSelector {
   if (alone || !root.folder) {
-    return [{ scheme: "file", language: "nix" }, untitled];
+    return [{ scheme: "file", language: "nix" }];
   }
-  const own = within(root.folder.uri, "**");
-  return first ? [...own, untitled] : own;
+  return within(root.folder.uri, "**");
 }
 
 function areaSelector({ dir, deep }: Area): DocumentSelector {

@@ -39,6 +39,8 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 - **A changed setting always takes effect.** When you changed `nixls.nixVersion` or
   `nixls.formatter` twice in a short time, the older value could win.
+- **A new file works as soon as you save it.** Until then it has highlighting only. nixls
+  cannot read a file that is not on disk, and before it logged an error for each request.
 
 ## 0.0.8 - 2026-12-22
 

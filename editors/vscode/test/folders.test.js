@@ -131,9 +131,33 @@ test("one folder has one server, from the start, for every file", async () => {
   await running("api");
   editor.open(file("api/a.nix"));
   editor.open(file("loose/b.nix"));
-  editor.open(Uri.from({ scheme: "untitled", path: "Untitled-1" }));
-  await until(() => opened().length === 3, "the files open");
+  await until(() => opened().length === 2, "the files open");
   assert.deepStrictEqual(started(), ["api"]);
+});
+
+// The server refuses every request about a file that is not on disk.
+test("a file that was never saved goes to no server, and starts none", async () => {
+  const unsaved = Uri.from({ scheme: "untitled", path: "Untitled-1" });
+  activate(["api", "web"]);
+  editor.open(unsaved);
+  await settle();
+  assert.deepStrictEqual(started(), []);
+  editor.open(file("api/a.nix"));
+  await running("api");
+  await until(() => opened().length > 0, "the file opens");
+  await settle();
+  assert.deepStrictEqual(opened(), [["api", file("api/a.nix").toString()]]);
+  assert.deepStrictEqual([...ui.formatters].filter((f) => editor.match(f.selector, ui.documents[0])), []);
+});
+
+test("a file that was never saved goes to no server in a window with one folder", async () => {
+  activate(["api"]);
+  await running("api");
+  editor.open(Uri.from({ scheme: "untitled", path: "Untitled-1" }));
+  editor.open(file("api/a.nix"));
+  await until(() => opened().length > 0, "the file opens");
+  await settle();
+  assert.deepStrictEqual(opened(), [["api", file("api/a.nix").toString()]]);
 });
 
 test("each folder gets a server when its first Nix file opens", async () => {
@@ -189,13 +213,13 @@ test("files in no folder go to the first folder's server, and to no other", asyn
   editor.open(file("d.nix"));
   editor.open(Uri.file("/nix/store/x/e.nix"));
   editor.open(Uri.from({ scheme: "git", path: file("web/a.nix").path }));
-  await until(() => opened().length === 6, "the files open");
+  await until(() => opened().length === 5, "the files open");
   await settle();
-  assert.deepStrictEqual(opened().map(([at]) => at), ["web", "api", "api", "api", "api", "api"]);
+  assert.deepStrictEqual(opened().map(([at]) => at), ["web", "api", "api", "api", "api"]);
   const formatters = ui.documents.map(
     (document) => [...ui.formatters].filter((f) => editor.match(f.selector, document)).length
   );
-  assert.deepStrictEqual(formatters, [1, 1, 1, 1, 1, 1, 0]);
+  assert.deepStrictEqual(formatters, [1, 1, 1, 0, 1, 1, 0]);
 });
 
 test("a folder that leaves the window takes its server along, and a new one works", async () => {

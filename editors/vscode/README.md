@@ -57,7 +57,8 @@ remote side, and nixls uses the Nix that is there.
 - The server starts only in a workspace that you trust. Without trust you get
   highlighting.
 - The server needs files on disk. In a virtual workspace, such as a repository that you
-  opened from GitHub without a clone, you get highlighting.
+  opened from GitHub without a clone, you get highlighting. The same goes for a new file
+  until you save it.
 - With several folders in one window, each folder has its own server. It starts when you
   first open a Nix file of that folder. A folder inside another one shares the server of
   the outer one, and files outside of all folders go to the server of the first folder.
