@@ -54,6 +54,53 @@ func initialize(id, rootURI string) string {
 		`"initializationOptions":{"optionsPath":"off","packagesPath":"off"}}}`, id, rootURI))
 }
 
+// process is one running nixls.
+type process struct {
+	ctx    context.Context
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *lsp.Reader
+}
+
+// start runs the binary for at most limit. Killing the process closes its pipes,
+// so the limit also bounds every read. A failed test logs what it wrote to stderr.
+func start(t *testing.T, limit time.Duration) *process {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	cmd := exec.CommandContext(ctx, binary)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Logf("stderr:\n%s", &stderr)
+		}
+	})
+	return &process{ctx: ctx, cmd: cmd, stdin: stdin, stdout: lsp.NewReader(stdout)}
+}
+
+// wait returns the exit code. Read the output to its end first.
+func (p *process) wait(t *testing.T) int {
+	t.Helper()
+	_ = p.cmd.Wait()
+	if p.ctx.Err() != nil {
+		t.Errorf("server did not exit in time")
+	}
+	return p.cmd.ProcessState.ExitCode()
+}
+
 func TestConformance(t *testing.T) {
 	// A broken file makes the server publish diagnostics as soon as it can.
 	root := t.TempDir()
@@ -101,27 +148,10 @@ func TestConformance(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Killing the process closes its pipes, so this bounds every read.
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, binary)
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			stdin, err := cmd.StdinPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			stdout, err := cmd.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-
+			server := start(t, 10*time.Second)
+			reader := server.stdout
 			last := len(tc.frames) - 1
-			io.WriteString(stdin, strings.Join(tc.frames[:last], ""))
-			reader := lsp.NewReader(stdout)
+			io.WriteString(server.stdin, strings.Join(tc.frames[:last], ""))
 			var got []string
 			for len(got) < len(tc.wantReplies) {
 				reply, err := readReply(reader, len(got) > 0)
@@ -132,8 +162,8 @@ func TestConformance(t *testing.T) {
 				got = append(got, reply)
 			}
 			// The server may already have exited, so a write error is not a failure.
-			io.WriteString(stdin, tc.frames[last])
-			stdin.Close()
+			io.WriteString(server.stdin, tc.frames[last])
+			server.stdin.Close()
 			for {
 				reply, err := readReply(reader, true)
 				if err == io.EOF {
@@ -145,19 +175,13 @@ func TestConformance(t *testing.T) {
 				}
 				got = append(got, reply)
 			}
-			_ = cmd.Wait()
+			code := server.wait(t)
 
-			if ctx.Err() != nil {
-				t.Errorf("server did not exit in time")
-			}
 			if !slices.Equal(got, tc.wantReplies) {
 				t.Errorf("replies = %q, want %q", got, tc.wantReplies)
 			}
-			if code := cmd.ProcessState.ExitCode(); code != tc.wantExit {
+			if code != tc.wantExit {
 				t.Errorf("exit code = %d, want %d", code, tc.wantExit)
-			}
-			if t.Failed() {
-				t.Logf("stderr:\n%s", &stderr)
 			}
 		})
 	}
