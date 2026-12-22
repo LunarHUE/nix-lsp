@@ -28,6 +28,10 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Formatting** with the installed nixfmt, alejandra or nixpkgs-fmt, or the program
   in the new `nixls.formatter` setting. Programs inside the opened folder never run.
 - **Links** on paths that exist and on URLs in strings.
+- **Rename** for variables and arguments. Renaming an argument of a file also updates
+  the calls through `import` and `callPackage`. When some use cannot be found for
+  certain, nixls says why and changes nothing.
+- **Expand selection** follows the syntax.
 
 ### Changed (2026-12-22)
 

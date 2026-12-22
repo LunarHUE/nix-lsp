@@ -35,6 +35,9 @@ const (
 	MethodTextDocumentCodeAction        = "textDocument/codeAction"
 	MethodTextDocumentFormatting        = "textDocument/formatting"
 	MethodTextDocumentDocumentLink      = "textDocument/documentLink"
+	MethodTextDocumentPrepareRename     = "textDocument/prepareRename"
+	MethodTextDocumentRename            = "textDocument/rename"
+	MethodTextDocumentSelectionRange    = "textDocument/selectionRange"
 
 	// Workspace.
 	MethodWorkspaceSymbol                 = "workspace/symbol"

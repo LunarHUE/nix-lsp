@@ -202,6 +202,9 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   or with the program in `nixls.formatter`. Other editors can send `formatter` the way
   they send `nixVersion`. The program reads stdin, runs in `/` and has 10 seconds. A
   program inside the opened folder or repository never runs.
+- Rename for variables and arguments, with the callers in other files. It refuses,
+  with the reason, when it cannot find every use. Attributes cannot be renamed.
+- Expand and shrink selection along the syntax.
 - Clickable paths, where a directory opens its `default.nix`, and URLs in strings.
 - Editor niceties from the bundled extension: full TextMate syntax highlighting
   with embedded-bash regions in shebang strings, `script`/`shellHook` attrs,

@@ -521,6 +521,14 @@ type ServerCapabilities struct {
 
 	DocumentFormattingProvider bool                 `json:"documentFormattingProvider,omitempty"`
 	DocumentLinkProvider       *DocumentLinkOptions `json:"documentLinkProvider,omitempty"`
+	RenameProvider             *RenameOptions       `json:"renameProvider,omitempty"`
+	SelectionRangeProvider     bool                 `json:"selectionRangeProvider,omitempty"`
+}
+
+// RenameOptions advertises textDocument/rename, and whether the server answers
+// textDocument/prepareRename too.
+type RenameOptions struct {
+	PrepareProvider bool `json:"prepareProvider,omitempty"`
 }
 
 // DocumentLinkOptions advertises textDocument/documentLink. The links come with

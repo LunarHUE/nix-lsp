@@ -177,6 +177,9 @@ var handledMethods = []string{
 	lsp.MethodTextDocumentCodeAction,
 	lsp.MethodTextDocumentFormatting,
 	lsp.MethodTextDocumentDocumentLink,
+	lsp.MethodTextDocumentPrepareRename,
+	lsp.MethodTextDocumentRename,
+	lsp.MethodTextDocumentSelectionRange,
 	lsp.MethodWorkspaceSymbol,
 	lsp.MethodWorkspaceExecuteCommand,
 	lsp.MethodWorkspaceDidChangeWatchedFiles,
@@ -216,6 +219,8 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 
 				DocumentFormattingProvider: true,
 				DocumentLinkProvider:       &lsp.DocumentLinkOptions{},
+				RenameProvider:             &lsp.RenameOptions{PrepareProvider: true},
+				SelectionRangeProvider:     true,
 			},
 			ServerInfo: &lsp.ServerInfo{
 				Name: "nix-lsp",
@@ -249,6 +254,12 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		return h.formatting(ctx, params)
 	case lsp.MethodTextDocumentDocumentLink:
 		return h.documentLink(ctx, params)
+	case lsp.MethodTextDocumentPrepareRename:
+		return h.prepareRename(ctx, params)
+	case lsp.MethodTextDocumentRename:
+		return h.rename(ctx, params)
+	case lsp.MethodTextDocumentSelectionRange:
+		return h.selectionRange(ctx, params)
 	case lsp.MethodWorkspaceSymbol:
 		return h.workspaceSymbol(ctx, params)
 	case lsp.MethodWorkspaceExecuteCommand:

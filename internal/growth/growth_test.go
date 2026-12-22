@@ -20,6 +20,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/links"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rename"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 	"github.com/wesleybaldwin/nix-lsp/internal/format"
@@ -73,6 +74,8 @@ var shapes = map[string]func(n int) string{
 	"open-inherit": func(n int) string {
 		return "let cfg = config.a; in {\n" + lines(n/2, "  inherit (cfg) a#;\n") + "  inherit (cfg)\n" + lines(n/2, "  b# = { c = 1; };\n")
 	},
+	"used":  func(n int) string { return "let x = 1; in [\n" + lines(n, "  x { inherit x; }\n") + "]\n" },
+	"calls": func(n int) string { return "{\n" + lines(n, "  a# = import ./x.nix { q = #; };\n") + "}\n" },
 	"no-semicolon": func(n int) string {
 		return "{ config, ... }: {\n" + lines(n/10, "  services.openssh.a# = 1\n"+strings.Repeat("  b# = 1;\n", 9)) + "}\n"
 	},
@@ -129,6 +132,8 @@ func newInput(t testing.TB, source string) *input {
 	in.position, err = json.Marshal(map[string]any{
 		"textDocument": map[string]any{"uri": uri},
 		"position":     at,
+		"positions":    []any{at},
+		"newName":      "renamed",
 		"range":        map[string]any{"start": at, "end": at},
 		"context":      map[string]any{"includeDeclaration": true},
 	})
@@ -193,6 +198,15 @@ var stages = map[string]func(in *input){
 		format.Edits(in.source, []byte(strings.Join(strings.Fields(string(in.source)), " ")))
 		format.Edits(in.source, []byte(strings.ReplaceAll(string(in.source), ";", " ")))
 		format.Edits(in.source, []byte(strings.Repeat("z ", len(in.source)/2)))
+	},
+	"request/prepare name": request(lsp.MethodTextDocumentPrepareRename),
+	"request/rename":       request(lsp.MethodTextDocumentRename),
+	"request/selection":    request(lsp.MethodTextDocumentSelectionRange),
+	"callers": func(in *input) {
+		(&rename.Argument{Name: "q", NewName: "renamed"}).Callers(context.Background(), rename.Workspace{
+			Paths: []string{in.path},
+			Read:  func(string) ([]byte, error) { return in.source, nil },
+		}, filepath.Join(filepath.Dir(in.path), "x.nix"))
 	},
 }
 

@@ -44,6 +44,11 @@ func capabilityMappings(caps lsp.ServerCapabilities) []capabilityMapping {
 			lsp.MethodTextDocumentCompletion,
 			lsp.MethodCompletionItemResolve,
 		}},
+		{"renameProvider", caps.RenameProvider != nil, []string{
+			lsp.MethodTextDocumentRename,
+			lsp.MethodTextDocumentPrepareRename,
+		}},
+		{"selectionRangeProvider", caps.SelectionRangeProvider, []string{lsp.MethodTextDocumentSelectionRange}},
 	}
 }
 
