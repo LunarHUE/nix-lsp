@@ -142,6 +142,21 @@ func TestBindingDiagnostics(t *testing.T) {
 			want: []wantDiagnostic{{`duplicate binding "a.b"`, syntax.SeverityError}},
 		},
 		{
+			name: "sets with the same name merge",
+			src:  "{ a = { b = 1; }; a = { c = 2; }; a.d = 3; }",
+			want: nil,
+		},
+		{
+			name: "merged sets that clash inside flagged",
+			src:  "{ a = { b = 1; }; a.b = 2; }",
+			want: []wantDiagnostic{{`duplicate binding "a.b"`, syntax.SeverityError}},
+		},
+		{
+			name: "path below a plain value flagged",
+			src:  "{ a = 1; a.b = 2; }",
+			want: []wantDiagnostic{{`duplicate binding "a"`, syntax.SeverityError}},
+		},
+		{
 			name: "dynamic keys skipped",
 			src:  "let x = 1; in { ${x} = 1; ${x} = 2; }",
 			want: nil,

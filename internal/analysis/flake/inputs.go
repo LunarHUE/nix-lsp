@@ -319,7 +319,7 @@ func unwrapParen(node syntax.Node) syntax.Node {
 	return node
 }
 
-// staticSegments returns the identifier text and node of each attrpath segment,
+// staticSegments returns the name and node of each attrpath segment,
 // or ok=false if the attrpath is empty or holds any dynamic segment.
 func staticSegments(attrpath syntax.Node) ([]string, []syntax.Node, bool) {
 	if attrpath.IsZero() {
@@ -332,10 +332,11 @@ func staticSegments(attrpath syntax.Node) ([]string, []syntax.Node, bool) {
 	segs := make([]string, 0, len(children))
 	nodes := make([]syntax.Node, 0, len(children))
 	for _, child := range children {
-		if child.Kind() != "identifier" {
+		name, ok := syntax.StaticName(child)
+		if !ok {
 			return nil, nil, false
 		}
-		segs = append(segs, child.Text())
+		segs = append(segs, name)
 		nodes = append(nodes, child)
 	}
 	return segs, nodes, true

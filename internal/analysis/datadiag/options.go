@@ -1,8 +1,12 @@
 package datadiag
 
 import (
+	_ "embed"
+	"slices"
 	"strings"
+	"sync"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/diag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -17,18 +21,33 @@ var firstSegmentSkip = map[string]bool{
 	"disabledModules": true,
 }
 
-// OptionDiagnostics reports module option paths that name no documented option.
-// It runs only for a file that passes the module gate (a `config`-formal function
-// module, or a plain attrset with at least two binding paths that resolve exactly
-// to a documented option), so an arbitrary data attrset is never flagged. Within
-// a module it enumerates every static binding attrpath (nested attrsets compose
-// full paths, exactly like option hover's assembly but file-wide), strips one
-// leading `config`, skips module-machinery and dynamic paths, and walks each into
-// the option trie, emitting at most one diagnostic per path on the first segment
-// that names no child of a known option group — and only when a near-miss
-// sibling exists to suggest, so a real-but-undocumented option (declared
-// internal/invisible, hence absent from options.json) is never flagged. A nil
-// tree or index yields none.
+// minServiceName is the shortest name offered below `services` and `programs`,
+// where third-party modules add names of their own and short names are close to
+// each other by chance, as tincr and tinc are.
+const minServiceName = 5
+
+//go:embed options.txt
+var otherOptionsList string
+
+// otherOptions holds option paths the option data cannot speak for; options.txt
+// says which.
+var otherOptions = sync.OnceValue(func() map[string]bool {
+	paths := map[string]bool{}
+	for line := range strings.Lines(otherOptionsList) {
+		if !strings.HasPrefix(line, "#") {
+			paths[strings.TrimSpace(line)] = true
+		}
+	}
+	return paths
+})
+
+// OptionDiagnostics reports misspelled segments of module option paths. It runs
+// only for a file that passes the module gate, and flags a name when all of these
+// hold: it is no child of a known option group, it is one typing mistake away from
+// a child, nothing says the name is real (options.txt, or an option declared in the
+// same file), and the file makes sense with the correction. The option data has no
+// renamed, hidden or third-party options, so an unknown name alone means nothing.
+// A nil tree or index yields none.
 func OptionDiagnostics(tree *syntax.Tree, index *options.Index) []Diagnostic {
 	if tree == nil || index == nil {
 		return nil
@@ -42,14 +61,110 @@ func OptionDiagnostics(tree *syntax.Tree, index *options.Index) []Diagnostic {
 		return nil
 	}
 
-	var out []Diagnostic
+	var findings []diag.Finding
+	var declared map[string]bool
+	judged := map[string][]string{} // corrections by misspelled path
 	for _, b := range bindings {
-		if d, ok := descendOption(root, b.segs, b.ranges); ok {
-			out = append(out, d)
+		group, at, names := misspelling(root, b.segs)
+		if len(names) == 0 {
+			continue
+		}
+		path := strings.Join(b.segs[:at+1], ".")
+		if declared == nil {
+			declared = declaredOptions(tree)
+		}
+		if otherOptions()[path] || declared[path] {
+			continue
+		}
+		fixes, ok := judged[path]
+		if !ok {
+			fixes = slices.DeleteFunc(names, func(name string) bool {
+				return at == 1 && len(name) < minServiceName && (b.segs[0] == "services" || b.segs[0] == "programs") ||
+					!explains(group, name, b.segs[:at+1], bindings)
+			})
+			fixes = fixes[:min(len(fixes), maxSuggestions)]
+			judged[path] = fixes
+		}
+		if len(fixes) > 0 {
+			findings = append(findings, diag.New(b.ranges[at], syntax.SeverityWarning, CodeUnknownOption,
+				"unknown option: "+path+" (did you mean "+fixes[0]+"?)", quoteNames(fixes)...))
 		}
 	}
-	sortByRange(out)
-	return out
+	return publish(tree, findings)
+}
+
+// explains reports whether every binding under the misspelled path makes sense
+// once its last segment, a child of group, reads name. A path from a module this
+// check knows nothing about rarely does.
+func explains(group options.Cursor, name string, path []string, bindings []moduleBinding) bool {
+	child, ok := group.Child(name)
+	if !ok {
+		return false
+	}
+	for _, b := range bindings {
+		if len(b.segs) >= len(path) && slices.Equal(b.segs[:len(path)], path) && !fits(child, b.segs[len(path):], b.value) {
+			return false
+		}
+	}
+	return true
+}
+
+// fits reports whether value may be bound at segs below cur. A second misspelling
+// further down still fits.
+func fits(cur options.Cursor, segs []string, value syntax.Node) bool {
+	for _, seg := range segs {
+		if typ, ok := cur.Type(); ok {
+			return options.ParseType(typ).Accepts(options.Literal{Kind: options.Attrs}) != options.Invalid
+		}
+		next, ok := cur.Wildcard()
+		if !ok {
+			next, ok = cur.Child(seg)
+		}
+		if !ok {
+			return len(nearest(seg, cur.ChildNames())) > 0
+		}
+		cur = next
+	}
+	if typ, ok := cur.Type(); ok {
+		return options.ParseType(typ).Accepts(literal(value)) != options.Invalid
+	}
+	kind := literal(value).Kind
+	return kind == 0 || kind == options.Attrs
+}
+
+// declaredOptions returns the paths the file declares under `options`, and the
+// groups they are in.
+func declaredOptions(tree *syntax.Tree) map[string]bool {
+	declared := map[string]bool{}
+	var walk func(node syntax.Node, prefix []string, depth int)
+	walk = func(node syntax.Node, prefix []string, depth int) {
+		if depth > maxUnwrap {
+			return
+		}
+		node = syntax.Unwrap(node)
+		if node.Kind() == "binary_expression" { // { a = ...; } // { b = ...; }
+			walk(node.ChildByFieldName("left"), prefix, depth+1)
+			walk(node.ChildByFieldName("right"), prefix, depth+1)
+			return
+		}
+		for _, entry := range attrsetBindingSet(node).NamedChildren() {
+			if entry.Kind() != "binding" {
+				continue
+			}
+			segs, _, ok := attrpathSegments(entry.ChildByFieldName("attrpath"))
+			if !ok || len(prefix) == 0 && segs[0] != "options" {
+				continue
+			}
+			path := concatStrings(prefix, segs)
+			for n := 2; n <= len(path); n++ {
+				declared[strings.Join(path[1:n], ".")] = true
+			}
+			walk(entry.ChildByFieldName("expression"), path, depth+1)
+		}
+	}
+	body, _ := moduleShape(tree)
+	walk(body, nil, 0)
+	return declared
 }
 
 // moduleBinding is one enumerated, normalized module option binding: the full
@@ -146,73 +261,30 @@ func enumerate(bindingSet syntax.Node, prefixSegs []string, prefixRanges []synta
 	}
 }
 
-// descendOption walks segs into the option trie from root, per the conservative
-// rules: stop silently at or beyond a documented option; accept an arbitrary
-// instance segment through a "<name>"/"*" wildcard; descend a matching concrete
-// child; and, only at an interior group node past the first segment, flag the
-// first segment that matches no concrete child. It returns at most one diagnostic.
-func descendOption(root options.Cursor, segs []string, ranges []syntax.Range) (Diagnostic, bool) {
+// misspelling walks segs into the option trie and returns the group and position
+// of the first segment that is one typing mistake away from a child, with the
+// names it may stand for. It accepts anything below an option or in the place of a
+// "<name>" wildcard. A first segment is never misspelled: one that names no
+// top-level group belongs to some other kind of file.
+func misspelling(root options.Cursor, segs []string) (group options.Cursor, at int, names []string) {
 	cur := root
 	for i, seg := range segs {
 		if cur.HasDoc() {
-			// A real option leaf (or a freeform/attrsOf option): deeper segments are
-			// normal values, never unknown options.
-			return Diagnostic{}, false
+			break
 		}
-		if wc, ok := cur.Wildcard(); ok {
-			// This node names instances (services.<name>, users.users.<name>): seg is
-			// an arbitrary instance name, so accept it and descend through the wildcard.
-			cur = wc
-			continue
+		next, ok := cur.Wildcard()
+		if !ok {
+			next, ok = cur.Child(seg)
 		}
-		if child, ok := cur.Child(seg); ok {
-			cur = child
-			continue
+		if !ok {
+			if i > 0 {
+				names = nearest(seg, cur.ChildNames())
+			}
+			return cur, i, names
 		}
-		// seg is not a concrete child here.
-		if i == 0 {
-			// A first segment that reaches no top-level namespace is not an option path
-			// at all (e.g. isoImage.* from the installer profile): stay silent.
-			return Diagnostic{}, false
-		}
-		names := cur.ChildNames()
-		if len(names) == 0 {
-			// Not an interior group with concrete children: nothing to compare against.
-			return Diagnostic{}, false
-		}
-		suggestions := suggest(seg, names)
-		if len(suggestions) == 0 {
-			// No near-miss sibling: the channel options.json only carries DOCUMENTED
-			// options, and NixOS declares some real ones with internal/invisible
-			// flags (system.disableInstallerTools is absent while its siblings are
-			// present). A genuine typo is by definition within a couple of edits of
-			// a real documented sibling; an unknown segment this far from every
-			// child is more likely a dataset-hidden real option than a typo, so
-			// stay silent — exactly the gate the package check applies.
-			return Diagnostic{}, false
-		}
-		return buildOptionDiagnostic(segs[:i+1], ranges[i], suggestions), true
+		cur = next
 	}
-	// The whole path landed on a node (a group or a leaf): not an unknown option.
-	return Diagnostic{}, false
-}
-
-// buildOptionDiagnostic assembles the warning for an unknown option segment: the
-// message names the path so far and the best suggestion (the near-miss gate in
-// descendOption guarantees at least one); Suggestions carries all offered
-// replacements for the quick fix.
-func buildOptionDiagnostic(pathSoFar []string, r syntax.Range, suggestions []string) Diagnostic {
-	message := "unknown option: " + strings.Join(pathSoFar, ".") +
-		" (did you mean " + suggestions[0] + "?)"
-	return Diagnostic{
-		Diagnostic: syntax.Diagnostic{
-			Message:  message,
-			Range:    r,
-			Code:     CodeUnknownOption,
-			Severity: syntax.SeverityWarning,
-		},
-		Suggestions: quoteNames(suggestions),
-	}
+	return cur, 0, nil
 }
 
 // moduleShape looks through wrappers and function bodies to the attribute set the

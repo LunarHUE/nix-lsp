@@ -14,7 +14,8 @@ import "github.com/wesleybaldwin/nix-lsp/internal/dataset/table"
 // Cursor is a read-only position at one node of the option trie. Its zero value
 // is unusable; obtain the root with Index.Root and move with Child or Wildcard.
 type Cursor struct {
-	n table.Node
+	ix *Index
+	n  table.Node
 }
 
 // Root returns a cursor at the trie root, reporting ok=false when the index is
@@ -23,7 +24,7 @@ func (ix *Index) Root() (Cursor, bool) {
 	if ix == nil {
 		return Cursor{}, false
 	}
-	return Cursor{n: ix.table.Root()}, true
+	return Cursor{ix, ix.table.Root()}, true
 }
 
 // HasDoc reports whether this node documents a concrete option, i.e. it is an
@@ -33,6 +34,15 @@ func (ix *Index) Root() (Cursor, bool) {
 func (c Cursor) HasDoc() bool {
 	_, ok := c.n.Record()
 	return ok
+}
+
+// Type returns the type description of the option at this node.
+func (c Cursor) Type() (string, bool) {
+	rec, ok := c.n.Record()
+	if !ok {
+		return "", false
+	}
+	return c.ix.table.Label(rec), true
 }
 
 // Wildcard returns the cursor reached through this node's placeholder child
@@ -45,14 +55,14 @@ func (c Cursor) Wildcard() (Cursor, bool) {
 	if len(wild) == 0 {
 		return Cursor{}, false
 	}
-	return Cursor{n: wild[0]}, true
+	return Cursor{c.ix, wild[0]}, true
 }
 
 // Child returns the cursor for the concrete child named seg, reporting ok=false
 // when no such child exists.
 func (c Cursor) Child(seg string) (Cursor, bool) {
 	child, ok := c.n.Child(seg)
-	return Cursor{n: child}, ok
+	return Cursor{c.ix, child}, ok
 }
 
 // ChildNames returns this node's concrete child segment names in order. The

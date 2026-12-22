@@ -10,8 +10,7 @@
 package datadiag
 
 import (
-	"sort"
-
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/diag"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -33,16 +32,16 @@ const (
 // option-type-mismatch carries none.
 type Diagnostic struct {
 	syntax.Diagnostic
-	// Suggestions are the replacement texts for the flagged range, best (smallest
-	// edit distance) first. For an option they are single child-segment names; for
-	// a package they are full dotted attribute paths.
+	// Suggestions are the replacement texts for the flagged range, best first. For
+	// an option they are single child-segment names; for a package they are full
+	// dotted attribute paths.
 	Suggestions []string
 }
 
 const (
 	// maxSuggestions caps the did-you-mean replacements offered for one diagnostic.
 	maxSuggestions = 3
-	// maxDistance is the largest Levenshtein distance a candidate name may sit from
+	// maxDistance is the largest Levenshtein distance an enum value may sit from
 	// the flagged text to be offered as a suggestion.
 	maxDistance = 2
 	// maxUnwrap bounds every structural ascent/descent so a pathological tree
@@ -50,36 +49,43 @@ const (
 	maxUnwrap = 64
 )
 
-// suggest returns up to maxSuggestions candidate names within maxDistance edits
-// of target, best (smallest distance) first, ties broken by name. It mirrors
-// server.suggestFollowsNames, the follows did-you-mean twin.
-func suggest(target string, candidates []string) []string {
-	type scored struct {
-		name string
-		dist int
-	}
-	var matches []scored
+// nearest returns the candidates one typing mistake away from target, in order.
+func nearest(target string, candidates []string) []string {
+	var out []string
 	for _, name := range candidates {
-		if name == target {
-			// An exact match is not a typo; never suggest replacing a name with itself.
-			continue
-		}
-		if d := levenshtein(target, name); d <= maxDistance {
-			matches = append(matches, scored{name: name, dist: d})
+		if oneMistake(target, name) {
+			out = append(out, name)
 		}
 	}
-	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].dist != matches[j].dist {
-			return matches[i].dist < matches[j].dist
-		}
-		return matches[i].name < matches[j].name
-	})
-	out := make([]string, 0, maxSuggestions)
-	for _, m := range matches {
-		out = append(out, m.name)
-		if len(out) == maxSuggestions {
-			break
-		}
+	return out
+}
+
+// oneMistake reports whether adding, dropping or changing one character, or
+// swapping two neighbours, turns a into b. Names two mistakes apart are mostly two
+// different names.
+func oneMistake(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if a == b || len(b)-len(a) > 1 {
+		return false
+	}
+	i := 0
+	for i < len(a) && a[i] == b[i] {
+		i++
+	}
+	if len(a) < len(b) {
+		return a[i:] == b[i+1:]
+	}
+	return a[i+1:] == b[i+1:] ||
+		i+1 < len(a) && a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:]
+}
+
+// publish passes findings through the publish gate.
+func publish(tree *syntax.Tree, findings []diag.Finding) []Diagnostic {
+	var out []Diagnostic
+	for _, p := range diag.Publish(tree, func() *diag.Guards { return diag.GuardsOf(tree) }, findings) {
+		out = append(out, Diagnostic{Diagnostic: p.Diagnostic, Suggestions: p.Fixes})
 	}
 	return out
 }
@@ -113,18 +119,6 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
-}
-
-// sortByRange orders diagnostics by their flagged range's start position for
-// deterministic output.
-func sortByRange(diagnostics []Diagnostic) {
-	sort.SliceStable(diagnostics, func(i, j int) bool {
-		a, b := diagnostics[i].Range, diagnostics[j].Range
-		if a.Start.Line != b.Start.Line {
-			return a.Start.Line < b.Start.Line
-		}
-		return a.Start.Character < b.Start.Character
-	})
 }
 
 // attrsetBindingSet returns the binding_set of value when value, after

@@ -100,7 +100,7 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 			return Result{}, err
 		}
 	}
-	diagnostics = append(diagnostics, importDiagnostics(state, path, found)...)
+	diagnostics = append(diagnostics, importDiagnostics(state, path, tree, found)...)
 	diagnostics = append(diagnostics, static.BindingDiagnostics(bindings, tree)...)
 	if rel, ok := state.Rel(path); ok && rel == "flake.nix" {
 		model, err := file.FlakeModel(ctx)
@@ -109,7 +109,7 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		}
 		// A missing or unreadable lock turns the lock checks off.
 		lock, err := flake.ParseLock(state.Lock)
-		diagnostics = append(diagnostics, flake.Diagnostics(model, lock, err == nil)...)
+		diagnostics = append(diagnostics, flake.Publish(tree, model, lock, err == nil)...)
 	}
 	// Error recovery can reparent nodes and make a wrong option path, so a
 	// broken tree gets no dataset diagnostics.
@@ -117,8 +117,8 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		if data := snap.Options; data != nil {
 			if data.ID.Exact {
 				diagnostics = appendDataset(diagnostics, datadiag.OptionDiagnostics(tree, data.Index))
+				diagnostics = appendDataset(diagnostics, datadiag.OptionTypeDiagnostics(tree, data.Index))
 			}
-			diagnostics = appendDataset(diagnostics, datadiag.OptionTypeDiagnostics(tree, data.Index))
 		}
 		loaded := func() *dataset.Snapshot[*packages.Index] { return snap.Packages }
 		diagnostics = appendDataset(diagnostics, datadiag.PackageDiagnostics(tree, loaded))
@@ -158,7 +158,7 @@ func address(snap *Snapshot, path string) Result {
 
 // importDiagnostics hands found to static, which still takes edges. An edge
 // cannot say "unknown", so an unknown target passes as present and tracked.
-func importDiagnostics(state *project.State, path string, found []imports.Import) []syntax.Diagnostic {
+func importDiagnostics(state *project.State, path string, tree *syntax.Tree, found []imports.Import) []syntax.Diagnostic {
 	edges := make([]imports.Edge, len(found))
 	for i, target := range found {
 		edges[i] = imports.Edge{
@@ -172,7 +172,7 @@ func importDiagnostics(state *project.State, path string, found []imports.Import
 		}
 	}
 	workspace := project.Workspace{Root: state.Root, HasFlake: state.HasFlake, HasGit: true}
-	return static.ImportDiagnostics(workspace, edges)
+	return static.ImportDiagnostics(workspace, tree, edges)
 }
 
 func inWorkspace(state *project.State, path string) bool {

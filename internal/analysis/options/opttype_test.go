@@ -94,6 +94,26 @@ func TestAccepts(t *testing.T) {
 	}
 }
 
+func TestTypeKind(t *testing.T) {
+	for desc, want := range map[string]Kind{
+		`boolean`:         Bool,
+		`null or boolean`: Bool,
+		`null`:            0,
+		`16 bit unsigned integer; between 0 and 65535 (both inclusive)`:         Int,
+		`list of 16 bit unsigned integer; between 0 and 65535 (both inclusive)`: List,
+		`null or string without spaces`:                                         String,
+		`one of "yes", "no"`:                                                    String,
+		`open submodule of attribute set of (string)`:                           Attrs,
+		`boolean or value "relaxed" (singular enum)`:                            0,
+		`null or package`:                                                       0,
+		`submodule`:                                                             0,
+	} {
+		if got := ParseType(desc).Kind(); got != want {
+			t.Errorf("Kind(%q) = %v, want %v", desc, got, want)
+		}
+	}
+}
+
 func TestTypeEnumValues(t *testing.T) {
 	for desc, want := range map[string][]string{
 		`one of "a", "b"`:                            {"a", "b"},

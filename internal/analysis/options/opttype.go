@@ -67,7 +67,7 @@ var (
 	floatType  = regexp.MustCompile(`^(positive |unsigned )?floating point number` + bounds + `$`)
 	stringType = regexp.MustCompile(`^(string|non-empty string|(\(optionally newline-terminated\) )?single-line string|strings concatenated with "([^"\\]|\\.)*")$`)
 	listType   = regexp.MustCompile(`^(list|non-empty \(list) of `)
-	attrsType  = regexp.MustCompile(`^(lazy )?attribute set( of |$)`)
+	attrsType  = regexp.MustCompile(`^((lazy )?attribute set( of |$)|open submodule of )`)
 	noSpaces   = regexp.MustCompile(`^[^ \t]*$`)
 	// bracketEscape finds a backslash inside a bracket expression, which Nix's
 	// POSIX regexes read as a plain character and Go does not.
@@ -277,6 +277,21 @@ func (m member) accepts(l Literal) Verdict {
 		return Valid
 	}
 	return Invalid
+}
+
+// Kind returns the one kind the type has besides null, or 0 when it has several or
+// is not fully known.
+func (t Type) Kind() Kind {
+	var kind Kind
+	for _, m := range t.members {
+		if m.kind == 0 || kind != 0 && m.kind != kind && m.kind != Null {
+			return 0
+		}
+		if m.kind != Null {
+			kind = m.kind
+		}
+	}
+	return kind
 }
 
 // EnumValues returns the string values the type names, in order.

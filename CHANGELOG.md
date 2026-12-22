@@ -31,6 +31,15 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ### Fixed (2026-12-22)
 
+- **Far fewer false warnings.** Over 15,792 files from 78 public Nix projects, wrong
+  warnings fell from 1,278 to 22. A name is reported as unknown only when it is one
+  typing mistake from a real one and the correction fits the value you gave. 95% of
+  planted one-letter typos in option names are still caught.
+- **Sets that Nix merges**, such as `a = { b = 1; }; a = { c = 2; };`, are no longer
+  duplicates, and real clashes inside them are now found.
+- **Imports that may be missing** are left alone: those behind `pathExists`, and files
+  a build makes from a `.in` template.
+- **Quoted flake input names** are read like any other.
 - **`~/${name}` paths and empty `inherit;`** are no longer syntax errors.
 - **`inputs.self`** settings such as `inputs.self.submodules` no longer count as an
   input missing from `flake.lock`.

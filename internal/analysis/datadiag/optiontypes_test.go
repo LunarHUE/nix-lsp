@@ -102,7 +102,7 @@ func TestOptionTypeAttrsetMismatch(t *testing.T) {
 		{"nix.settings", "type mismatch: nix.settings expects attribute set, got string"},
 		{"systemd.services", "type mismatch: systemd.services expects attribute set, got string"},
 	} {
-		src := module("  " + tc.path + ` = "x";`)
+		src := module("  boot.loader.systemd-boot.enable = true;\n  " + tc.path + ` = "x";`)
 		diags := optionTypeDiags(t, src)
 		if len(diags) != 1 {
 			t.Fatalf("%s: got %d diagnostics, want 1: %+v", tc.path, len(diags), diags)
@@ -148,7 +148,7 @@ func TestOptionTypeNullOrAcceptsNull(t *testing.T) {
 	if diags := optionTypeDiags(t, module(`  time.timeZone = null;`)); len(diags) != 0 {
 		t.Fatalf("null value: got %d diagnostics, want 0: %+v", len(diags), diags)
 	}
-	diags := optionTypeDiags(t, module(`  time.timeZone = 5;`))
+	diags := optionTypeDiags(t, module("  boot.loader.systemd-boot.enable = true;\n  time.timeZone = 5;"))
 	if len(diags) != 1 {
 		t.Fatalf("integer value: got %d diagnostics, want 1: %+v", len(diags), diags)
 	}
@@ -158,10 +158,9 @@ func TestOptionTypeNullOrAcceptsNull(t *testing.T) {
 }
 
 func TestOptionTypeUnrecognizedTypesSilent(t *testing.T) {
-	// Enum, package, and path types are outside the mapping and never flagged, even
-	// with an obviously wrong literal kind.
-	src := module(`  services.openssh.settings.PermitRootLogin = 5;
-  users.users.alice.shell = 5;
+	// Package and path types are not fully known and never flagged, even with an
+	// obviously wrong literal kind.
+	src := module(`  users.users.alice.shell = 5;
   users.users.alice.home = 5;`)
 	if diags := optionTypeDiags(t, src); len(diags) != 0 {
 		t.Fatalf("got %d diagnostics, want 0: %+v", len(diags), diags)
@@ -169,12 +168,12 @@ func TestOptionTypeUnrecognizedTypesSilent(t *testing.T) {
 }
 
 func TestOptionTypeComputedValuesSilent(t *testing.T) {
-	// References, function calls, selects, and interpolation-bearing strings are all
-	// dynamic: the type check must leave every one of them alone.
+	// References, function calls and selects are computed, and so is what an
+	// interpolated string says: the type check must leave every one of them alone.
 	src := module(`  networking.firewall.enable = lib.mkForce true;
   boot.loader.systemd-boot.enable = cfg.wanted;
   systemd.services.web.description = config.networking.hostName;
-  networking.firewall.enable = "${toString y}";`)
+  networking.hostId = "${toString y}";`)
 	if diags := optionTypeDiags(t, src); len(diags) != 0 {
 		t.Fatalf("got %d diagnostics, want 0: %+v", len(diags), diags)
 	}
@@ -195,45 +194,6 @@ func TestOptionTypeNilInputs(t *testing.T) {
 	}
 	if diags := OptionTypeDiagnostics(mustParse(t, `{}`), nil); diags != nil {
 		t.Errorf("OptionTypeDiagnostics(nil index) = %v, want nil", diags)
-	}
-}
-
-// TestOptionExpectedKind pins the type-string mapping, including the cases the
-// fixture cannot cover (plain integers) and the ordering hazard where a list of
-// integers must not be read as an integer.
-func TestOptionExpectedKind(t *testing.T) {
-	tests := []struct {
-		typ       string
-		kind      valueKind
-		allowNull bool
-		ok        bool
-	}{
-		{"boolean", valueBool, false, true},
-		{"null or boolean", valueBool, true, true},
-		{"signed integer", valueInt, false, true},
-		{"unsigned integer", valueInt, false, true},
-		{"16 bit unsigned integer; between 0 and 65535 (both inclusive)", valueInt, false, true},
-		{"string", valueString, false, true},
-		{"null or string without spaces", valueString, true, true},
-		{"single-line string", valueString, false, true},
-		{"(optionally newline-terminated) single-line string", valueString, false, true},
-		{"list of package", valueList, false, true},
-		{"list of 16 bit unsigned integer; between 0 and 65535 (both inclusive)", valueList, false, true},
-		{"attribute set of (submodule)", valueAttrset, false, true},
-		{"submodule", valueAttrset, false, true},
-		{"open submodule of attribute set of (...)", valueAttrset, false, true},
-		{`one of "yes", "no"`, 0, false, false},
-		{"package", 0, false, false},
-		{"absolute path, not containing newlines or colons", 0, false, false},
-		{"either bool or string", 0, false, false},
-		{"", 0, false, false},
-	}
-	for _, tc := range tests {
-		kind, allowNull, ok := optionExpectedKind(tc.typ)
-		if ok != tc.ok || allowNull != tc.allowNull || (ok && kind != tc.kind) {
-			t.Errorf("optionExpectedKind(%q) = (%v, %v, %v), want (%v, %v, %v)",
-				tc.typ, kind, allowNull, ok, tc.kind, tc.allowNull, tc.ok)
-		}
 	}
 }
 
@@ -299,13 +259,11 @@ func TestOptionTypeEnumInterpolationSilent(t *testing.T) {
 	}
 }
 
-// TestOptionTypeEnumNonStringSkipped proves an integer enum is not value-checked:
-// the parser reports no string members, so any literal there is left alone.
-func TestOptionTypeEnumNonStringSkipped(t *testing.T) {
+func TestOptionTypeIntegerEnum(t *testing.T) {
 	index := mustIndex(t, `{"x.y": {"loc": ["x","y"], "type": "one of 1, 2, 3"}, "x.z": {"loc": ["x","z"], "type": "boolean"}}`)
 	tree := mustParse(t, "{ config, ... }:\n{\n  x.y = \"maybe\";\n  x.z = true;\n}\n")
-	if diags := OptionTypeDiagnostics(tree, index); len(diags) != 0 {
-		t.Errorf("integer enum value flagged: %+v", diags)
+	if diags := OptionTypeDiagnostics(tree, index); len(diags) != 1 {
+		t.Errorf("string for an integer enum: got %+v, want one diagnostic", diags)
 	}
 }
 
@@ -342,7 +300,7 @@ func TestOptionTypePatternUncompilableSilent(t *testing.T) {
 }
 
 func TestOptionTypeStringWithoutSpaces(t *testing.T) {
-	src := module(`  time.timeZone = "New York";`)
+	src := module("  boot.loader.systemd-boot.enable = true;\n  time.timeZone = \"New York\";")
 	diags := optionTypeDiags(t, src)
 	if len(diags) != 1 {
 		t.Fatalf("got %d diagnostics, want 1: %+v", len(diags), diags)

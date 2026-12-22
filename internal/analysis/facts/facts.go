@@ -459,7 +459,7 @@ func fileDiagnostics(ctx context.Context, q *memo.Context, key memo.Key) (any, e
 			diagnostics = append(diagnostics, e.Diagnostic)
 		}
 	}
-	diagnostics = append(diagnostics, static.ImportDiagnostics(workspace.Workspace, edges)...)
+	diagnostics = append(diagnostics, static.ImportDiagnostics(workspace.Workspace, tree, edges)...)
 	diagnostics = append(diagnostics, static.BindingDiagnostics(file, tree)...)
 	diagnostics = append(diagnostics, static.DialectDiagnostics(file, tree)...)
 
@@ -474,7 +474,7 @@ func fileDiagnostics(ctx context.Context, q *memo.Context, key memo.Key) (any, e
 			return nil, err
 		}
 		lock, hasLock := parseFlakeLock(lockBytes)
-		diagnostics = append(diagnostics, flake.Diagnostics(model, lock, hasLock)...)
+		diagnostics = append(diagnostics, flake.Publish(tree, model, lock, hasLock)...)
 		diagnostics = append(diagnostics, flake.DialectDiagnostics(file.Dialect, tree, model)...)
 	}
 	return diagnostics, nil

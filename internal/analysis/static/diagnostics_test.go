@@ -523,3 +523,24 @@ func parse(t *testing.T, content string) *syntax.Tree {
 	}
 	return tree
 }
+
+// A missing target is only a mistake when nothing says it may be missing: a test
+// for the file, or a template that a build turns into it.
+func TestMissingImportThatIsExpected(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "defs.nix.in"), "{ version = \"@version@\"; }")
+	workspace := project.Workspace{Root: normalize(t, root)}
+	for _, src := range []string{
+		"if builtins.pathExists ./local.nix then import ./local.nix else { }",
+		"import ./defs.nix",
+	} {
+		source := writeFile(t, filepath.Join(root, "default.nix"), src)
+		diagnostics, err := FileDiagnostics(workspace, source, parse(t, src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(diagnostics) != 0 {
+			t.Errorf("%s: got %v, want none", src, diagnostics)
+		}
+	}
+}

@@ -3,8 +3,10 @@ package flake
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/diag"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -22,6 +24,20 @@ const (
 	CodeUnusedInput = "unused-input"
 )
 
+// Publish returns the Diagnostics of the flake.nix in tree that pass the publish
+// gate.
+func Publish(tree *syntax.Tree, file *File, lock *Lock, hasLock bool) []syntax.Diagnostic {
+	var findings []diag.Finding
+	for _, d := range Diagnostics(file, lock, hasLock) {
+		findings = append(findings, diag.New(d.Range, d.Severity, d.Code, d.Message))
+	}
+	var out []syntax.Diagnostic
+	for _, p := range diag.Publish(tree, func() *diag.Guards { return diag.GuardsOf(tree) }, findings) {
+		out = append(out, p.Diagnostic)
+	}
+	return out
+}
+
 // Diagnostics returns conservative diagnostics for a modeled flake.nix. Lock
 // dependent checks run only when hasLock is true and lock is non-nil. When in
 // any doubt no diagnostic is emitted.
@@ -33,6 +49,12 @@ func Diagnostics(file *File, lock *Lock, hasLock bool) []syntax.Diagnostic {
 	declared := make(map[string]bool, len(file.Inputs))
 	for _, in := range file.Inputs {
 		declared[in.Name] = true
+	}
+	// Nix takes an outputs argument that inputs does not declare from the registry.
+	if file.Outputs != nil {
+		for name := range file.Outputs.Formals {
+			declared[name] = declared[name] || name != "self"
+		}
 	}
 
 	var diagnostics []syntax.Diagnostic
@@ -95,8 +117,8 @@ func notLockedDiagnostics(file *File, lock *Lock) []syntax.Diagnostic {
 }
 
 // staleLockDiagnostics flags root lock inputs with no matching declared input.
-// It anchors one diagnostic per stale name on the inputs range and needs the
-// file to actually declare inputs so an unrelated file is never blamed.
+// One diagnostic on the inputs range names them all. It needs the file to declare
+// inputs, so an unrelated file is never blamed.
 func staleLockDiagnostics(file *File, lock *Lock, declared map[string]bool) []syntax.Diagnostic {
 	if !file.HasInputs {
 		return nil
@@ -104,20 +126,23 @@ func staleLockDiagnostics(file *File, lock *Lock, declared map[string]bool) []sy
 	var stale []string
 	for name := range lock.RootInputs() {
 		if !declared[name] {
-			stale = append(stale, name)
+			stale = append(stale, strconv.Quote(name))
 		}
 	}
-	sort.Strings(stale)
-	diagnostics := make([]syntax.Diagnostic, 0, len(stale))
-	for _, name := range stale {
-		diagnostics = append(diagnostics, syntax.Diagnostic{
-			Message:  fmt.Sprintf("flake.lock entry %q has no matching input; run nix flake lock", name),
-			Range:    file.InputsRange,
-			Code:     CodeStaleLockEntry,
-			Severity: syntax.SeverityWarning,
-		})
+	if len(stale) == 0 {
+		return nil
 	}
-	return diagnostics
+	sort.Strings(stale)
+	subject := "entry " + stale[0] + " has"
+	if len(stale) > 1 {
+		subject = "entries " + strings.Join(stale, ", ") + " have"
+	}
+	return []syntax.Diagnostic{{
+		Message:  "flake.lock " + subject + " no matching input; run nix flake lock",
+		Range:    file.InputsRange,
+		Code:     CodeStaleLockEntry,
+		Severity: syntax.SeverityWarning,
+	}}
 }
 
 // unusedInputDiagnostics flags inputs never referenced by the outputs formals.

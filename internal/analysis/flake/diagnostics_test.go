@@ -2,6 +2,8 @@ package flake
 
 import (
 	"testing"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
 func lockWith(names ...string) *Lock {
@@ -200,5 +202,58 @@ func TestUnusedInputNoOutputsNeverFires(t *testing.T) {
 func TestDiagnosticsNilFile(t *testing.T) {
 	if got := Diagnostics(nil, lockWith("a"), true); got != nil {
 		t.Fatalf("nil file diagnostics = %+v, want nil", got)
+	}
+}
+
+// Nix takes every outputs argument that inputs does not declare from the
+// registry, so such a name is an input like any other.
+func TestOutputsArgumentIsAnInput(t *testing.T) {
+	f := analyze(t, `{
+  inputs.nixpkgs.url = "u";
+  inputs.other.inputs.parts.follows = "parts";
+  outputs = { self, nixpkgs, parts, ... }: { };
+}`)
+	if got := diagCodes(f, lockWith("nixpkgs", "other", "parts"), true); len(got) != 0 {
+		t.Errorf("an input named only in outputs was flagged: %v", got)
+	}
+}
+
+// Quotes around an input name do not change it.
+func TestQuotedInputIsDeclared(t *testing.T) {
+	f := analyze(t, `{ inputs = { "a".url = "u"; }; inputs."b.c".url = "u"; }`)
+	if got := diagCodes(f, lockWith("a", "b.c"), true); len(got) != 0 {
+		t.Errorf("a quoted input was not read: %v", got)
+	}
+}
+
+func TestSelfInOutputsIsNotAnInput(t *testing.T) {
+	f := analyze(t, `{
+  inputs.other.follows = "self";
+  outputs = { self, other }: { };
+}`)
+	if !hasCode(f, nil, false, CodeDanglingFollows) {
+		t.Error("a follows of self was not flagged")
+	}
+}
+
+func TestPublish(t *testing.T) {
+	const body = `{ inputs.nixpkgs.url = "u"; outputs = inputs: { }; `
+	for _, tt := range []struct{ name, src, want string }{
+		{"stale entries", body + "}", `flake.lock entries "old", "older" have no matching input; run nix flake lock`},
+		{"broken file", body + "x = ; }", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tree, err := syntax.Parse([]byte(tt.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			for _, d := range Publish(tree, AnalyzeInputs(tree), lockWith("nixpkgs", "old", "older"), true) {
+				got += d.Message
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

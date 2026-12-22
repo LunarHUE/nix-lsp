@@ -58,7 +58,8 @@ func isOneInputBinding(tokens []string, name string) bool {
 			}
 		}
 		if equals == 0 {
-			named = named || tok == name
+			// An empty name has no token of its own between its quotes.
+			named = named || tok == name || name == "" && tok == `"` && i > 0 && tokens[i-1] == `"`
 		}
 		if depth < 0 {
 			return false

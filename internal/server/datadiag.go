@@ -36,11 +36,9 @@ func (h *Handler) datasetDiagnostics(ctx context.Context, engine *memo.Engine, f
 	}
 
 	var out []datadiag.Diagnostic
-	if optionsData := h.options.Snapshot(); optionsData != nil {
-		if optionsData.ID.Exact {
-			out = append(out, datadiag.OptionDiagnostics(tree, optionsData.Index)...)
-		}
-		out = append(out, datadiag.OptionTypeDiagnostics(tree, optionsData.Index)...)
+	if data := h.options.Snapshot(); data != nil && data.ID.Exact {
+		out = append(out, datadiag.OptionDiagnostics(tree, data.Index)...)
+		out = append(out, datadiag.OptionTypeDiagnostics(tree, data.Index)...)
 	}
 	return append(out, datadiag.PackageDiagnostics(tree, h.packages.Snapshot)...)
 }
