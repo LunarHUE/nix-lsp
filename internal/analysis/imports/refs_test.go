@@ -96,8 +96,8 @@ func TestRefsThroughSymlinks(t *testing.T) {
 // Diagnostics only warn on Missing and Untracked, so a target nobody could
 // examine must be neither.
 func TestUnknownNeverWarns(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("chmod does not restrict root")
+	if os.Geteuid() <= 0 { // -1 on Windows, where chmod does not lock a directory
+		t.Skip("chmod does not restrict this user")
 	}
 	root := t.TempDir()
 	locked := filepath.Join(root, "locked")

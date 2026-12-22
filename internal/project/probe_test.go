@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -262,6 +263,9 @@ func TestGitTimeout(t *testing.T) {
 }
 
 func TestKeeperGitAdd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow this file name")
+	}
 	root := repoFixture(t, "flake.nix", "{}", "old.nix", "{}")
 	tree(t, root, "new.nix", "{}", "d.nix/key", "k", "[on]*.nix", "{}")
 	keeper := startKeeper(t, root, nil)

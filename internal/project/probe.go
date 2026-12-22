@@ -150,7 +150,8 @@ func (p *prober) step(dir, name string, links int) place {
 		at.git = imports.Untracked
 	case info.Mode()&os.ModeSymlink != 0:
 		link, err := os.Readlink(full)
-		if err != nil || filepath.IsAbs(link) || links == 0 {
+		// Windows does not count a link to / as absolute.
+		if err != nil || filepath.IsAbs(link) || strings.HasPrefix(filepath.ToSlash(link), "/") || links == 0 {
 			at.git = imports.GitUnknown
 		} else {
 			at = p.follow(place{dir, imports.Tracked}, filepath.ToSlash(link), links-1)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -112,6 +113,9 @@ func TestDialectSetting(t *testing.T) {
 // returns a function that reads the calls it got, as "directory arguments".
 func fakeNix(t *testing.T, version, features string) func() []string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not run scripts by their first line")
+	}
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh")

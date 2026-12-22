@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 			return 1
 		}
 		defer os.RemoveAll(dir)
-		binary = filepath.Join(dir, "nixls")
+		binary = filepath.Join(dir, "nixls.exe") // Windows runs nothing without the ending
 		if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 			fmt.Fprintf(os.Stderr, "build nixls: %v\n%s", err, out)
 			return 1

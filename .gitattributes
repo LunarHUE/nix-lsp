@@ -1,2 +1,3 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Text files keep LF everywhere: the data files built into the server are read
+# line by line.
+* text=auto eol=lf

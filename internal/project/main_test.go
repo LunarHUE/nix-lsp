@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -36,8 +37,8 @@ func needGit(t *testing.T) {
 
 func needNonRoot(t *testing.T) {
 	t.Helper()
-	if os.Geteuid() == 0 {
-		t.Skip("chmod does not restrict root")
+	if os.Geteuid() <= 0 { // -1 on Windows, where chmod does not lock a directory
+		t.Skip("chmod does not restrict this user")
 	}
 }
 
@@ -75,6 +76,9 @@ func chmod(t *testing.T, path string, mode os.FileMode) {
 func fakeGit(t *testing.T, script string) {
 	t.Helper()
 	needGit(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not run scripts by their first line")
+	}
 	real, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)

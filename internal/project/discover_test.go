@@ -3,6 +3,7 @@ package project
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/testkit/fifo"
@@ -55,6 +56,9 @@ func TestUnreadableDirSkipped(t *testing.T) {
 }
 
 func TestNonASCIITracked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow this file name")
+	}
 	needGit(t)
 	root := t.TempDir()
 	tree(t, root, "módulos/lib.nix", "{}", "a\nb.nix", "{}")
