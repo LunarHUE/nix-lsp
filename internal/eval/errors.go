@@ -2,6 +2,7 @@ package eval
 
 import (
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -34,7 +35,8 @@ type files struct {
 }
 
 // local returns the workspace path of a file name in nix output, or "" when the
-// file belongs to an input or to nothing.
+// file belongs to an input or to nothing. Nix names a module after its directory when
+// that is what was imported; local names the default.nix in it.
 func (f files) local(name string) string {
 	rel, ok := "", false
 	if ref, rest, found := strings.Cut(strings.TrimPrefix(name, "«"), "»/"); found && strings.HasPrefix(name, "«") {
@@ -46,7 +48,12 @@ func (f files) local(name string) string {
 	if !ok || !filepath.IsLocal(rel) {
 		return ""
 	}
-	return filepath.Join(f.root, rel)
+	file := filepath.Join(f.root, rel)
+	inside := filepath.Join(file, "default.nix")
+	if _, err := os.Stat(inside); err == nil {
+		return inside
+	}
+	return file
 }
 
 var (

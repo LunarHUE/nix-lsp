@@ -357,6 +357,17 @@ func TestMemoryLimit(t *testing.T) {
 	}
 }
 
+// Listing the home-manager users can be what uses the memory.
+func TestMemoryLimitWhileListingUsers(t *testing.T) {
+	f := newFake(t)
+	f.cfg.Memory = 150 << 20
+	f.answer("option.json", `{"found":false}`)
+	f.answer("users.do", "eat")
+	if _, err := f.engine().Option(t.Context(), box, []string{"a"}, ""); !errors.Is(err, ErrMemory) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestTimeout(t *testing.T) {
 	f := newFake(t)
 	f.cfg.Timeout = 300 * time.Millisecond

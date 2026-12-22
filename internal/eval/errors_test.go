@@ -1,6 +1,8 @@
 package eval
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -167,5 +169,28 @@ func TestParseErrorHidesSecretMessage(t *testing.T) {
 	got := parseError("error: cannot fetch https://x with "+token, testFiles)
 	if strings.Contains(got.Message, token) || strings.Contains(got.Trace, token) {
 		t.Errorf("the token is shown: %q, %q", got.Message, got.Trace)
+	}
+}
+
+// Nix names a module after what imports has, which can be its directory.
+func TestLocalNamesTheFileOfADirectory(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"k3s/default.nix", "data/a.nix"} {
+		file := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := files{root: root, store: store}
+	for in, want := range map[string]string{"k3s": "k3s/default.nix", "k3s/default.nix": "k3s/default.nix", "data": "data", "data/a.nix": "data/a.nix"} {
+		if got := f.local(store + "/" + in); got != filepath.Join(root, filepath.FromSlash(want)) {
+			t.Errorf("local(%q) = %q, want %q below the root", in, got, want)
+		}
+	}
+	if got := f.short(store + "/k3s"); filepath.ToSlash(got) != "./k3s/default.nix" {
+		t.Errorf("short name %q", got)
 	}
 }

@@ -68,6 +68,10 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Git worktrees inside the workspace.** nixls no longer reads linked worktrees, such as
   those in `.worktrees`. With hundreds of them it was busy for minutes before it answered
   anything, and it reported problems in every copy.
+- **"Set in" and go to definition** open the `default.nix` of a module that is imported by
+  its directory. They led to the directory.
+- **An evaluation stopped for its memory** says so, also when nixls was looking through
+  the home-manager users.
 - **Hovers show documentation whole.** A comment in an example no longer counts as a
   heading, and a value that contains three backticks no longer breaks the hover.
 - **The `lib` output of a flake** no longer shows the NixOS option named `lib`.

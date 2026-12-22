@@ -102,9 +102,9 @@ func (e *Engine) Option(ctx context.Context, host Host, path []string, file stri
 			return own, err
 		}
 		var users []string
-		if s.ask(ctx, libName+".users "+host.expr(), &users) != nil {
+		if err := s.ask(ctx, libName+".users "+host.expr(), &users); err != nil {
 			if s.dead {
-				return nil, errEnded
+				return nil, err
 			}
 			return own, nil
 		}
