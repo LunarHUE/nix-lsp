@@ -18,6 +18,17 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Hover and completion for `builtins`**, with the manual text and the version or
   feature each one needs.
 
+### Changed (2026-12-22)
+
+- **Much less memory.** Files you don't have open no longer keep their syntax tree.
+  Indexing home-manager peaks at about 21 MB instead of 463 MB, and rust-overlay at
+  17 MB instead of 1,288 MB, with the same diagnostics. Both also use about a
+  quarter of the processor time. All of nixpkgs stays under 350 MB, though indexing
+  it still takes minutes.
+- **Options and packages** load into one compact store that adds about 14 MB, and a
+  failed download is retried.
+- **The Linux release is a static binary**, so it runs on any distribution.
+
 ### Fixed (2026-12-22)
 
 - **`~/${name}` paths and empty `inherit;`** are no longer syntax errors.
