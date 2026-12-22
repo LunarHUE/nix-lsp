@@ -354,7 +354,7 @@ func (h *Handler) quickFixes(ctx context.Context, doc *document, shown []protoco
 			return nil, err
 		}
 		actions = append(actions, h.fixActions(ctx, doc, names, requested)...)
-		actions = append(actions, h.mistakeActions(ctx, doc, names, requested)...)
+		actions = append(actions, h.mistakeActions(ctx, doc, requested)...)
 	}
 	actions = append(actions, h.dedupeActions(ctx, doc, requested)...)
 	actions = append(actions, h.updateHashActions(ctx, doc, requested)...)

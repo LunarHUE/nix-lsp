@@ -48,6 +48,8 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   it used to read all 46,000 files for each request.
 - **Errors in small files show sooner.** nixls waited 150 ms after each edit. Now it waits
   three times as long as the last check of the file took, at least 10 ms and at most 150 ms.
+- **Moving the cursor in a large file costs less.** Code actions, hovers and jumps no
+  longer look at the whole file again each time.
 - **Directories that git ignores are left out**, unless they hold a tracked file. Build
   output and copies of other repositories no longer take time and memory. You can still
   open a file in one.

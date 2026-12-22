@@ -148,6 +148,9 @@ func firstLine(text string) string {
 // function.
 func (h *Handler) argumentHover(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position) *Hover {
 	end := signature.WordEnd(doc.tree.Content(), doc.tree.OffsetAt(pos))
+	if !maybeArgument(doc.tree, end) {
+		return nil
+	}
 	help, ok := h.callAt(ctx, doc, file, end)
 	if !ok || help.Formal < 0 || !help.Set.Naming || help.Set.Word.Start == end {
 		return nil

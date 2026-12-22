@@ -2,6 +2,7 @@ package mistakes
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -384,6 +385,16 @@ func TestFileRefs(t *testing.T) {
 		if got := refs(src); got != want {
 			t.Errorf("got %q, want %q in %s", got, want, src)
 		}
+		tree := parse(t, src)
+		for at := range len(src) + 1 {
+			outside := func(ref imports.Ref) bool {
+				return at < tree.OffsetAt(ref.Range.Start) || tree.OffsetAt(ref.Range.End) < at
+			}
+			near := slices.DeleteFunc(FileRefsNear(tree, at, at), outside)
+			if all := slices.DeleteFunc(FileRefs(tree), outside); !slices.Equal(near, all) {
+				t.Errorf("got %v at %d, want %v in %s", near, at, all, src)
+			}
+		}
 	}
 	if got := FileRefs(nil); got != nil {
 		t.Errorf("got %v for no tree", got)
@@ -469,7 +480,7 @@ func TestWorkGrowsWithTheFile(t *testing.T) {
 		}
 		c := newChecker(scopes.Analyze(tree), Options{Module: true, Data: testData})
 		c.run(tree)
-		_, steps := fileRefs(tree)
+		_, steps := fileRefs(tree, 0, math.MaxInt)
 		return c.steps + steps
 	}
 	for name, shape := range shapes {

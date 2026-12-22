@@ -8,6 +8,7 @@
 package attrset
 
 import (
+	"math"
 	"slices"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -84,8 +85,14 @@ func (s *Set) Lookup(path []string) (attr *Attr, rest []string) {
 // Duplicates returns every duplicate definition in the file, in source order.
 // Sets with a syntax error are left out.
 func Duplicates(tree *syntax.Tree) []Duplicate {
+	return DuplicatesNear(tree, 0, math.MaxInt)
+}
+
+// DuplicatesNear is Duplicates without the sets that do not touch the bytes from lo
+// to hi. It returns every duplicate in that range, and may return others.
+func DuplicatesNear(tree *syntax.Tree, lo, hi int) []Duplicate {
 	m := &merger{merged: make(map[int]bool)}
-	tree.Walk(func(n syntax.Node) bool {
+	tree.WalkNear(lo, hi, func(n syntax.Node) bool {
 		switch n.Kind() {
 		case "attrset_expression", "rec_attrset_expression", "let_expression", "let_attrset_expression":
 			if !m.merged[n.StartByte()] {

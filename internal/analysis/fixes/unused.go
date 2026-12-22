@@ -43,17 +43,14 @@ func Unused(file *scopes.File, tree *syntax.Tree, at syntax.Range) []Fix {
 			})
 		}
 	}
-	for _, d := range attrset.Duplicates(tree) {
+	for _, d := range attrset.DuplicatesNear(tree, s.lo, s.hi) {
 		if at := d.Name.Range(); s.touches(at) {
 			try("Remove duplicate '"+strings.Join(d.Path, ".")+"'", static.CodeDuplicateBinding, at, func(r *removal) bool {
 				return r.duplicate(d)
 			})
 		}
 	}
-	tree.Walk(func(n syntax.Node) bool {
-		if n.StartByte() > s.hi || n.EndByte() < s.lo {
-			return false
-		}
+	tree.WalkNear(s.lo, s.hi, func(n syntax.Node) bool {
 		switch n.Kind() {
 		case "function_expression":
 			s.unusedParameters(n, try)

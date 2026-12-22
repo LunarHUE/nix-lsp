@@ -46,6 +46,9 @@ func ignoreActions(ctx context.Context, doc *document, shown []protocolDiagnosti
 
 // withoutIgnored drops the fixes of diagnostics that a comment silences.
 func withoutIgnored(tree *syntax.Tree, actions []CodeAction) []CodeAction {
+	if len(actions) == 0 {
+		return actions
+	}
 	rules := ignore.Parse(tree)
 	return slices.DeleteFunc(actions, func(a CodeAction) bool {
 		return len(a.Diagnostics) > 0 && !slices.ContainsFunc(a.Diagnostics, func(d protocolDiagnostic) bool {

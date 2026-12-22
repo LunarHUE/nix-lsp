@@ -25,9 +25,13 @@ func findMistakes(tree *syntax.Tree, file *scopes.File, data *dataset.Snapshot[*
 }
 
 // mistakeActions returns the quick fixes for the mistakes in the requested range.
-func (h *Handler) mistakeActions(ctx context.Context, doc *document, file *scopes.File, requested syntax.Range) []CodeAction {
+func (h *Handler) mistakeActions(ctx context.Context, doc *document, requested syntax.Range) []CodeAction {
+	checks, err := h.check(ctx, doc)
+	if err != nil {
+		return nil // ctx is done
+	}
 	var actions []CodeAction
-	for _, f := range findMistakes(doc.tree, file, h.optionsFor(doc.snap.flakeOf(doc.path))) {
+	for _, f := range checks.mistakes {
 		if len(f.Edits) > 0 && rangesOverlap(f.Range, requested) {
 			actions = appendEditAction(ctx, actions, f.Title, f.Diagnostic, doc.tree, doc.uri, f.Edits)
 		}

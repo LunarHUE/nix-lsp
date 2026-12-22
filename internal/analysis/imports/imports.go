@@ -96,6 +96,20 @@ func AllRefs(tree *syntax.Tree) []Ref {
 	return refs
 }
 
+// RefAt returns the path of AllRefs that contains the byte at offset.
+func RefAt(tree *syntax.Tree, offset int) (found Ref, ok bool) {
+	tree.WalkNear(offset, offset, func(node syntax.Node) bool {
+		if ok || isString(node) {
+			return false
+		}
+		if ref, isRef := refFor(node); isRef && offset < node.EndByte() {
+			found, ok = ref, true
+		}
+		return true
+	})
+	return found, ok
+}
+
 // RefOf returns the static relative path that node is, as in AllRefs.
 func RefOf(node syntax.Node) (Ref, bool) {
 	if isInsideString(node) {

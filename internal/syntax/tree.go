@@ -500,6 +500,11 @@ func (t *Tree) Walk(fn func(Node) bool) {
 	}
 }
 
+// WalkNear is Walk without the nodes that do not touch the bytes from lo to hi.
+func (t *Tree) WalkNear(lo, hi int, fn func(Node) bool) {
+	t.Walk(func(n Node) bool { return n.StartByte() <= hi && lo <= n.EndByte() && fn(n) })
+}
+
 // Kind returns the tree-sitter node type.
 func (n Node) Kind() string {
 	if n.source == nil {

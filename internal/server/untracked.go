@@ -43,7 +43,7 @@ func (h *Handler) gitAddActions(ctx context.Context, doc *document, requested sy
 	}
 	outside := func(ref imports.Ref) bool { return !rangesOverlap(ref.Range, requested) }
 	imported := h.keeper.Resolve(doc.path, slices.DeleteFunc(slices.Clone(refs), outside))
-	read := h.keeper.Resolve(doc.path, slices.DeleteFunc(mistakes.FileRefs(doc.tree), outside))
+	read := h.keeper.Resolve(doc.path, slices.DeleteFunc(mistakes.FileRefsNear(doc.tree, doc.tree.OffsetAt(requested.Start), doc.tree.OffsetAt(requested.End)), outside))
 	var actions []CodeAction
 	for _, target := range imported {
 		if static.ShouldWarnUntracked(doc.state, target) {

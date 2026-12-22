@@ -37,8 +37,8 @@ func Undefined(file *scopes.File, tree *syntax.Tree, at syntax.Range, names Name
 		}
 		u.reference(ref)
 	}
-	tree.Walk(func(n syntax.Node) bool {
-		if u.left <= 0 || n.StartByte() > s.hi || n.EndByte() < s.lo {
+	tree.WalkNear(s.lo, s.hi, func(n syntax.Node) bool {
+		if u.left <= 0 {
 			return false
 		}
 		u.selected(n)

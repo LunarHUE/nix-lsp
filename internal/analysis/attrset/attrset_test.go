@@ -149,6 +149,20 @@ func TestDuplicates(t *testing.T) {
 		if strings.Join(got, " ") != tt.want {
 			t.Errorf("%s: duplicates = %q, want %q", tt.src, got, tt.want)
 		}
+		// Every duplicate at a place is in the answer for that place alone.
+		for at := range len(tt.src) + 1 {
+			touching := func(found []Duplicate) (names []string) {
+				for _, d := range found {
+					if r := d.Name.Range(); tree.OffsetAt(r.Start) <= at && at <= tree.OffsetAt(r.End) {
+						names = append(names, fmt.Sprint(d.Path, r, d.First.Name.Range()))
+					}
+				}
+				return names
+			}
+			if got, want := touching(DuplicatesNear(tree, at, at)), touching(Duplicates(tree)); !slices.Equal(got, want) {
+				t.Errorf("%s: duplicates at %d = %q, want %q", tt.src, at, got, want)
+			}
+		}
 	}
 }
 

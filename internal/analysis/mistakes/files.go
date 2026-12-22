@@ -1,6 +1,7 @@
 package mistakes
 
 import (
+	"math"
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
@@ -16,16 +17,27 @@ import (
 // exist and are untracked. imports.AllRefs is no base for this, because it skips
 // code inside strings, where readFile is common.
 func FileRefs(tree *syntax.Tree) []imports.Ref {
-	refs, _ := fileRefs(tree)
+	refs, _ := fileRefs(tree, 0, math.MaxInt)
 	return refs
 }
 
-func fileRefs(tree *syntax.Tree) (refs []imports.Ref, steps int) {
+// FileRefsNear is FileRefs for the bytes from lo to hi. It returns every path in that
+// range, and may return others. It reads the whole file only if there is one, since a
+// pathExists anywhere can rule it out.
+func FileRefsNear(tree *syntax.Tree, lo, hi int) []imports.Ref {
+	if refs, _ := fileRefs(tree, lo, hi); len(refs) == 0 {
+		return nil
+	}
+	return FileRefs(tree)
+}
+
+// fileRefs looks at the nodes that touch the bytes from lo to hi.
+func fileRefs(tree *syntax.Tree, lo, hi int) (refs []imports.Ref, steps int) {
 	if tree == nil {
 		return nil, 0
 	}
 	tested := map[string]bool{}
-	tree.Walk(func(n syntax.Node) bool {
+	tree.WalkNear(lo, hi, func(n syntax.Node) bool {
 		steps++
 		if n.Kind() != "path_expression" {
 			return true

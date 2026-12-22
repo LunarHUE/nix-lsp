@@ -13,7 +13,7 @@ import (
 // for the diagnostics 1160.
 const (
 	maxUnusedPerLine  = 400
-	maxActionsPerLine = 1000
+	maxActionsPerLine = 200
 )
 
 // TestCleanCursor checks what an editor pays for each cursor move over code that
@@ -42,5 +42,28 @@ func TestCleanCursor(t *testing.T) {
 	}
 	if limit := int64(size * maxActionsPerLine); request > limit {
 		t.Errorf("the code actions took %d steps, want at most %d", request, limit)
+	}
+}
+
+// TestHoverCursor checks that a hover and a jump look at the names next to the cursor
+// but not inside them. The limits are the steps that a line of the test file may add. A
+// walk over its nodes takes 100 or more, and to read its tokens takes 400.
+func TestHoverCursor(t *testing.T) {
+	if !counting(t, 2*time.Minute) {
+		return
+	}
+	in := newInput(t, "{ call }:\n{\n"+lines(size, "  name# = call ./x.nix { a = 1; b = [ 1 2 3 ]; };\n")+"}\n")
+	for method, limit := range map[string]int64{
+		lsp.MethodTextDocumentHover:      140,
+		lsp.MethodTextDocumentDefinition: 30,
+	} {
+		request(method)(in)
+		before := steps.Load()
+		request(method)(in)
+		took := steps.Load() - before
+		t.Logf("%s: %d steps for %d lines", method, took, size)
+		if took > size*limit {
+			t.Errorf("%s took %d steps, want at most %d", method, took, size*limit)
+		}
 	}
 }

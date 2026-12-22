@@ -142,10 +142,14 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		result.UsesPackages = true
 		return nixpkgs.Packages
 	}
-	for _, found := range datasetDiagnostics(tree, nixpkgs.Options, nixpkgs.Releases, loaded) {
+	checks, err := snap.Open[path].check(ctx, file, nixpkgs.Options, nixpkgs.Releases, loaded)
+	if err != nil {
+		return Result{}, err
+	}
+	for _, found := range checks.data {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
-	for _, found := range findMistakes(tree, bindings, nixpkgs.Options) {
+	for _, found := range checks.mistakes {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
 	if p := snap.Eval; p != nil && p.path == path {

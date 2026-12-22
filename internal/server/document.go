@@ -74,7 +74,11 @@ func (d *document) ownLock() *flake.Lock {
 
 // importAt resolves the static path literal at pos, whatever its context.
 func (h *Handler) importAt(doc *document, pos syntax.Position) (imports.Import, bool) {
-	return h.resolveOne(doc, imports.AllRefs(doc.tree), func(r syntax.Range) bool { return rangeContainsPosition(r, pos) })
+	ref, ok := imports.RefAt(doc.tree, doc.tree.OffsetAt(pos))
+	if !ok {
+		return imports.Import{}, false
+	}
+	return h.keeper.Resolve(doc.path, []imports.Ref{ref})[0], true
 }
 
 // importWithin resolves the import inside outer, if there is exactly one.
@@ -83,19 +87,14 @@ func (h *Handler) importWithin(ctx context.Context, doc *document, outer syntax.
 	if err != nil {
 		return imports.Import{}, false, err
 	}
-	target, ok := h.resolveOne(doc, refs, func(r syntax.Range) bool { return rangeInside(r, outer) })
-	return target, ok, nil
-}
-
-func (h *Handler) resolveOne(doc *document, refs []imports.Ref, match func(syntax.Range) bool) (imports.Import, bool) {
-	var matched []imports.Ref
+	var inside []imports.Ref
 	for _, ref := range refs {
-		if match(ref.Range) {
-			matched = append(matched, ref)
+		if rangeInside(ref.Range, outer) {
+			inside = append(inside, ref)
 		}
 	}
-	if len(matched) != 1 {
-		return imports.Import{}, false
+	if len(inside) != 1 {
+		return imports.Import{}, false, nil
 	}
-	return h.keeper.Resolve(doc.path, matched)[0], true
+	return h.keeper.Resolve(doc.path, inside)[0], true, nil
 }

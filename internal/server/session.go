@@ -9,6 +9,7 @@ import (
 	"maps"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/dialect"
@@ -34,11 +35,13 @@ const (
 	maxBackground = 64
 )
 
-// Document is an open editor buffer. It is immutable; an edit makes a new one.
+// Document is an open editor buffer. An edit makes a new one.
 type Document struct {
 	URI     string // as the client spells it
 	Version *int   // nil if the client sent none
 	File    *facts.File
+
+	checked atomic.Pointer[checked] // see check; nil until the first one
 }
 
 // Snapshot is one immutable view of everything diagnostics depend on, except

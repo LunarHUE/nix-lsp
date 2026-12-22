@@ -38,15 +38,24 @@ func datasetDiagnostics(tree *syntax.Tree, data *dataset.Snapshot[*options.Index
 	return append(found, datadiag.PackageDiagnostics(tree, loadPackages)...)
 }
 
+// check runs the checks that need nixpkgs data on doc, with the data of its flake.
+func (h *Handler) check(ctx context.Context, doc *document) (*checked, error) {
+	nixpkgs := doc.snap.flakeOf(doc.path)
+	load := func() *dataset.Snapshot[*packages.Index] { return h.packagesFor(nixpkgs) }
+	return doc.snap.Open[doc.path].check(ctx, doc.file, h.optionsFor(nixpkgs), nixpkgs.Releases, load)
+}
+
 // datasetCodeActions offers one "Change to '<name>'" quick fix for each
 // suggestion of a dataset diagnostic that overlaps the requested range. On one of
 // several renamed options it also offers to rename them all.
 func (h *Handler) datasetCodeActions(ctx context.Context, doc *document, requested syntax.Range) []CodeAction {
+	checks, err := h.check(ctx, doc)
+	if err != nil {
+		return nil // ctx is done
+	}
 	var actions []CodeAction
-	nixpkgs := doc.snap.flakeOf(doc.path)
-	loadPackages := func() *dataset.Snapshot[*packages.Index] { return h.packagesFor(nixpkgs) }
-	data, renames := h.optionsFor(nixpkgs), false
-	for _, d := range datasetDiagnostics(doc.tree, data, nixpkgs.Releases, loadPackages) {
+	renames := false
+	for _, d := range checks.data {
 		if !rangesOverlap(d.Range, requested) {
 			continue
 		}
@@ -58,7 +67,7 @@ func (h *Handler) datasetCodeActions(ctx context.Context, doc *document, request
 		}
 	}
 	if renames {
-		actions = append(actions, renameAllOptions(ctx, doc, data.Index, nixpkgs.Releases)...)
+		actions = append(actions, renameAllOptions(ctx, doc, checks.options.Index, checks.releases)...)
 	}
 	return actions
 }

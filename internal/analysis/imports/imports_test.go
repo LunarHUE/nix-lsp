@@ -50,10 +50,26 @@ func TestAllRefs(t *testing.T) {
 	}{
 		{"{ nixosModules.web-service = ./modules/service.nix; }", []string{"./modules/service.nix"}},
 		{"{ imports = [ ./a.nix ]; b = import ./b; }", []string{"./a.nix", "./b"}},
+		{`{ a = "${./in/string} ./b"; ${./c} = f (./d) [ ./e ./f ]; }`, []string{"./d", "./e", "./f"}},
 		{"{ a = ./x/${n}.nix; b = <nixpkgs>; c = ~/home.nix; }", nil},
 	} {
 		if got := literals(t, AllRefs, tc.source); !slices.Equal(got, tc.want) {
 			t.Errorf("AllRefs(%q) = %q, want %q", tc.source, got, tc.want)
+		}
+		tree, err := syntax.Parse([]byte(tc.source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for at := range len(tc.source) + 1 {
+			var want Ref
+			for _, ref := range AllRefs(tree) {
+				if tree.OffsetAt(ref.Range.Start) <= at && at < tree.OffsetAt(ref.Range.End) {
+					want = ref
+				}
+			}
+			if got, ok := RefAt(tree, at); got != want || ok != (want != Ref{}) {
+				t.Errorf("RefAt(%q, %d) = %v %v, want %v", tc.source, at, got, ok, want)
+			}
 		}
 	}
 }
