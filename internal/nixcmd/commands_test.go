@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,16 +35,17 @@ func fetch(method fetchers.Method, url, ref string) fetchers.Fetch {
 }
 
 func TestCommands(t *testing.T) {
-	const flakes = "GIT_TERMINAL_PROMPT=0 cd /w; nix --extra-experimental-features nix-command --extra-experimental-features flakes flake "
+	workspace := t.TempDir()
+	flakes := "GIT_TERMINAL_PROMPT=0 cd " + workspace + "; nix --extra-experimental-features nix-command --extra-experimental-features flakes flake "
 	sha512 := fetch(fetchers.File, "https://e.org/a", "")
 	sha512.Hash.Algo = fetchers.SHA512
 	for _, tc := range []struct {
 		want string
 		make func() (nixcmd.Command, error)
 	}{
-		{flakes + "update --no-accept-flake-config -- nixpkgs", func() (nixcmd.Command, error) { return nixcmd.UpdateInput("/w", "nixpkgs", true) }},
-		{flakes + "lock --no-accept-flake-config --update-input nixpkgs", func() (nixcmd.Command, error) { return nixcmd.UpdateInput("/w", "nixpkgs", false) }},
-		{flakes + "update --no-accept-flake-config", func() (nixcmd.Command, error) { return nixcmd.UpdateInputs("/w") }},
+		{flakes + "update --no-accept-flake-config -- nixpkgs", func() (nixcmd.Command, error) { return nixcmd.UpdateInput(workspace, "nixpkgs", true) }},
+		{flakes + "lock --no-accept-flake-config --update-input nixpkgs", func() (nixcmd.Command, error) { return nixcmd.UpdateInput(workspace, "nixpkgs", false) }},
+		{flakes + "update --no-accept-flake-config", func() (nixcmd.Command, error) { return nixcmd.UpdateInputs(workspace) }},
 		{"cd /; nix-prefetch-url --print-path --name source --type sha256 -- https://e.org/a", func() (nixcmd.Command, error) { return nixcmd.Prefetch(fetch(fetchers.File, "https://e.org/a", "")) }},
 		{"cd /; nix-prefetch-url --print-path --name source --type sha512 -- https://e.org/a", func() (nixcmd.Command, error) { return nixcmd.Prefetch(sha512) }},
 		{"cd /; nix-prefetch-url --print-path --name source --type sha256 --unpack -- https://e.org/a", func() (nixcmd.Command, error) { return nixcmd.Prefetch(fetch(fetchers.Unpack, "https://e.org/a", "")) }},
@@ -61,7 +63,7 @@ func TestCommands(t *testing.T) {
 	}
 	for _, name := range []string{"", "-x", "--impure", "a b", "a/b", "github:x/y", ".", "a;b"} {
 		for _, byName := range []bool{true, false} {
-			if c, err := nixcmd.UpdateInput("/w", name, byName); err == nil {
+			if c, err := nixcmd.UpdateInput(workspace, name, byName); err == nil {
 				t.Errorf("%q gave %s", name, line(c))
 			}
 		}
@@ -97,7 +99,10 @@ func TestHash(t *testing.T) {
 	git := fetch(fetchers.Git, "https://e.org/r", commit)
 	withSubmodules := git
 	withSubmodules.Submodules = true
-	asJSON := func(path string) string { return `{"hash":"` + sri + `","storePath":"` + path + `"}` }
+	asJSON := func(path string) string {
+		out, _ := json.Marshal(map[string]string{"hash": sri, "storePath": path})
+		return string(out)
+	}
 	for _, tc := range []struct {
 		name, stdout string
 		fetch        fetchers.Fetch

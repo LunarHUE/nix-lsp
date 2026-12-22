@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -31,8 +32,12 @@ func startHash(t *testing.T) *nixSession {
 	t.Helper()
 	s := startNix(t, map[string]string{"flake.nix": "{ outputs = _: { }; }", "a.nix": fetch})
 	s.open("a.nix", fetch, 4)
+	stored, err := filepath.Abs("/nix/store/x-source") // with a drive letter on Windows
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.nix.Reply = func(context.Context, nixcmd.Command) (string, error) {
-		return "0hynd4rbkbplxzl2a8wb3r8z0h17z2alhhdsam78g3vgzpzg0d43\n/nix/store/x-source\n", nil
+		return "0hynd4rbkbplxzl2a8wb3r8z0h17z2alhhdsam78g3vgzpzg0d43\n" + stored + "\n", nil
 	}
 	return s
 }
