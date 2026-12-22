@@ -37,8 +37,7 @@ LanguageClient.prototype.stop = function (...args) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const lines = (file) => fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
 const starts = () => lines(log).length;
-const initialized = () =>
-  lines(received).map((line) => JSON.parse(line)).filter(({ method }) => method === "initialize");
+const got = (name) => lines(received).map((line) => JSON.parse(line)).filter(({ method }) => method === name);
 
 async function until(condition, what, ms = 15000) {
   for (const deadline = Date.now() + ms; !condition(); await sleep(20)) {
@@ -175,14 +174,18 @@ test("a crash does not bring back evaluation that was turned off", async () => {
   config["eval.enable"] = true;
   ui.userSettings = { "eval.enable": true };
   activate();
-  await ready();
+  // The client library also drops a rejected promise when a server dies in the
+  // handshake or during a request. So no server ends here before those are over.
+  const machine = status["nixls.evaluation"];
+  await until(() => machine.text === "Evaluation is on" && !machine.busy, "the server answers");
   config["eval.enable"] = false;
   ui.userSettings = {};
   changed("nixls.eval.enable");
+  await until(() => machine.text === "Evaluation is off", "the server knows");
   process.kill(Number(lines(log)[0]), "SIGKILL");
-  await until(() => initialized().length === 2, "the server starts again");
+  await until(() => got("initialized").length === 2, "the server starts again");
   assert.deepStrictEqual(
-    initialized().map(({ params }) => params.initializationOptions.eval.enable),
+    got("initialize").map(({ params }) => params.initializationOptions.eval.enable),
     [true, false]
   );
 });
