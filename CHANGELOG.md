@@ -5,6 +5,22 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+### Fixed (2026-12-22)
+
+- **Large files no longer hang the editor.** Outline, hover, completion and
+  diagnostics took time that grew with the square of the file size. They now grow
+  in step with it, and a test fails if that changes.
+- **The server survives bad messages.** Malformed requests, crashes inside one
+  request and early exits get a proper reply instead of ending the session.
+- **Caret just after a name works** for hover, definition, references and
+  highlights, and references include every definition of `a.b = 1; a.c = 2;`.
+- **Hover on `a` in `a.b = 1;`** shows `a.b`, not the value under the wrong name.
+- **Comments and quoted names** no longer confuse flake, option and scope checks.
+- **Undefined names in `inherit`** are judged by the real list of Nix globals, and
+  the old `let { }` form has a scope.
+- **Workspace discovery** skips pipes and devices, follows symlinks as Nix does,
+  and stages only the exact file when you accept "git add".
+
 ### Added — 2026-07-02 (evening)
 
 - **Lazy completion documentation** (`completionItem/resolve`): completion
