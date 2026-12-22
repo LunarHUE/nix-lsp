@@ -32,13 +32,18 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: true
+      # A cache holds the Nix database, and a different Nix version may not be able
+      # to read it, so the version is part of the key.
+      - name: Read the Nix version
+        id: nix
+        run: echo "version=$(nix --version | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
       # Cache the Nix store on Linux only (no measured speedup on macOS).
       - name: Cache Nix store
         if: runner.os == 'Linux'
         uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'go.sum', 'editors/vscode/package-lock.json') }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ steps.nix.outputs.version }}-${{ hashFiles('flake.lock', 'go.sum', 'editors/vscode/package-lock.json') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ runner.arch }}-${{ steps.nix.outputs.version }}-
           # Collect garbage down to ~3G before saving a new cache.
           gc-max-store-size-linux: 3G
           # Purge stale entries for this key prefix so the cache stays under
