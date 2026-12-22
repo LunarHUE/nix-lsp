@@ -53,7 +53,7 @@ func At(ctx context.Context, tree *syntax.Tree, file *scopes.File, offset int, s
 	shift := func(at int) int { return at }
 	if tree.Root().HasError() {
 		var ok bool
-		if tree, shift, ok = complete(ctx, src, offset); !ok {
+		if tree, shift, ok = complete(ctx, syntax.Around(src, offset), offset); !ok {
 			return Help{}, false
 		}
 		file = scopes.AnalyzeIn(file.Dialect, tree)
