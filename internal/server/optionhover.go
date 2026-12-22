@@ -26,11 +26,17 @@ func (h *Handler) optionHover(ctx context.Context, doc *document, file *scopes.F
 	note, noted := mistakes.StateVersionHover(path)
 	// The hover range stays the hovered segment even when a shorter prefix
 	// matched; the header names the matched path so it never overclaims.
-	text, matched := h.optionMarkdown(doc.path, path)
-	if noted && matched < len(path) {
+	module := file.OptionModuleAt(doc.tree, pos)
+	views, under := h.optionViewsIn(doc.path, module)
+	text, matched := optionMarkdown(views, path)
+	// Any set can have a name like that of an option with a single name.
+	if noted && matched < len(path) || matched == 1 && len(under) == 0 && !h.takesOptions(doc, module, pos) {
 		text = ""
 	}
-	text = h.evalHover(ctx, doc, path, text)
+	if len(under) == 0 {
+		// An evaluation has no value for an option of a submodule by this path.
+		text = h.evalHover(ctx, doc, path, text)
+	}
 	switch {
 	case noted && text != "":
 		text = note + "\n\n---\n\n" + text
@@ -40,4 +46,9 @@ func (h *Handler) optionHover(ctx context.Context, doc *document, file *scopes.F
 		return nil
 	}
 	return &Hover{Contents: MarkupContent{Kind: "markdown", Value: text}, Range: toProtocolRange(r)}
+}
+
+// takesOptions reports whether m, the module at pos, is one and not just any set.
+func (h *Handler) takesOptions(doc *document, m scopes.OptionModule, pos syntax.Position) bool {
+	return m.TakesConfig || m.Whole && h.isModule(doc, pos)
 }

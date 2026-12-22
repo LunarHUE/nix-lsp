@@ -1,6 +1,7 @@
 package optiondecl
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,17 +43,12 @@ func extract(t *testing.T, text string) Result {
 			}
 			return files[filepath.Join(path, "default.nix")]
 		},
-		Helper: func(name string) *Source {
-			var found *Source
-			for _, src := range files {
+		Helper: func(name string) (found []*Source) {
+			for _, path := range slices.Sorted(maps.Keys(files)) {
+				src := files[path]
 				names, _ := Helpers(src, map[string]bool{"mkOption": true, "mkEnableOption": true, "mkOpt": true, "/mk-module": true})
-				for _, helper := range names {
-					if helper == name {
-						if found != nil {
-							return nil
-						}
-						found = src
-					}
+				if slices.Contains(names, name) {
+					found = append(found, src)
 				}
 			}
 			return found
@@ -148,11 +144,60 @@ func TestExtractThroughHelpers(t *testing.T) {
 { lib }: { mkModule = import ./mk-module.nix { inherit lib; }; }
 == lib/mk-module.nix
 { lib }: name: { options.my.${name}.enable = lib.mkEnableOption name; }`, "my.x.enable: boolean = false"},
+		{"helper that callPackage makes", `{ myLib, ... }: myLib.mkModule "x"
+== lib/default.nix
+{ call }: { mkModule = call ./mk-module.nix { }; }
+== lib/mk-module.nix
+{ lib, prefix ? "my" }: name: { options.my.${name}.enable = lib.mkEnableOption name; options.${prefix}.a = lib.mkEnableOption "a"; }`,
+			"my.x.enable: boolean = false"},
+		{"helper that callPackageWith makes", `{ myLib, ... }: myLib.mkModule "x"
+== lib/default.nix
+{ lib }: let self = lib.my; call = lib.callPackageWith (self // { inherit call; }); in { mkModule = call ./mk-module.nix { prefix = "my"; }; }
+== lib/mk-module.nix
+{ lib, prefix }: name: { options.${prefix}.${name}.enable = lib.mkEnableOption name; }`, "my.x.enable: boolean = false"},
+		{"file that calls itself", `{ call, lib, ... }: { options.my.x = call ./a.nix { }; options.my.y = lib.mkEnableOption "y"; }
+== a.nix
+{ call }: call ./a.nix { }`, "my.y: boolean = false"},
 		{"two functions with the name", `{ lib, ... }: { options.my.x = mkOpt 1; }
+== a.nix
+{ lib }: { mkOpt = d: lib.mkOption { type = lib.types.int; default = d; }; }
+== b.nix
+{ lib }: { mkOpt = d: lib.mkOption { default = 2; }; }`, "my.x: "},
+		{"two functions, one makes no option", `{ lib, ... }: { options.my.x = mkOpt 1; }
+== a.nix
+{ lib }: { mkOpt = d: lib.mkOption { type = lib.types.int; default = d; }; tests.mkOpt = d: "option"; }`, "my.x: signed integer = 1"},
+		{"two functions that make sets", `{ lib, ... }: { options.my = mkOpt "x"; }
+== a.nix
+{ lib }: { mkOpt = n: { ${n} = lib.mkEnableOption n; }; }
+== b.nix
+{ lib }: { mkOpt = n: { "${n}s" = lib.mkEnableOption n; }; }`, ""},
+		{"two functions, one takes other arguments", `{ lib, ... }: { options.my.x = mkOpt { type = lib.types.int; }; }
+== a.nix
+{ lib }: { mkOpt = { type }: lib.mkOption { inherit type; }; }
+== b.nix
+{ lib }: { mkOpt = { name, type }: lib.mkOption { inherit type; default = name; }; }
+== c.nix
+{ lib }: { mkOpt = { }: lib.mkOption { default = 3; }; }`, "my.x: signed integer"},
+		{"two functions, the argument is not known", `{ lib, config, ... }: { options.my.x = mkOpt config.y; }
+== a.nix
+{ lib }: { mkOpt = { type }: lib.mkOption { inherit type; }; }
+== b.nix
+{ lib }: { mkOpt = d: lib.mkOption { type = lib.types.int; default = 1; }; }`, "my.x: "},
+		{"two functions, the path names a file", `{ lib, ... }: { options.my.x = lib.my.b.mkOpt 1; }
 == a.nix
 { lib }: { mkOpt = d: lib.mkOption { default = d; }; }
 == b.nix
-{ lib }: { mkOpt = d: lib.mkOption { default = 2; }; }`, ""},
+{ lib }: { mkOpt = d: lib.mkOption { type = lib.types.int; }; }`, "my.x: signed integer"},
+		{"two functions with the same source", `{ lib, ... }: { options.my.x = mkOpt 1; }
+== a.nix
+{ lib }: { mkOpt = d: lib.mkOption { type = lib.types.int; default = d; }; }
+== b.nix
+{ lib, ... }: { mkOpt = d: lib.mkOption { type = lib.types.int; default = d; }; }`, "my.x: signed integer = 1"},
+		{"two functions, one imported by path", `{ lib, ... }: let my = import ./a.nix { inherit lib; }; in { options.my.x = my.mkOpt 1; }
+== a.nix
+{ lib }: { mkOpt = d: lib.mkOption { type = lib.types.int; default = d; }; }
+== b.nix
+{ lib }: { mkOpt = d: lib.mkOption { default = 2; }; }`, "my.x: signed integer = 1"},
 		{"argument that is not known", `{ mkModule, config, ... }: mkModule { name = config.x; }
 == a.nix
 { lib }: { mkModule = { name }: { options.my.${name}.enable = lib.mkEnableOption name; options.my.all = lib.mkEnableOption "all"; }; }`,
@@ -163,6 +208,11 @@ func TestExtractThroughHelpers(t *testing.T) {
 		{"function that never ends", `{ lib, ... }: { options.my.x = mkOpt 1; options.my.y = lib.mkEnableOption "y"; }
 == a.nix
 { mkOpt = n: mkOpt (n + 1); }`, "my.y: boolean = false"},
+		{"two functions that never end", `{ lib, ... }: { options.my.x = mkOpt 1; options.my.y = lib.mkEnableOption "y"; }
+== a.nix
+{ mkOpt = n: mkOpt (mkOpt n); }
+== b.nix
+{ mkOpt = n: [ (mkOpt (n + 1)) (mkOpt n) ]; }`, "my.y: boolean = false"},
 		{"function of an input", `{ inputs, ... }: { options.my.x = inputs.other.lib.mkOpt 1; }
 == a.nix
 { lib }: { mkOpt = d: lib.mkOption { default = d; }; }`, ""},
@@ -227,6 +277,7 @@ in rec {
   inherit passed;
   outer = x: { options.my = inner x; };
   file = import ./file.nix;
+  called = call ./file.nix { };
   data = import ./data.nix;
   far = { name }: other.mkOpt name;
   comment = x: /* mkOption */ "mkOption" + x;
@@ -247,7 +298,7 @@ in rec {
 	if word != "" {
 		t.Errorf("a function with ... is a module, but got %q", word)
 	}
-	if want := []string{"far", "file", "merged", "outer", "passed", "type", "viaLet", "within"}; !slices.Equal(got, want) {
+	if want := []string{"called", "far", "file", "merged", "outer", "passed", "type", "viaLet", "within"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
@@ -285,7 +336,7 @@ func TestExtractBrokenSource(t *testing.T) {
 			t.Fatal(err)
 		}
 		none := func(string) *Source { return nil }
-		Extract(&Source{Path: "x.nix", Tree: tree}, Workspace{Load: none, Helper: none})
+		Extract(&Source{Path: "x.nix", Tree: tree}, Workspace{Load: none, Helper: func(string) []*Source { return nil }})
 		Helpers(&Source{Path: "x.nix", Tree: tree}, map[string]bool{"mkOption": true})
 	}
 }

@@ -29,9 +29,20 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 	if !ok {
 		return nil
 	}
+	var views []optionView
 	switch cctx.Kind {
 	case scopes.OptionPath, scopes.ValueString, scopes.BareName:
-		path, known := h.listPath(doc.path, cctx.Prefix)
+		var under []string
+		if h.own.hasPlaces(doc.path) {
+			views, under = h.optionViewsIn(doc.path, file.CompletionModuleAt(doc.tree, pos))
+		} else {
+			views = h.optionViews(doc.path)
+		}
+		cctx.NeedsModule = cctx.NeedsModule && len(under) == 0
+		if cctx.Submodule && len(under) == 0 {
+			cctx.Prefix, views = nil, nil // nobody knows whose submodule it is
+		}
+		path, known := listPath(views, cctx.Prefix)
 		if !known && cctx.Kind != scopes.BareName {
 			return nil
 		}
@@ -39,11 +50,11 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 	}
 	switch cctx.Kind {
 	case scopes.OptionPath:
-		return h.optionPathCompletion(doc, pos, cctx)
+		return h.optionPathCompletion(doc, pos, views, cctx)
 	case scopes.PkgAttr:
 		return dropTaken(h.pkgAttrCompletion(doc.path, cctx), cctx)
 	case scopes.BareName:
-		return h.bareNameCompletion(file.Dialect, doc.path, cctx)
+		return h.bareNameCompletion(file.Dialect, doc.path, views, cctx)
 	case scopes.ScopeName:
 		return h.localNameCompletion(cctx.Bindings, cctx)
 	case scopes.SetName:
@@ -51,7 +62,7 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 	case scopes.PathEntry:
 		return pathCompletion(doc.path, cctx)
 	case scopes.ValueString:
-		return h.valueStringCompletion(doc.path, cctx)
+		return valueStringCompletion(views, cctx)
 	case scopes.BuiltinAttr:
 		return dropTaken(h.builtinCompletion(file.Dialect, cctx), cctx)
 	case scopes.LibAttr:
@@ -70,8 +81,8 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 // partial. It returns nil (falling through to LSP null) for a non-enum option, an
 // unresolvable path, or an unloaded dataset — no other completion is meaningful
 // inside a string.
-func (h *Handler) valueStringCompletion(path string, cctx scopes.CompletionContext) *CompletionList {
-	values, _, ok := options.EnumValues(h.optionType(path, cctx.Prefix))
+func valueStringCompletion(views []optionView, cctx scopes.CompletionContext) *CompletionList {
+	values, _, ok := options.EnumValues(optionType(views, cctx.Prefix))
 	if !ok {
 		return nil
 	}
@@ -102,15 +113,16 @@ func (h *Handler) valueStringCompletion(path string, cctx scopes.CompletionConte
 // already defines is left out, but a group is not, since more can go below it. It
 // returns nil when the options dataset is unloaded, nothing matches, or the
 // position needs a module and the file is none.
-func (h *Handler) optionPathCompletion(doc *document, pos syntax.Position, cctx scopes.CompletionContext) *CompletionList {
+func (h *Handler) optionPathCompletion(doc *document, pos syntax.Position, views []optionView, cctx scopes.CompletionContext) *CompletionList {
 	var children []options.Child
 	var prefix []string
 	if cctx.Home {
 		// A system's options come first for a file that looks like one, such as flake.nix.
-		children, prefix = h.optionChildren(doc.path, slices.Concat(homePrefix, cctx.Prefix), cctx.Partial)
+		system := slices.DeleteFunc(slices.Clone(views), func(v optionView) bool { return v.home })
+		children, prefix = h.optionChildren(system, slices.Concat(homePrefix, cctx.Prefix), cctx.Partial)
 	}
 	if children == nil {
-		children, prefix = h.optionChildren(doc.path, cctx.Prefix, cctx.Partial)
+		children, prefix = h.optionChildren(views, cctx.Prefix, cctx.Partial)
 	}
 	edit := toProtocolRange(cctx.Replace)
 	items := make([]CompletionItem, 0)

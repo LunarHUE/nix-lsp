@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/eval"
 )
@@ -136,6 +137,9 @@ type optionView struct {
 	// prefix comes before the paths written in the file.
 	prefix  []string
 	channel string // links declarations to nixpkgs
+	// home says that the index has the options of the workspace, for paths below
+	// homePrefix. Those that a home-manager module declares are at the top of it.
+	home bool
 }
 
 // homePrefix is where a system configuration has the options of home-manager.
@@ -159,9 +163,22 @@ func (h *Handler) optionViews(path string) []optionView {
 		views = append(views, optionView{index: data.Index, channel: data.ID.Channel})
 	}
 	if index := h.ownOptionsNow(); index != nil {
-		views = append(views, optionView{index: index})
+		views = append(views, optionView{index: index}, optionView{index: index, home: true})
 	}
 	return views
+}
+
+// optionViewsIn is optionViews for the paths in one module of the file. Under is where
+// the module's own options are, if it is a submodule.
+func (h *Handler) optionViewsIn(path string, m scopes.OptionModule) (views []optionView, under []string) {
+	views, under = h.optionViews(path), h.own.under(path, m)
+	for i := range views {
+		views[i].prefix = slices.Concat(views[i].prefix, under)
+	}
+	if under != nil {
+		views = slices.DeleteFunc(views, func(v optionView) bool { return v.home })
+	}
+	return views, under
 }
 
 // isHome guesses whether a file is a home-manager module, from what an evaluation
@@ -176,7 +193,59 @@ func (ev *evaluation) isHome(path string) bool {
 	return ev.homeFiles[path] || err == nil && strings.Contains(strings.ToLower(rel), "home")
 }
 
-func (v optionView) path(path []string) []string { return slices.Concat(v.prefix, path) }
+// path returns where the index has an option that a file writes as path.
+func (v optionView) path(path []string) []string {
+	if !v.home {
+		return slices.Concat(v.prefix, path)
+	}
+	n := len(homePrefix)
+	if len(path) >= n && slices.Equal(path[:n-1], homePrefix[:n-1]) && inHome(v.index, path[n:]) {
+		return path[n:]
+	}
+	return []string{""} // no option has this name
+}
+
+// inHome reports whether a home-manager module declares an option at path, above it or
+// below it.
+func inHome(index *options.Index, path []string) bool {
+	if doc, _, ok := index.LookupNearest(path); ok {
+		return slices.ContainsFunc(doc.Declarations, homeFile)
+	}
+	budget := 1000
+	var below func(path []string) bool
+	below = func(path []string) bool {
+		for _, child := range index.Children(path) {
+			if budget--; budget < 0 {
+				return false
+			}
+			at := append(slices.Clip(path), child.Name)
+			if !child.IsOption {
+				if below(at) {
+					return true
+				}
+			} else if doc, ok := index.Lookup(at); ok && slices.ContainsFunc(doc.Declarations, homeFile) {
+				return true
+			}
+		}
+		return false
+	}
+	return below(path)
+}
+
+// homeFile guesses from its path whether a file is a home-manager module. It takes only
+// names that say so, and no path that also names another system.
+func homeFile(path string) bool {
+	home := false
+	for _, name := range strings.Split(strings.TrimSuffix(strings.ToLower(path), ".nix"), "/") {
+		switch strings.ReplaceAll(name, "-", "") {
+		case "home", "homes", "hm", "homemanager", "homemodules", "homemanagermodules":
+			home = true
+		case "nixos", "nixosmodules", "darwin", "nixdarwin", "darwinmodules":
+			return false
+		}
+	}
+	return home
+}
 
 // markdown describes the option nearest to path, and says how many names of path
 // it has.
@@ -191,14 +260,17 @@ func (v optionView) markdown(path []string) (string, int) {
 		channel = ""
 	}
 	matched = matched[len(v.prefix):]
+	if v.home {
+		matched = path[:len(homePrefix)+len(matched)]
+	}
 	return doc.MarkdownForChannel(matched, channel), len(matched)
 }
 
-// optionMarkdown describes the option at path as the file sees it, and says how many
+// optionMarkdown describes the option at path in the best of the views, and says how many
 // names of path it has. The text is "" for a path that no list knows.
-func (h *Handler) optionMarkdown(file string, path []string) (string, int) {
+func optionMarkdown(views []optionView, path []string) (string, int) {
 	best, text := 0, ""
-	for _, view := range h.optionViews(file) {
+	for _, view := range views {
 		if found, n := view.markdown(path); n > best {
 			best, text = n, found
 		}
@@ -210,12 +282,12 @@ func (h *Handler) optionMarkdown(file string, path []string) (string, int) {
 // also returns the full path of prefix, which completionItem/resolve looks up. The
 // first list that has any wins. The options of the workspace join in, as they can be
 // in a group that nixpkgs has too.
-func (h *Handler) optionChildren(file string, prefix []string, partial string) ([]options.Child, []string) {
+func (h *Handler) optionChildren(views []optionView, prefix []string, partial string) ([]options.Child, []string) {
 	var found []options.Child
 	var at []string
 	own := h.own.index.Load()
-	for _, view := range h.optionViews(file) {
-		if len(found) > 0 && (view.index != own || len(at) != len(prefix)) {
+	for _, view := range views {
+		if len(found) > 0 && (view.index != own || !slices.Equal(at, view.path(prefix))) {
 			continue
 		}
 		known := map[string]bool{}
@@ -224,7 +296,8 @@ func (h *Handler) optionChildren(file string, prefix []string, partial string) (
 		}
 		full := view.path(prefix)
 		for _, child := range view.index.Children(full) {
-			if strings.HasPrefix(child.Name, partial) && !known[child.Name] {
+			if strings.HasPrefix(child.Name, partial) && !known[child.Name] &&
+				(!view.home || inHome(view.index, append(slices.Clip(full), child.Name))) {
 				found, at = append(found, child), full
 			}
 		}
@@ -233,8 +306,8 @@ func (h *Handler) optionChildren(file string, prefix []string, partial string) (
 }
 
 // optionType returns the type of the option at exactly path.
-func (h *Handler) optionType(file string, path []string) string {
-	for _, view := range h.optionViews(file) {
+func optionType(views []optionView, path []string) string {
+	for _, view := range views {
 		if typ, ok := view.index.Type(view.path(path)); ok {
 			return typ
 		}

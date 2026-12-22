@@ -43,16 +43,26 @@ const (
 	hostNone moduleHost = iota
 	hostSystem
 	hostHome
+	hostSubmodule
 )
 
 // moduleHosts lists the functions that take a list of modules as `modules`.
 var moduleHosts = map[string]moduleHost{
 	"nixosSystem": hostSystem, "darwinSystem": hostSystem, "homeManagerConfiguration": hostHome,
+	"submoduleWith": hostSubmodule,
 }
 
 // ListElement stands in an option path for an element of a list. No attribute has
 // this name in practice, while an attribute called "*" is common.
 const ListElement = "[]"
+
+// openArgument makes f, opened after the token before, the start of a module if it is the
+// argument of `submodule`.
+func (f *frame) openArgument(before string) {
+	if before == "submodule" {
+		f.module = moduleState{ok: true, host: hostSubmodule}
+	}
+}
 
 // openModules returns the state of a list opened at the scan position in f when the
 // list holds modules. before is the token in front of the list.

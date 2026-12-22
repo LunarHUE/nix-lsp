@@ -544,13 +544,13 @@ func TestEvalOptionList(t *testing.T) {
 	c.hoverWith("host.nix", 1, 9, "My own option.")
 	c.hoverWith("home.nix", 1, 18, "Git at home.")
 	path := func(name string) string { return filepath.Join(c.root, name) }
-	if got, _ := c.handler.optionChildren(path("host.nix"), []string{"mine"}, "en"); len(got) != 1 || got[0].Name != "enable" {
+	if got, _ := c.handler.optionChildren(c.handler.optionViews(path("host.nix")), []string{"mine"}, "en"); len(got) != 1 || got[0].Name != "enable" {
 		t.Errorf("the own options: %v", got)
 	}
-	if got, full := c.handler.optionChildren(path("home.nix"), []string{"programs"}, ""); len(got) != 1 || got[0].Name != "gitx" || len(full) != 4 {
+	if got, full := c.handler.optionChildren(c.handler.optionViews(path("home.nix")), []string{"programs"}, ""); len(got) != 1 || got[0].Name != "gitx" || len(full) != 4 {
 		t.Errorf("the home-manager options: %v below %q", got, full)
 	}
-	if got := c.handler.optionType(path("home.nix"), []string{"programs", "gitx", "enable"}); got != "boolean" {
+	if got := optionType(c.handler.optionViews(path("home.nix")), []string{"programs", "gitx", "enable"}); got != "boolean" {
 		t.Errorf("the type is %q", got)
 	}
 	complete := func(name string, line, character int) string {

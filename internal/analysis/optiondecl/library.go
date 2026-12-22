@@ -21,7 +21,7 @@ var arity = map[string]int{
 	"nameValuePair": 2, "attrNames": 1, "removeAttrs": 2, "mergeAttrsList": 1,
 	"map": 2, "optional": 2, "optionals": 2, "singleton": 1, "toList": 1,
 	"splitString": 2, "concatStringsSep": 2, "toString": 1, "id": 1,
-	"foldl'": 3, "import": 1, "importApply": 2,
+	"foldl'": 3, "import": 1, "importApply": 2, "callPackage": 2, "callPackageWith": 3,
 
 	"types.listOf": 1, "types.nonEmptyListOf": 1, "types.attrsOf": 1, "types.lazyAttrsOf": 1,
 	"types.nullOr": 1, "types.either": 2, "types.oneOf": 1, "types.enum": 1,
@@ -123,6 +123,17 @@ func (e *evaluator) native(name string, args []*thunk) value {
 		} else {
 			return v
 		}
+	case "callPackage", "callPackageWith":
+		file, ok := e.force(args[len(args)-2]).(filePath)
+		if !ok {
+			return nil
+		}
+		// The function gets what it asks for from a set that nobody knows.
+		filled := &set{rest: outside{}}
+		if given, ok := e.force(last).(*set); ok {
+			filled.attrs = given.attrs
+		}
+		return e.apply(e.load(string(file)), known(filled))
 	case "toString":
 		switch v := e.force(last).(type) {
 		case text:
@@ -150,6 +161,10 @@ func (e *evaluator) native(name string, args []*thunk) value {
 	}
 	return e.collection(name, args)
 }
+
+// callsFiles reports whether a function with this name can be callPackage or one that
+// works like it.
+func callsFiles(name string) bool { return strings.HasPrefix(name, "call") }
 
 // importedLib is the value of `import <nixpkgs/lib>`.
 func importedLib(argument *thunk) value {

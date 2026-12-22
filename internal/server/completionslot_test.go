@@ -18,6 +18,7 @@ type slotTester struct {
 	handler *Handler
 	root    string
 	opened  int
+	file    string // the name of the file, if not a new one each time
 }
 
 func newSlotTester(t *testing.T) *slotTester {
@@ -55,7 +56,11 @@ func (s *slotTester) complete(t *testing.T, src string) (*CompletionList, map[st
 		t.Fatal(err)
 	}
 	s.opened++
-	uri := mustURI(t, filepath.Join(s.root, fmt.Sprintf("slot%d.nix", s.opened)))
+	name := s.file
+	if name == "" {
+		name = fmt.Sprintf("slot%d.nix", s.opened)
+	}
+	uri := mustURI(t, filepath.Join(s.root, name))
 	openDocument(t, s.handler, uri, src)
 	pos := tree.PositionAt(i)
 	list := requestCompletionList(t, s.handler, uri, pos.Line, pos.Character)

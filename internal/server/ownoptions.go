@@ -17,6 +17,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/optiondecl"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 )
 
@@ -42,6 +43,8 @@ var optionMakers = []string{"mkOption", "mkEnableOption", "mkPackageOption", "su
 
 type ownOptions struct {
 	index atomic.Pointer[options.Index] // nil while there is nothing to tell
+	// places has the submodules of each file.
+	places atomic.Pointer[map[string][]optiondecl.Place]
 
 	mu      sync.Mutex
 	asked   bool
@@ -158,16 +161,18 @@ func (h *Handler) keepOwnOptions(ctx context.Context) {
 			return
 		}
 		pass := &ownPass{ctx: ctx, snap: h.session.Snapshot(), files: own.files, makers: own.makers}
-		if !full {
-			full = pass.readChanged(stale)
-		}
 		if full {
 			pass.readAll()
+		} else {
+			pass.readChanged(stale)
 		}
 		if ctx.Err() != nil {
 			continue // next ends the loop
 		}
 		own.files, own.makers = pass.files, pass.makers
+		if full || pass.moved {
+			own.publishPlaces()
+		}
 		own.update(pass.changed, full || pass.regrouped)
 		if full {
 			// The pass leaves garbage that an idle server would keep.
@@ -202,6 +207,46 @@ func (own *ownOptions) publish(index *options.Index) {
 		index = nil
 	}
 	own.index.Store(index)
+}
+
+func (own *ownOptions) publishPlaces() {
+	places := map[string][]optiondecl.Place{}
+	for _, path := range slices.Sorted(maps.Keys(own.files)) {
+		for _, place := range own.files[path].result.Places {
+			places[place.File] = append(places[place.File], place)
+		}
+	}
+	own.places.Store(&places)
+}
+
+// hasPlaces reports whether the file has a submodule.
+func (own *ownOptions) hasPlaces(path string) bool {
+	places := own.places.Load()
+	return places != nil && len((*places)[path]) > 0
+}
+
+// under returns the path of the option that has the module m of a file as a submodule,
+// or nil. If several have it, the first is as good as any.
+func (own *ownOptions) under(path string, m scopes.OptionModule) []string {
+	places := own.places.Load()
+	if places == nil {
+		return nil
+	}
+	for _, start := range m.Functions {
+		for _, place := range (*places)[path] {
+			if !place.Whole && place.Start == start {
+				return place.Under
+			}
+		}
+	}
+	if m.Whole {
+		for _, place := range (*places)[path] {
+			if place.Whole {
+				return place.Under
+			}
+		}
+	}
+	return nil
 }
 
 // next takes the work there is. Without any it lets the goroutine end.
@@ -240,41 +285,52 @@ type ownPass struct {
 	files  map[string]*declaringFile
 	makers map[string]bool
 
-	// helpers has the file that defines each helper, or "" if several do.
-	helpers map[string]string
+	// helpers has the files that define each helper.
+	helpers map[string][]string
 
 	mu        sync.Mutex
 	kept      map[string]*optiondecl.Source
 	changed   map[string]bool // the options that are new, different or gone, by options.Key
 	regrouped bool            // other files than before are parts of a submodule
+	moved     bool            // submodules are at other places
 }
 
 // readAll looks at every file. It reads those that mention no helper once or twice,
 // and parses only the others.
 func (p *ownPass) readAll() {
-	paths := p.workspaceFiles()
 	p.files, p.makers = map[string]*declaringFile{}, map[string]bool{}
-	fresh := map[string]bool{}
+	words := map[string]bool{}
 	for _, name := range optionMakers {
-		p.makers[name], fresh[name] = true, true
+		words[name] = true
 	}
+	p.extract(slices.Collect(maps.Keys(p.grow(words))))
+}
+
+// grow adds the files that mention one of the words, then those that use a helper of
+// these files, and so on. It returns what it added or read again.
+func (p *ownPass) grow(words map[string]bool) map[string]*declaringFile {
+	paths := p.workspaceFiles()
+	added := map[string]*declaringFile{}
 	for range ownRounds {
-		found := p.scan(paths, fresh)
-		fresh = map[string]bool{}
+		if len(words) == 0 {
+			break
+		}
+		maps.Copy(p.makers, words)
+		found := p.scan(paths, words)
+		words = map[string]bool{}
 		for path, file := range found {
-			p.files[path] = file
+			if old := p.files[path]; old != nil {
+				file.result = old.result
+			}
+			p.files[path], added[path] = file, file
 			for _, name := range file.words() {
 				if !p.makers[name] {
-					fresh[name] = true
+					words[name] = true
 				}
 			}
 		}
-		if len(fresh) == 0 {
-			break
-		}
-		maps.Copy(p.makers, fresh)
 	}
-	p.extract(slices.Collect(maps.Keys(p.files)))
+	return added
 }
 
 // workspaceFiles lists the files to read. The options of nixpkgs are in the
@@ -398,7 +454,8 @@ func mentionsAny(source []byte, words map[string]bool) bool {
 		for i < len(source) && wordByte(source[i]) {
 			i++
 		}
-		imports = imports || string(source[start:i]) == "import"
+		// callPackage and the like import too.
+		imports = imports || string(source[start:i]) == "import" || strings.HasPrefix(string(source[start:i]), "call")
 		inPath = inPath || start > 0 && source[start-1] == '/' && words[string(source[start-1:i])]
 		if words[string(source[start:i])] || imports && inPath {
 			return true
@@ -413,28 +470,23 @@ func wordByte(c byte) bool {
 
 // extract finds the options of these files.
 func (p *ownPass) extract(paths []string) {
-	p.helpers = map[string]string{}
-	for path, file := range p.files {
-		for _, name := range file.helpers {
-			if _, several := p.helpers[name]; several {
-				p.helpers[name] = ""
-			} else {
-				p.helpers[name] = path
-			}
+	p.helpers = map[string][]string{}
+	for _, path := range slices.Sorted(maps.Keys(p.files)) {
+		for _, name := range slices.Compact(slices.Clone(p.files[path].helpers)) {
+			p.helpers[name] = append(p.helpers[name], path)
 		}
 	}
 	p.kept = map[string]*optiondecl.Source{}
-	work := optiondecl.Workspace{Load: p.load, Helper: func(name string) *optiondecl.Source {
-		if path := p.helpers[name]; path != "" {
-			return p.source(path)
-		}
-		return nil
-	}}
 	p.each(paths, func(path string) {
 		file := p.files[path]
 		var result optiondecl.Result
 		if src := p.source(path); src != nil {
-			result = optiondecl.Extract(src, work)
+			if len(file.result.Options) > 0 && src.Tree.Root().HasError() {
+				return // half typed, so what it had is better than what is readable now
+			}
+			result = optiondecl.Extract(src, optiondecl.Workspace{Load: p.load, Helper: func(name string) []*optiondecl.Source {
+				return p.helperFiles(name, path)
+			}})
 		}
 		if rel, ok := p.snap.Disk.Rel(path); ok {
 			for i := range result.Options {
@@ -446,12 +498,35 @@ func (p *ownPass) extract(paths []string) {
 	})
 }
 
+// helperFiles returns the files that define a helper which the file at user has. Those
+// of the same flake come before others.
+func (p *ownPass) helperFiles(name, user string) []*optiondecl.Source {
+	paths := p.helpers[name]
+	if len(paths) > 1 {
+		flake := p.snap.Disk.FlakeOf(user).Dir
+		if near := slices.DeleteFunc(slices.Clone(paths), func(path string) bool { return p.snap.Disk.FlakeOf(path).Dir != flake }); len(near) > 0 {
+			paths = near
+		}
+	}
+	if len(paths) > optiondecl.MaxHelpers {
+		return nil
+	}
+	var found []*optiondecl.Source
+	for _, path := range paths {
+		if src := p.source(path); src != nil {
+			found = append(found, src)
+		}
+	}
+	return found
+}
+
 // compare notes how the options of a file differ.
 func (p *ownPass) compare(old, now optiondecl.Result) {
 	before, after := docsByKey(old.Options), docsByKey(now.Options)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.regrouped = p.regrouped || !slices.Equal(old.Parts, now.Parts)
+	p.moved = p.moved || !reflect.DeepEqual(old.Places, now.Places)
 	if p.changed == nil {
 		p.changed = map[string]bool{}
 	}
@@ -509,8 +584,9 @@ func (p *ownPass) source(path string) *optiondecl.Source {
 }
 
 // readChanged looks at the files that changed, and at those that use them if the
-// change is on disk. all says that a new helper function needs a look at every file.
-func (p *ownPass) readChanged(stale map[string]bool) (all bool) {
+// change is on disk. A new helper function also needs a search for its name.
+func (p *ownPass) readChanged(stale map[string]bool) {
+	fresh := map[string]bool{}
 	again := map[string]bool{}
 	helpers := map[string]bool{} // that changed
 	read := map[string]bool{}    // files that others may have read
@@ -537,7 +613,9 @@ func (p *ownPass) readChanged(stale map[string]bool) (all bool) {
 		} else {
 			for _, name := range now.words() {
 				helpers[name] = onDisk || helpers[name]
-				all = all || onDisk && !p.makers[name]
+				if onDisk && !p.makers[name] {
+					fresh[name] = true
+				}
 			}
 			if old != nil {
 				now.result = old.result
@@ -549,8 +627,11 @@ func (p *ownPass) readChanged(stale map[string]bool) (all bool) {
 			read[path] = true
 		}
 	}
-	if all {
-		return true
+	for path, file := range p.grow(fresh) {
+		again[path] = true
+		for _, name := range file.helpers {
+			helpers[name] = true
+		}
 	}
 	for path, file := range p.files {
 		if slices.ContainsFunc(file.result.Reads, func(name string) bool { return read[name] }) ||
@@ -559,7 +640,6 @@ func (p *ownPass) readChanged(stale map[string]bool) (all bool) {
 		}
 	}
 	p.extract(slices.Collect(maps.Keys(again)))
-	return false
 }
 
 // joinOptions lists the options of all files, or those in only if it is not nil. An

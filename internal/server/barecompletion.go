@@ -15,8 +15,8 @@ import (
 // bareNameCompletion offers the values of the option that the cursor is the value
 // of, then local names, then what the enclosing `with`s bring in: lib and builtins
 // before packages. Of two things with one name it offers the one Nix would use.
-func (h *Handler) bareNameCompletion(d dialect.Dialect, path string, cctx scopes.CompletionContext) *CompletionList {
-	list := &CompletionList{Items: h.optionValues(path, cctx)}
+func (h *Handler) bareNameCompletion(d dialect.Dialect, path string, views []optionView, cctx scopes.CompletionContext) *CompletionList {
+	list := &CompletionList{Items: optionValues(views, cctx)}
 	seen := map[string]bool{}
 	for _, item := range list.Items {
 		seen[item.Label] = true
@@ -73,11 +73,11 @@ func (h *Handler) bareNameCompletion(d dialect.Dialect, path string, cctx scopes
 // optionValues lists the values of the option at cctx.Prefix when there are few:
 // those of a boolean, and of an enum until something is typed, as a name cannot
 // start one of its strings.
-func (h *Handler) optionValues(file string, cctx scopes.CompletionContext) []CompletionItem {
+func optionValues(views []optionView, cctx scopes.CompletionContext) []CompletionItem {
 	if len(cctx.Prefix) == 0 {
 		return nil
 	}
-	typ := h.optionType(file, cctx.Prefix)
+	typ := optionType(views, cctx.Prefix)
 	var values []string
 	rest, null := strings.CutPrefix(typ, "null or ")
 	if rest == "boolean" {
@@ -107,11 +107,11 @@ func (h *Handler) optionValues(file string, cctx scopes.CompletionContext) []Com
 // listPath replaces each scopes.ListElement in path by the name that the option data
 // has for an element of a list. It fails when no option at that place is a list of
 // sets.
-func (h *Handler) listPath(file string, path []string) ([]string, bool) {
+func listPath(views []optionView, path []string) ([]string, bool) {
 	if !slices.Contains(path, scopes.ListElement) {
 		return path, true
 	}
-	for _, view := range h.optionViews(file) {
+	for _, view := range views {
 		root, ok := view.index.Root()
 		if !ok || !hasListPath(root, view.path(path)) {
 			continue

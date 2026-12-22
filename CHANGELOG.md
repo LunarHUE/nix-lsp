@@ -10,9 +10,12 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Options that you declare yourself.** Hover and completion know the options in your
   modules, with type, default, description and the file that declares them. This works
   without evaluation, also for options in submodules and for those that go through a
-  function of your own, like `myLib.mkModule { ... }`. An option whose name depends on
-  something nixls cannot read from the source is left out. Hover also works inside
-  `mkIf`, `mkMerge` and similar functions.
+  function of your own, like `myLib.mkModule { ... }`, even if several files define a
+  function with that name or `callPackage` loads it. Paths inside a submodule start at
+  its own options. Options of your home-manager modules also work below
+  `home-manager.users.<name>`. An option whose name depends on something nixls cannot
+  read from the source is left out. Hover also works inside `mkIf`, `mkMerge` and
+  similar functions.
 - **Several flakes in one repository.** Each file now uses the nixpkgs release of the
   closest flake with a `flake.lock`, for options, packages, warnings and jumps. Before,
   the root flake decided for all files. The checks of `flake.nix` run for those flakes too.

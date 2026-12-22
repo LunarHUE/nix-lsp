@@ -247,11 +247,15 @@ func scanCursor(prefix []byte) cursor {
 				}
 				if function >= 0 && c.tokens[function].Kind == syntax.TokenIdent {
 					f.callee = moduleHosts[c.text(function)]
+					f.openArgument(c.text(function))
 				}
 				top.module.operand()
 			case "(":
 				top.from = top.from || top.inherit && c.text(len(c.tokens)-2) == "inherit"
-				push(frameParen)
+				f := push(frameParen)
+				if len(c.tokens) > 1 {
+					f.openArgument(c.text(len(c.tokens) - 2))
+				}
 				top.module.operand()
 			case "[":
 				f := push(frameList)

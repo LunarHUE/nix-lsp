@@ -109,7 +109,7 @@ type evaluator struct {
 	fuel    int
 	depth   int
 	envs    map[syntax.Node]*env
-	helpers map[string]*thunk
+	helpers map[string]value
 	result  Result
 	// open holds the modules of the submodules that emit is inside of.
 	open []*thunk
@@ -626,6 +626,13 @@ func (e *evaluator) apply(f value, argument *thunk) value {
 		if helper := e.helper(f); helper != nil {
 			return e.apply(helper, argument)
 		}
+		if len(f.path) > 0 && callsFiles(f.path[len(f.path)-1]) {
+			if _, ok := e.force(argument).(filePath); ok {
+				return native{"callPackage", []*thunk{argument}}
+			}
+		}
+	case several:
+		return e.applyEach(f, argument)
 	}
 	return nil
 }

@@ -29,7 +29,8 @@ const maxOwnUses = 3000
 // ownUses counts places that name an option.
 type ownUses struct{ all, before, after int }
 
-// ownUse is one of them. known is how many names of path the workspace's options have.
+// ownUse is one of them. known is how many names of path the workspace's options have,
+// without those of a submodule around it.
 type ownUse struct {
 	file  string
 	line  int
@@ -54,7 +55,7 @@ func TestCorpusOwnOptions(t *testing.T) {
 	repo := func(name string) string { return filepath.Join(corpus, "repos", name) }
 	home, _, _ := readOwnOptions(t, repo("nix-community__home-manager"))
 	foreign := map[string]bool{"assertions": true, "warnings": true, "_module": true, "lib": true}
-	for _, list := range []*options.Index{nixpkgs, home} {
+	for _, list := range []*options.Index{nixpkgs, home.index.Load()} {
 		for _, child := range list.Children(nil) {
 			foreign[child.Name] = true
 		}
@@ -69,8 +70,8 @@ func TestCorpusOwnOptions(t *testing.T) {
 			for name := range names {
 				own, state, took := readOwnOptions(t, repo(name))
 				options := 0
-				if own != nil {
-					options = own.Len()
+				if index := own.index.Load(); index != nil {
+					options = index.Len()
 				}
 				var n ownUses
 				var hit, miss []string
@@ -81,7 +82,7 @@ func TestCorpusOwnOptions(t *testing.T) {
 					}
 					rel, _ := state.Rel(use.file)
 					place := fmt.Sprintf("%s/%s:%d %s", name, rel, use.line+1, strings.Join(use.path, "."))
-					if use.known > 1 {
+					if use.known > 0 {
 						n.after++
 						hit = append(hit, place+"\n"+use.text)
 					} else {
@@ -148,7 +149,7 @@ func pinnedOptions(t *testing.T, corpus string, pins corpusPins) *options.Index 
 }
 
 // readOwnOptions does what the server does for the first question.
-func readOwnOptions(t *testing.T, root string) (*options.Index, *project.State, time.Duration) {
+func readOwnOptions(t *testing.T, root string) (*ownOptions, *project.State, time.Duration) {
 	keeper := project.NewKeeper(func(project.Change) {})
 	defer keeper.Close()
 	keeper.Start(root)
@@ -160,14 +161,15 @@ func readOwnOptions(t *testing.T, root string) (*options.Index, *project.State, 
 	pass := &ownPass{ctx: context.Background(), snap: &Snapshot{Disk: state}}
 	pass.readAll()
 	own := &ownOptions{files: pass.files}
+	own.publishPlaces()
 	own.update(nil, true)
-	return own.index.Load(), state, time.Since(start)
+	return own, state, time.Since(start)
 }
 
 // findOwnUses returns the uses in all files that have a first name of the repository.
 // It looks from the top of the file for each place, so it leaves out large files.
 // Those are lists of packages, not modules.
-func findOwnUses(t *testing.T, state *project.State, own *options.Index, foreign map[string]bool) []ownUse {
+func findOwnUses(t *testing.T, state *project.State, own *ownOptions, foreign map[string]bool) []ownUse {
 	var found []ownUse
 	mine := map[string]bool{}
 	for _, name := range state.Files {
@@ -214,12 +216,15 @@ func findOwnUses(t *testing.T, state *project.State, own *options.Index, foreign
 			if reads {
 				mine[path[0]] = true
 			}
-			if len(own.Children(path)) > 0 {
+			module := names.OptionModuleAt(tree, at)
+			view := optionView{index: own.index.Load(), prefix: own.under(name, module)}
+			if len(view.index.Children(view.path(path))) > 0 {
 				return true // a group of options, which has no documentation
 			}
 			use := ownUse{file: name, line: at.Line, path: path}
-			if doc, matched, ok := own.LookupNearest(path); ok {
-				use.known, use.text = len(matched), doc.MarkdownFor(matched)
+			use.text, use.known = view.markdown(path)
+			if use.known == 1 && view.prefix == nil && !module.TakesConfig && (!module.Whole || filepath.Base(name) == "flake.nix") {
+				use.known = 0 // hover does not take this set for a module
 			}
 			found = append(found, use)
 			return true

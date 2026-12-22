@@ -92,6 +92,9 @@ type CompletionContext struct {
 	NeedsModule bool
 	// Home is set for an OptionPath in a module of homeManagerConfiguration.
 	Home bool
+	// Submodule is set where Prefix starts at the option that a submodule belongs to,
+	// which OptionModuleAt helps to find.
+	Submodule bool
 	// Taken holds the names that the set already defines at this path.
 	Taken map[string]bool
 	// Bindings are the candidates of a ScopeName or BareName, and Names those of a
@@ -151,6 +154,7 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 			after, _ := namesAfter(content[end:], false)
 			cctx.Taken = takenBelow(c.frame.attr, c.frame.taken, after)
 			cctx.Home = c.frame.module.host == hostHome
+			cctx.Submodule = c.frame.module.host == hostSubmodule
 			return cctx, ok
 		}
 		var cctx CompletionContext
@@ -183,6 +187,7 @@ func attrNameContext(after []byte, partial string, replace syntax.Range, f *fram
 	inline := f.module.host != hostNone
 	cctx.NeedsModule = !inline
 	cctx.Home = f.module.host == hostHome
+	cctx.Submodule = f.module.host == hostSubmodule
 	cctx.Taken = takenBelow(nil, f.taken, names)
 	// The top level has too many groups to list before anything is typed. In a
 	// flake.nix nothing else tells that options go here.
@@ -497,6 +502,7 @@ func valueStringContext(tree *syntax.Tree, content []byte, off int, f *frame) (C
 		end = off
 	}
 	cctx.Kind = ValueString
+	cctx.Submodule = f.module.host == hostSubmodule
 	cctx.Replace = syntax.Range{Start: tree.PositionAt(f.text), End: tree.PositionAt(end)}
 	return cctx, true
 }
@@ -535,6 +541,7 @@ func bareCompletion(file *File, tree *syntax.Tree, content []byte, start, end in
 	path, isValue := f.valueOf(content[end:])
 	if isValue {
 		cctx.Prefix = path
+		cctx.Submodule = f.module.host == hostSubmodule
 	}
 	if partial == "" {
 		return cctx, isValue

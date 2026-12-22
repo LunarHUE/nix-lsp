@@ -209,7 +209,8 @@ func gatherModuleBindings(tree *syntax.Tree, index *options.Index) (bindings []m
 			continue
 		}
 		bindings = append(bindings, moduleBinding{segs: segs, ranges: ranges, value: cand.value})
-		if _, ok := index.Type(segs); ok {
+		// A single name such as env can be in any set.
+		if _, ok := index.Type(segs); ok && len(segs) > 1 {
 			exactHits++
 		}
 	}

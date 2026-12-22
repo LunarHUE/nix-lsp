@@ -47,7 +47,7 @@ func TestNixpkgsModules(t *testing.T) {
 		}
 		return &Source{Path: path, Tree: tree}
 	}
-	work := Workspace{Load: load, Helper: func(string) *Source { return nil }}
+	work := Workspace{Load: load, Helper: func(string) []*Source { return nil }}
 	var docs []options.Doc
 	parts := map[string]bool{}
 	var spent time.Duration
