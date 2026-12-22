@@ -175,9 +175,20 @@
             "-linkmode external"
             "-extldflags -static"
           ];
-          preBuild = "export CC=${pkgs.musl.dev}/bin/musl-gcc";
-          # Fail the build if the binary still points at glibc.
-          disallowedReferences = [ pkgs.stdenv.cc.libc ];
+          # glibc, not musl: musl's malloc costs a third more CPU time while indexing.
+          buildInputs = (old.buildInputs or [ ]) ++ [ pkgs.glibc.static ];
+          tags = (old.tags or [ ]) ++ [
+            "netgo"
+            "osusergo"
+          ];
+          # Fail the build if the binary needs a loader, which another
+          # distribution may not have.
+          postInstall = (old.postInstall or "") + ''
+            if readelf -l $out/bin/nixls | grep -q INTERP; then
+              echo "nixls is not a static binary" >&2
+              exit 1
+            fi
+          '';
         });
 
         # The binary that releases ship on this system. It does not run the tests,
