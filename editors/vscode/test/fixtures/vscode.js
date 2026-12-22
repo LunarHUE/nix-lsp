@@ -52,10 +52,22 @@ function withDefaults(known) {
 }
 
 // install makes require("vscode") return the stand-in. It returns the commands
-// that the extension registered and the error messages that it showed.
+// that the extension registered, the error messages that it showed, all messages
+// with their buttons, and the terminals that it opened. answer picks the button
+// that is clicked, and closeTerminal closes a terminal.
 function install({ config, folder }) {
   const commands = {};
   const errors = [];
+  const messages = [];
+  const terminals = [];
+  const terminalClosed = new EventEmitter();
+  const user = { answer: () => undefined };
+  const show = async (message, ...rest) => {
+    const buttons = rest.filter((item) => typeof item === "string");
+    const { detail = "" } = rest.find((item) => typeof item === "object") ?? {};
+    messages.push({ message, detail, buttons });
+    return user.answer(message, buttons);
+  };
   const channel = { append() {}, appendLine() {}, show() {}, clear() {}, dispose() {} };
   const collection = { set() {}, delete() {}, clear() {}, dispose() {} };
   const api = {
@@ -75,7 +87,16 @@ function install({ config, folder }) {
       createOutputChannel: () => channel,
       visibleTextEditors: [],
       tabGroups: { all: [], onDidChangeTabs: event },
-      showErrorMessage: async (message) => void errors.push(message),
+      showErrorMessage: (message, ...rest) => {
+        errors.push(message);
+        return show(message, ...rest);
+      },
+      showInformationMessage: show,
+      onDidCloseTerminal: terminalClosed.event,
+      createTerminal(options) {
+        terminals.push({ options, show() {} });
+        return terminals.at(-1);
+      },
     }),
     workspace: withDefaults({
       workspaceFolders: [{ uri: Uri.file(folder), name: "test", index: 0 }],
@@ -101,7 +122,7 @@ function install({ config, folder }) {
   Module._load = function (request, ...rest) {
     return request === "vscode" ? vscode : load.call(this, request, ...rest);
   };
-  return { commands, errors, Uri };
+  return { commands, errors, messages, terminals, user, closeTerminal: (t) => terminalClosed.fire(t), Uri };
 }
 
 module.exports = { install };

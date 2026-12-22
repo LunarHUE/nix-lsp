@@ -18,7 +18,8 @@ there is nothing else to install.
 - **Highlighting** for Nix and the shell code inside it.
 
 It checks files for the Nix you use: Nix 2.3 to 2.36, Lix 2.91 to 2.96 or Determinate
-Nix 3. Nix itself is needed only to update inputs and hashes.
+Nix 3. Nix itself is needed only to update inputs and hashes. If it is missing,
+the extension offers to install it on Linux and macOS.
 
 ## Supported systems
 

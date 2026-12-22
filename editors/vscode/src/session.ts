@@ -40,6 +40,11 @@ export class Session {
     this.started.catch(() => undefined);
   }
 
+  // onNotification calls handler for a notification of the server's own.
+  onNotification<T>(method: string, handler: (params: T) => unknown): void {
+    this.client.onNotification(method, handler);
+  }
+
   // stop asks the server to exit and kills it if it has not done so in time. It
   // never rejects, and the process is gone or killed when it resolves.
   stop(): Promise<void> {

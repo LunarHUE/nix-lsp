@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -57,13 +56,6 @@ func TestExecErrors(t *testing.T) {
 		script(t, `i=0; while [ $i -lt 2000 ]; do printf 'error: %0500d' 1 >&2; i=$((i+1)); done; exit 1`)
 		_, err := Exec{}.Run(t.Context(), Command{Name: "nix", Dir: "/"})
 		if err == nil || len(err.Error()) > maxMessage+3 {
-			t.Errorf("got %v", err)
-		}
-	})
-	t.Run("missing", func(t *testing.T) {
-		t.Setenv("PATH", t.TempDir())
-		_, err := Exec{}.Run(t.Context(), Command{Name: "nix", Dir: "/"})
-		if err == nil || !strings.Contains(err.Error(), "nix is not on the PATH") {
 			t.Errorf("got %v", err)
 		}
 	})

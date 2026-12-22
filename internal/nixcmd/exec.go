@@ -25,11 +25,18 @@ type Exec struct{}
 
 // Run implements Runner. Its error is one line to show the user.
 func (Exec) Run(ctx context.Context, c Command) (string, error) {
+	program := c.Name
+	if program == "nix" {
+		var err error
+		if program, err = Find(); err != nil {
+			return "", err
+		}
+	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	stdout := &head{limit: maxStdout, full: stop}
 	stderr := &tail{limit: keptStderr}
-	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
+	cmd := exec.CommandContext(ctx, program, c.Args...)
 	cmd.Dir = c.Dir
 	cmd.Env = append(os.Environ(), c.Env...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr

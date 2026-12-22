@@ -24,6 +24,8 @@ type editor struct {
 	calls    []string
 	edits    []applyEditParams
 	messages []string
+	// missing are the messages of nixls/nixMissing.
+	missing  []string
 	progress []map[string]any
 	refuse   bool
 	// onBegin runs when a progress begins, with its token.
@@ -59,6 +61,8 @@ func (e *editor) Notify(_ context.Context, method string, params any) error {
 	switch method {
 	case "window/showMessage":
 		e.messages = append(e.messages, decoded.Message)
+	case "nixls/nixMissing":
+		e.missing = append(e.missing, decoded.Message)
 	case lsp.MethodProgress:
 		if strings.HasPrefix(decoded.Token, "nix-lsp/run/") {
 			e.progress = append(e.progress, decoded.Value)
@@ -302,6 +306,31 @@ func TestUpdateFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.editor.message(t, "unable to download")
+}
+
+// An editor that can offer to install Nix gets the failure as an offer, and
+// another one as an error.
+func TestUpdateWithoutNix(t *testing.T) {
+	for _, offer := range []bool{false, true} {
+		s := startFlake(t)
+		s.configureNix(mustJSON(t, map[string]any{"initializationOptions": map[string]any{"installNix": offer}}))
+		s.nix.Reply = func(context.Context, nixcmd.Command) (string, error) { return "", nixcmd.ErrNotInstalled }
+		if err := s.run(commandUpdateInputs, map[string]any{"uri": s.uri("flake.nix")}); err != nil {
+			t.Fatal(err)
+		}
+		if !offer {
+			s.editor.message(t, "Nix is not installed")
+			continue
+		}
+		waitUntil(t, "the offer", func() bool {
+			s.editor.mu.Lock()
+			defer s.editor.mu.Unlock()
+			return len(s.editor.missing) == 1 && strings.Contains(s.editor.missing[0], "failed: Nix is not installed")
+		})
+		if len(s.editor.messages) != 0 {
+			t.Errorf("messages besides the offer: %q", s.editor.messages)
+		}
+	}
 }
 
 func TestUpdateRefusals(t *testing.T) {

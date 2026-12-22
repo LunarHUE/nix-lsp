@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
+	"github.com/wesleybaldwin/nix-lsp/internal/nixcmd"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 )
 
@@ -216,18 +218,21 @@ func (h *Handler) setNixVersion(setting string) {
 // detectNix asks the installed nix what it is, once.
 func (h *Handler) detectNix() {
 	defer close(h.dialect.detection)
-	if detected, ok := askNix(h.dialect.ctx); ok {
+	path, err := nixcmd.Find()
+	if err != nil {
+		if errors.Is(err, nixcmd.ErrNotInstalled) {
+			h.nixMissing("")
+		}
+		return
+	}
+	if detected, ok := askNix(h.dialect.ctx, path); ok {
 		h.updateDialect(func(s *dialectState) { s.detected = detected })
 	}
 }
 
-// askNix runs the nix on PATH from the root directory, so that nothing in the
+// askNix runs the nix at path from the root directory, so that nothing in the
 // workspace has a say in it. No question evaluates code.
-func askNix(ctx context.Context) (dialect.Dialect, bool) {
-	path, err := exec.LookPath("nix")
-	if err != nil {
-		return dialect.Dialect{}, false
-	}
+func askNix(ctx context.Context, path string) (dialect.Dialect, bool) {
 	ask := func(args ...string) (string, bool) {
 		ctx, cancel := context.WithTimeout(ctx, nixTimeout)
 		defer cancel()

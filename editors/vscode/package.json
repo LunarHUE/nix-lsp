@@ -36,6 +36,11 @@
         "command": "nixls.restart",
         "title": "Restart Server",
         "category": "nixls"
+      },
+      {
+        "command": "nixls.installNix",
+        "title": "Install Nix",
+        "category": "nixls"
       }
     ],
     "languages": [

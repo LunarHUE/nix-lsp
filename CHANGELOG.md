@@ -5,6 +5,12 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+### Added (2026-12-22)
+
+- **An Install Nix button.** When Nix is missing on Linux or macOS, the editor offers to
+  install it instead of only showing an error. It shows the command first and runs it in
+  a terminal after you agree. "nixls: Install Nix" in the command palette does the same.
+
 ### Changed (2026-12-22)
 
 - **Faster indexing.** All 46,053 files of nixpkgs take 15 to 50 seconds, depending on
@@ -19,6 +25,8 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   git-tracked" warnings.
 - **Answers fit the text you asked about.** A rename, quick fix or hover that is still
   running while you type no longer mixes the old and the new text.
+- **An installed Nix is found** when it is not on the `PATH` of the editor, as when macOS
+  starts it from the Dock.
 - **Hover on a path** no longer says that it exists when nixls could not check.
 
 ## 0.0.7 - 2026-12-22

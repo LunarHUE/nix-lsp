@@ -20,7 +20,7 @@ const fake = JSON.stringify(path.join(__dirname, "fixtures", "fake-server.js"));
 fs.writeFileSync(server, `#!${process.execPath}\nrequire(${fake});\n`, { mode: 0o755 });
 
 const config = { serverPath: "", optionsPath: "off", packagesPath: "off" };
-const { commands, errors, Uri } = install({ config, folder: dir });
+const { commands, errors, messages, terminals, user, closeTerminal, Uri } = install({ config, folder: dir });
 const extension = require("../out/extension.js");
 
 // When a server dies before it answers initialize, the client library calls its
@@ -54,14 +54,21 @@ async function until(condition, what, ms = 8000) {
   }
 }
 
+const state = {};
+const globalState = { get: (key) => state[key], update: async (key, value) => void (state[key] = value) };
+
 function activate(serverMode) {
   fs.writeFileSync(mode, serverMode);
-  extension.activate({ extensionUri: Uri.file(dir), subscriptions: [] });
+  const subscriptions = [];
+  extension.activate({ extensionUri: Uri.file(dir), subscriptions, globalState });
+  return subscriptions;
 }
 
 beforeEach(() => {
   fs.writeFileSync(log, "");
-  errors.length = 0;
+  errors.length = messages.length = terminals.length = 0;
+  user.answer = () => undefined;
+  delete state["nixls.installNixDismissed"];
   config.serverPath = server;
 });
 
@@ -148,4 +155,53 @@ test("a server that crashes is started again", async () => {
   process.kill(started()[0], "SIGKILL");
   await until(() => started().length === 2, "the server starts again");
   await onlyNewest();
+});
+
+const offers = () => messages.filter(({ message }) => message.startsWith("Nix is not installed"));
+
+test("a missing Nix is offered once, and a failure without it each time", async () => {
+  user.answer = (_, buttons) => buttons.find((button) => button === "Don't Show Again");
+  activate("no-nix");
+  await until(() => errors.length === 1, "the failure shows");
+  assert.deepStrictEqual(messages.at(-1).buttons, ["Install Nix"]);
+  assert.strictEqual(offers().length, 1);
+  assert.strictEqual(terminals.length, 0);
+  await extension.deactivate();
+  // The next window remembers the answer.
+  activate("no-nix");
+  await until(() => errors.length === 2, "the failure shows again");
+  assert.strictEqual(offers().length, 1);
+});
+
+test("Nix is installed after the user agrees, and the server starts again", { skip: process.platform === "win32" }, async () => {
+  activate("ok");
+  await sleep(300);
+  await commands["nixls.installNix"]();
+  assert.strictEqual(terminals.length, 0, "ran without an answer");
+  user.answer = (_, buttons) => buttons[0];
+  await commands["nixls.installNix"]();
+  await commands["nixls.installNix"]();
+  assert.strictEqual(terminals.length, 1);
+  const [flag, script] = terminals[0].options.shellArgs;
+  assert.strictEqual(flag, "-c");
+  const command = messages.at(-1).detail.split("\n").at(-1);
+  assert.ok(script.startsWith(`${command}; `), `shown ${command}, ran ${script}`);
+  closeTerminal({});
+  closeTerminal(terminals[0]);
+  await until(() => started().length === 2, "the server starts again");
+  await onlyNewest();
+});
+
+test("the installer fits the machine", () => {
+  const { installCommand } = require("../out/install.js");
+  for (const [machine, want] of [
+    [["linux", "x64", true], /nix-installer \| sh -s -- install --enable-flakes$/],
+    [["darwin", "arm64", false], /nix-installer \| sh -s -- install --enable-flakes$/],
+    [["linux", "x64", false], /install \| sh -s -- --no-daemon$/],
+    [["linux", "ia32", true], /install \| sh -s -- --no-daemon$/],
+    [["darwin", "x64", false], /install \| sh -s -- --daemon$/],
+  ]) {
+    assert.match(installCommand(...machine), want);
+  }
+  assert.strictEqual(installCommand("win32", "x64", false), undefined);
 });

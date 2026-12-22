@@ -187,6 +187,8 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   `${...}`) shows the source expression it is bound to; script-carrying
   attributes like `shellHook` render their content as highlighted bash.
 - Completion for lexically visible local names everywhere else.
+- Without Nix, the VS Code extension offers to install it on Linux and macOS. It shows
+  the command of the official installer and runs it in a terminal after you agree.
 - Checks for the Nix you use. The server asks the `nix` on `PATH` for its version
   and experimental features, and `nixls.nixVersion` overrides the version with one
   like `"2.18"`, `"lix-2.91"` or `"determinate-3.11"`. The change applies without a

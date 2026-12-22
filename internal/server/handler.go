@@ -289,8 +289,8 @@ func (h *Handler) initialize(params json.RawMessage) (any, error) {
 		return nil, err
 	}
 	h.configureDatasets(params)
-	h.startDialect(params)
 	h.configureNix(params)
+	h.startDialect(params)
 	h.keeper.Start(decoded.startPath())
 	h.session.Go(func(ctx context.Context) {
 		h.index(ctx, decoded.Capabilities.Window.WorkDoneProgress)

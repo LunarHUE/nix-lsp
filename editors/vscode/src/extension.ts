@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as vscode from "vscode";
 import { LanguageClientOptions } from "vscode-languageclient/node";
+import { NixInstaller, canInstall } from "./install";
 import { Session } from "./session";
 
 let session: Session | undefined;
@@ -26,7 +27,8 @@ function bundledServerPath(context: vscode.ExtensionContext): string | undefined
 // themselves.
 function createSession(
   context: vscode.ExtensionContext,
-  watchers: vscode.FileSystemWatcher[]
+  watchers: vscode.FileSystemWatcher[],
+  installer: NixInstaller
 ): Session {
   const nixlsConfig = vscode.workspace.getConfiguration("nixls");
   const configured = nixlsConfig.get<string>("serverPath");
@@ -54,12 +56,16 @@ function createSession(
     synchronize: {
       fileEvents: watchers,
     },
-    initializationOptions: { optionsPath, packagesPath },
+    initializationOptions: { optionsPath, packagesPath, installNix: canInstall() },
   };
 
   // The server speaks LSP/JSON-RPC over stdio; no arguments are required to
   // start it. Point nixls.serverPath at your built ./nixls binary.
-  return new Session(command, clientOptions);
+  const created = new Session(command, clientOptions);
+  created.onNotification("nixls/nixMissing", ({ message }: { message: string }) =>
+    installer.missing(message)
+  );
+  return created;
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -83,36 +89,39 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // A failed start (e.g. binary not found) surfaces in the "nixls" output
   // channel. deactivate stops the server.
-  session = createSession(context, watchers);
+  const installer = new NixInstaller(context, () => restart());
+  session = createSession(context, watchers, installer);
 
-  // nixls.restart re-reads configuration and swaps in a fresh server, so a
+  // restart re-reads configuration and swaps in a fresh server, so a
   // rebuilt binary or a changed nixls.serverPath takes effect without reloading
   // the window.
+  const restart = async () => {
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    try {
+      await session?.stop();
+    } finally {
+      stopping = false;
+    }
+    const next = createSession(context, watchers, installer);
+    session = next;
+    try {
+      await next.started;
+      vscode.window.setStatusBarMessage("nixls: server restarted", 3000);
+    } catch (err) {
+      // A later restart replaced this one, which is not a failure.
+      if (session === next) {
+        vscode.window.showErrorMessage(
+          `nixls: failed to restart server: ${err}`
+        );
+      }
+    }
+  };
   context.subscriptions.push(
-    vscode.commands.registerCommand("nixls.restart", async () => {
-      if (stopping) {
-        return;
-      }
-      stopping = true;
-      try {
-        await session?.stop();
-      } finally {
-        stopping = false;
-      }
-      const next = createSession(context, watchers);
-      session = next;
-      try {
-        await next.started;
-        vscode.window.setStatusBarMessage("nixls: server restarted", 3000);
-      } catch (err) {
-        // A later restart replaced this one, which is not a failure.
-        if (session === next) {
-          vscode.window.showErrorMessage(
-            `nixls: failed to restart server: ${err}`
-          );
-        }
-      }
-    })
+    vscode.commands.registerCommand("nixls.restart", restart),
+    vscode.commands.registerCommand("nixls.installNix", () => installer.install())
   );
 }
 

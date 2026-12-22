@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -52,6 +53,8 @@ type nixState struct {
 	lock [sha256.Size]byte
 	// What the editor can do.
 	versionedEdits, applyEdit, refreshLenses, refreshHints, progress bool
+	// offerInstall is set when the editor can offer to install Nix.
+	offerInstall bool
 }
 
 // configureNix reads the client capabilities in the initialize parameters.
@@ -72,6 +75,9 @@ func (h *Handler) configureNix(params json.RawMessage) {
 			} `json:"workspace"`
 			Window windowClientCapabilities `json:"window"`
 		} `json:"capabilities"`
+		InitializationOptions struct {
+			InstallNix bool `json:"installNix"`
+		} `json:"initializationOptions"`
 	}
 	_ = json.Unmarshal(params, &decoded)
 	client := decoded.Capabilities.Workspace
@@ -82,6 +88,22 @@ func (h *Handler) configureNix(params json.RawMessage) {
 	h.nix.refreshLenses = client.CodeLens.RefreshSupport
 	h.nix.progress = decoded.Capabilities.Window.WorkDoneProgress
 	h.nix.refreshHints = client.InlayHint.RefreshSupport
+	h.nix.offerInstall = decoded.InitializationOptions.InstallNix
+}
+
+// nixMissing has the editor offer to install Nix. message says what failed
+// without it, or is empty when the user has not asked for anything yet. It
+// reports whether the editor can do that.
+func (h *Handler) nixMissing(message string) bool {
+	h.nix.mu.Lock()
+	offer := h.nix.offerInstall
+	h.nix.mu.Unlock()
+	if offer {
+		h.session.Go(func(ctx context.Context) {
+			h.notify(ctx, "nixls/nixMissing", map[string]string{"message": message})
+		})
+	}
+	return offer
 }
 
 // lockRefreshed has the editor ask for the lenses and hints again when the lock
@@ -271,6 +293,7 @@ func (h *Handler) runNix(ctx context.Context, title string, run func(context.Con
 	switch {
 	case ctx.Err() != nil:
 		// The user knows, or the server is stopping.
+	case errors.Is(err, nixcmd.ErrNotInstalled) && h.nixMissing(title+" failed: "+err.Error()):
 	case err != nil:
 		h.notifyClient("window/showMessage", messageError, title+" failed: "+err.Error())
 	case message != "":
