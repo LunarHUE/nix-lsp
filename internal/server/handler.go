@@ -366,6 +366,7 @@ func (h *Handler) index(ctx context.Context, wanted bool) {
 			report(total, total)
 			end(fmt.Sprintf("Indexed %d files", total))
 			// The pass leaves a heap of garbage that an idle server would keep.
+			h.keeper.Compact()
 			debug.FreeOSMemory()
 			return
 		}

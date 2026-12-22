@@ -233,10 +233,11 @@ func runModel(t *testing.T, seed uint64) {
 	open := map[string]bool{}
 	for round := range 40 {
 		quiet := round%4 == 3 // no events at all: Poll must be enough for open files
+		lossy := round%4 == 0 // only a look at the whole workspace finds the rest, and what quiet missed
 		var events []string
 		for range 1 + random.IntN(6) {
 			reported := operate()
-			if !quiet && random.IntN(3) > 0 {
+			if !quiet && (!lossy || random.IntN(3) > 0) {
 				events = append(events, reported...)
 				if random.IntN(3) == 0 {
 					events = append(events, reported...)
@@ -267,6 +268,9 @@ func runModel(t *testing.T, seed uint64) {
 		history = append(history, "-- check, quiet="+strconv.FormatBool(quiet))
 		if !quiet {
 			client.keeper.Touch(events...)
+			if lossy {
+				client.keeper.Touch()
+			}
 		}
 		client.keeper.Poll()
 		waitIdle(t, client.keeper)

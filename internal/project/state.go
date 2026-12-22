@@ -22,8 +22,11 @@ type State struct {
 	// Lock is the content of Root's flake.lock, nil when it cannot be read.
 	Lock []byte
 
-	realRoot string // Root with symlinks resolved
-	repo     repo
+	realRoot string   // Root with symlinks resolved
+	links    []string // symlinks under Root, spelled like it, sorted; may list some that are gone
+	// linkNames has the last element of each of links.
+	linkNames map[string]bool
+	repo      repo
 }
 
 // Rel returns path relative to the root, with forward slashes. It accepts both
@@ -35,9 +38,19 @@ func (s *State) Rel(path string) (string, bool) {
 	return relTo(s.realRoot, path)
 }
 
-func (s *State) hasFile(path string) bool {
-	_, found := slices.BinarySearch(s.Files, path)
+func (s *State) hasFile(path string) bool { return contains(s.Files, path) }
+
+func contains(sorted []string, path string) bool {
+	_, found := slices.BinarySearch(sorted, path)
 	return found
+}
+
+func (s *State) setLinks(links []string) {
+	slices.Sort(links)
+	s.links, s.linkNames = links, make(map[string]bool, len(links))
+	for _, link := range links {
+		s.linkNames[filepath.Base(link)] = true
+	}
 }
 
 // discover reads the workspace that contains start.
@@ -53,10 +66,13 @@ func discover(ctx context.Context, start string) (*State, error) {
 	if s.realRoot, err = filepath.EvalSymlinks(root); err != nil {
 		return nil, err
 	}
-	if s.Files, err = crawl(ctx, root, s.realRoot); err != nil {
+	files, links, err := crawl(ctx, root, s.realRoot)
+	if err != nil {
 		return nil, err
 	}
-	s.repo = readRepo(ctx, s.realRoot)
+	s.Files = files
+	s.setLinks(links)
+	s.repo = readRepo(ctx, s.realRoot, root, files)
 	return s, ctx.Err()
 }
 
@@ -80,12 +96,12 @@ func readLock(root string) []byte {
 	return lock
 }
 
-// crawl lists the Nix files below realRoot, spelled with root in its place.
-// Entries it cannot read, and names that do not lead to a regular file, are
-// left out.
-func crawl(ctx context.Context, root, realRoot string) ([]string, error) {
-	files := []string{}
-	err := filepath.WalkDir(realRoot, func(path string, entry os.DirEntry, err error) error {
+// crawl lists the Nix files and the symlinks below realRoot, spelled with root in
+// its place. Entries it cannot read, and names that do not lead to a regular file,
+// are left out of files.
+func crawl(ctx context.Context, root, realRoot string) (files, links []string, err error) {
+	files = []string{}
+	err = filepath.WalkDir(realRoot, func(path string, entry os.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -101,26 +117,33 @@ func crawl(ctx context.Context, root, realRoot string) ([]string, error) {
 			}
 			return nil
 		}
-		if filepath.Ext(path) != ".nix" {
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-				return nil
-			}
-		} else if !entry.Type().IsRegular() {
+		isLink := entry.Type()&os.ModeSymlink != 0
+		if !isLink && filepath.Ext(path) != ".nix" {
 			return nil
 		}
 		rel, err := filepath.Rel(realRoot, path)
 		if err != nil {
 			return err
 		}
-		files = append(files, filepath.Join(root, rel))
+		spelled := filepath.Join(root, rel)
+		if isLink {
+			links = append(links, spelled)
+			if filepath.Ext(path) != ".nix" {
+				return nil
+			}
+			if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+		} else if !entry.Type().IsRegular() {
+			return nil
+		}
+		files = append(files, spelled)
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	slices.Sort(files)
-	return files, nil
+	pack(files)
+	return files, links, nil
 }

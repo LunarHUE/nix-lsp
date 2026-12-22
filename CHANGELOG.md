@@ -59,6 +59,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   the rest is still being indexed.
 - **Less work for the processor on Linux.** The release is still one static binary, but
   with the memory allocator of glibc. Indexing takes about a third less processor time.
+- **Saving in a huge workspace costs almost nothing.** In nixpkgs, saving a file takes
+  about 3 ms of processor time instead of more than 2 seconds, and creating or deleting
+  one about 12 ms. After indexing nixpkgs the server keeps 37 MB of memory instead of 58.
 
 ### Fixed (2026-12-22)
 

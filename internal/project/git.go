@@ -70,7 +70,9 @@ type repo struct {
 	dirs    map[string]bool // directories holding tracked files, "." included
 }
 
-func readRepo(ctx context.Context, dir string) repo {
+// readRepo reads the repository that holds dir. The names it keeps share the text
+// of files, which are sorted and spelled with root in the place of dir.
+func readRepo(ctx context.Context, dir, root string, files []string) repo {
 	r := repo{dotGit: nearest(dir, ".git")}
 	if r.dotGit == "" {
 		return r
@@ -94,12 +96,36 @@ func readRepo(ctx context.Context, dir string) repo {
 		return r
 	}
 	r.tracked, r.dirs = map[string]bool{}, map[string]bool{".": true}
-	for _, record := range strings.Split(out, "\x00") {
+	rel, _ := relTo(r.top, dir)
+	above := strings.TrimSuffix(root, filepath.FromSlash(rel)) // the top, as root is spelled
+	if rel == "." {
+		above = root + string(filepath.Separator)
+	}
+	var names, others []string
+	var isSubmodule []bool
+	for record := range strings.SplitSeq(out, "\x00") {
 		meta, name, ok := strings.Cut(record, "\t")
 		if !ok {
 			continue
 		}
-		r.tracked[name] = strings.HasPrefix(meta, "160000 ")
+		for len(files) > 0 && strings.TrimPrefix(files[0], above) < name {
+			files = files[1:]
+		}
+		if len(files) > 0 && strings.TrimPrefix(files[0], above) == name {
+			name = strings.TrimPrefix(files[0], above)
+		} else {
+			others = append(others, name)
+			name = ""
+		}
+		names = append(names, name)
+		isSubmodule = append(isSubmodule, strings.HasPrefix(meta, "160000 "))
+	}
+	pack(others)
+	for i, name := range names {
+		if name == "" {
+			name, others = others[0], others[1:]
+		}
+		r.tracked[name] = isSubmodule[i]
 		for dir := path.Dir(name); !r.dirs[dir]; dir = path.Dir(dir) {
 			r.dirs[dir] = true
 		}
@@ -121,4 +147,25 @@ func (r repo) changed(dir string) bool {
 		return (now == nil) != (r.stamp == nil)
 	}
 	return !os.SameFile(now, r.stamp) || now.Size() != r.stamp.Size() || !now.ModTime().Equal(r.stamp.ModTime())
+}
+
+// sameRepo reports whether r and other are readings of one repository.
+func (r repo) sameRepo(other repo) bool {
+	return r.dotGit == other.dotGit && r.top == other.top && r.index == other.index &&
+		(r.tracked == nil) == (other.tracked == nil)
+}
+
+// pack moves texts into one string, so that they neither keep a longer one in
+// memory nor lie scattered between garbage.
+func pack(texts []string) {
+	size := 0
+	for _, text := range texts {
+		size += len(text)
+	}
+	var all strings.Builder
+	all.Grow(size)
+	for i, text := range texts {
+		all.WriteString(text)
+		texts[i] = all.String()[all.Len()-len(text):]
+	}
 }

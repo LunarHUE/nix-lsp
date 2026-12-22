@@ -135,7 +135,7 @@ func TestChangeListsAffectedFiles(t *testing.T) {
 
 	// Losing the flake changes what an untracked import means everywhere.
 	remove(t, flake)
-	step("flake deleted", "a.nix", "flake.nix", flake)
+	step("flake deleted", "a.nix new.nix", "flake.nix", flake)
 }
 
 func TestPollWithoutEvents(t *testing.T) {
@@ -372,6 +372,35 @@ func TestRegularTargets(t *testing.T) {
 	keeper.Track(source, nil)
 	if keeper.Refers(filepath.Join(root, "a.patch")) {
 		t.Error("Refers() = true after the reference is gone")
+	}
+}
+
+func TestRegularFollowsTheFile(t *testing.T) {
+	root := repoFixture(t, "flake.nix", "{}", "a.patch", "", "b.patch", "")
+	changes := make(chan Change, 10)
+	keeper := startKeeper(t, root, func(c Change) { changes <- c })
+	source, patch := filepath.Join(root, "flake.nix"), filepath.Join(root, "a.patch")
+	keeper.Track(source, refs("./a.patch"))
+	for len(changes) > 0 {
+		<-changes
+	}
+	for _, linked := range []bool{true, false, true} {
+		remove(t, patch)
+		if linked {
+			if err := os.Symlink("b.patch", patch); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writeFile(t, patch, "")
+		}
+		keeper.Touch(patch)
+		waitIdle(t, keeper)
+		if keeper.Refers(patch) == linked {
+			t.Errorf("a link: %v, Refers() = %v", linked, linked)
+		}
+		if change := <-changes; !slices.Contains(change.Affected, source) {
+			t.Errorf("a link: %v, affected %v", linked, change.Affected)
+		}
 	}
 }
 

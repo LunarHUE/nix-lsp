@@ -219,7 +219,7 @@ func TestFreshIndexIsReadAgain(t *testing.T) {
 		if err := os.Chtimes(index, at, at); err != nil {
 			t.Fatal(err)
 		}
-		return readRepo(context.Background(), root)
+		return readRepo(context.Background(), root, root, nil)
 	}
 	if stamp(time.Now().Add(-time.Hour)).changed(root) {
 		t.Error("an old, untouched index counts as changed")

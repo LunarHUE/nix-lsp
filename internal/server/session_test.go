@@ -679,14 +679,16 @@ func TestStateChangeBeforeFirstTrack(t *testing.T) {
 	needGit(t)
 	bubble(t, func(t *testing.T, r *rig) {
 		r.git("init", "-q")
+		r.write("flake.nix", "{ }")
 		r.write("a.nix", "import ./b.nix")
 		r.write("b.nix", "{ }")
-		change := r.during("before track", func() { r.write("flake.nix", "{ }"); r.touch("flake.nix") })
+		r.git("add", ".")
+		change := r.during("before track", func() { r.git("rm", "-q", "--cached", "b.nix"); r.touch("b.nix") })
 		if slices.Contains(change.Affected, r.path("a.nix")) {
 			t.Error("the change names a.nix, so this test proves nothing")
 		}
 		r.wantMessage("a.nix", "not git-tracked")
-		r.wantFresh("after the flake appears")
+		r.wantFresh("after b.nix leaves the index")
 	})
 }
 

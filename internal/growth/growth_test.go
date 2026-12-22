@@ -452,6 +452,7 @@ func TestGrowth(t *testing.T) {
 		return steps.Load() - before
 	}
 	check("workspace: index", run(size/2), run(size))
+	checkEdits(t, check)
 	for name, method := range map[string]string{
 		"lenses":       lsp.MethodTextDocumentCodeLens,
 		"hints":        lsp.MethodTextDocumentInlayHint,
