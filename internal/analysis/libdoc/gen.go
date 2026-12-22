@@ -205,7 +205,7 @@ func (v *value) signature() *signature.Function {
 	doc = clean(doc)
 	f.Type = ""
 	f.SetDoc(doc)
-	f.Doc = withoutType(doc)
+	f.Doc = signature.WithoutSection(doc, "Type")
 	// A definition such as `toLower = replaceChars a b;` leaves out arguments that
 	// the documentation lists.
 	if v.attrs == nil {
@@ -268,7 +268,6 @@ var (
 	localLink  = regexp.MustCompile(`\[([^\]\n]+)\]\(#[^)\n]*\)`)
 	role       = regexp.MustCompile("\\{[a-z]+\\}`")
 	blankLines = regexp.MustCompile(`\n{3,}`)
-	typeText   = regexp.MustCompile("(?s)(^|\n)# Type\n.*?(\n# |$)")
 )
 
 // clean removes the markup that only the nixpkgs manual understands.
@@ -278,11 +277,11 @@ func clean(doc string) string {
 	}
 	doc = localLink.ReplaceAllString(doc, "$1")
 	doc = role.ReplaceAllString(doc, "`")
-	return strings.TrimSpace(blankLines.ReplaceAllString(doc, "\n\n"))
-}
-
-func withoutType(doc string) string {
-	return strings.TrimSpace(typeText.ReplaceAllString(doc, "$2"))
+	doc = strings.TrimSpace(blankLines.ReplaceAllString(doc, "\n\n"))
+	if strings.Count(doc, "```")%2 != 0 {
+		doc += "\n```" // the comment ends inside its last code block
+	}
+	return doc
 }
 
 func sortedNames(m map[string]*value) []string {

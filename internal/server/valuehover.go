@@ -135,7 +135,7 @@ func valueHoverHeader(name, label string) string {
 // nixFence wraps src in a ```nix fenced code block after formatting it for
 // display.
 func nixFence(src string) string {
-	return "```nix\n" + formatValueFence(src) + "\n```"
+	return fence("nix", formatValueFence(src))
 }
 
 // bashFence wraps already-extracted indented-string content in a ```bash fenced
@@ -145,7 +145,7 @@ func bashFence(content string) string {
 	if len(lines) > maxValueFenceLines {
 		lines = append(lines[:maxValueFenceLines:maxValueFenceLines], "…")
 	}
-	return "```bash\n" + strings.Join(lines, "\n") + "\n```"
+	return fence("bash", strings.Join(lines, "\n"))
 }
 
 // formatValueFence normalizes a bound expression's source text for display in a

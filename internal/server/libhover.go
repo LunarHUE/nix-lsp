@@ -8,6 +8,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/libdoc"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/signature"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -96,7 +97,7 @@ func smallHeadings(doc string) string {
 	lines := strings.Split(doc, "\n")
 	fence := false
 	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+		if signature.IsFence(line) {
 			fence = !fence
 		}
 		if title := strings.TrimLeft(line, "#"); !fence && title != line && strings.HasPrefix(title, " ") {

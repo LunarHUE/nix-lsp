@@ -68,6 +68,9 @@ func TestTable(t *testing.T) {
 	for _, line := range lines {
 		path, _, _ := strings.Cut(line, " ")
 		e := lookup(t, path)
+		if strings.Count("\n"+e.Doc, "\n```")%2 != 0 {
+			t.Errorf("%s has half a code block in its documentation", path)
+		}
 		if e.Kind != Function {
 			continue
 		}

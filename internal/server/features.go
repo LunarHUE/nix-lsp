@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -242,12 +243,18 @@ func (h *Handler) definitionIn(ctx context.Context, doc *document, pos syntax.Po
 		return location, nil
 	}
 	// A path literal jumps to the top of the file it leads to.
-	if target, ok := h.importAt(doc, pos); ok && target.Exists == imports.Present {
+	// An editor cannot open a directory.
+	if target, ok := h.importAt(doc, pos); ok && target.Exists == imports.Present && !isDir(target.Path) {
 		return &Location{URI: address(doc.snap, target.Path).URI}, nil
 	}
 	// Finally, the attribute part of a select expression (`lib.foo`) resolves
 	// through an import into the target file, or into a local attrset.
 	return h.selectDefinition(ctx, doc, file, pos)
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // references answers textDocument/references using scope resolution.

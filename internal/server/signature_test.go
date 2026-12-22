@@ -336,3 +336,11 @@ func TestSignatureHelpNeverFails(t *testing.T) {
 		}
 	}
 }
+
+// The documentation of lib.hasAttrByPath has a code block in a list.
+func TestSmallHeadingsAfterCodeInList(t *testing.T) {
+	const list = "1.  ```nix\n    # code\n    ```\n\n"
+	if got, want := smallHeadings(list+"# Inputs"), list+"**Inputs**"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

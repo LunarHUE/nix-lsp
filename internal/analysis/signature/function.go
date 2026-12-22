@@ -236,23 +236,48 @@ func (f *Function) SetDoc(doc string) {
 
 // Summary returns the text of doc above its first section.
 func Summary(doc string) string {
-	if strings.HasPrefix(doc, "# ") {
-		return ""
-	}
-	if i := strings.Index(doc, "\n# "); i >= 0 {
-		doc = doc[:i]
-	}
-	return strings.TrimSpace(doc)
+	before, _, _ := cutSection(doc, "")
+	return strings.TrimSpace(before)
 }
 
 // section returns the text below the heading `# title`.
 func section(doc, title string) string {
-	_, rest, ok := strings.Cut("\n"+doc+"\n", "\n# "+title+"\n")
-	if !ok {
-		return ""
+	_, text, _ := cutSection(doc, title)
+	return strings.Trim(text, "\n")
+}
+
+// WithoutSection returns doc without the heading `# title` and the text below it.
+func WithoutSection(doc, title string) string {
+	before, _, after := cutSection(doc, title)
+	return strings.TrimSpace(before + after)
+}
+
+var fence = regexp.MustCompile("^\\s*([-*]|[0-9]+\\.)?\\s*```[^`]*$")
+
+// IsFence reports whether a line starts or ends a code block, also in a list item.
+func IsFence(line string) bool {
+	return fence.MatchString(line)
+}
+
+// cutSection returns the text above the heading `# title`, the text below it and
+// everything from the next heading on. An empty title stands for any heading.
+func cutSection(doc, title string) (before, text, after string) {
+	start, below := len(doc), len(doc)
+	code, at := false, 0
+	for line := range strings.Lines(doc) {
+		heading, isHeading := strings.CutPrefix(line, "# ")
+		switch {
+		case IsFence(line):
+			code = !code
+		case code || !isHeading: // a comment in a code block looks like a heading
+		case start < len(doc):
+			return doc[:start], doc[below:at], doc[at:]
+		case title == "" || strings.TrimSpace(heading) == title:
+			start, below = at, at+len(line)
+		}
+		at += len(line)
 	}
-	rest, _, _ = strings.Cut("\n"+rest, "\n# ")
-	return strings.Trim(rest, "\n")
+	return doc[:start], doc[below:], ""
 }
 
 // Inputs reads the definition list below `# Inputs`: a line with only a name in

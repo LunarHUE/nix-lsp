@@ -68,6 +68,11 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Git worktrees inside the workspace.** nixls no longer reads linked worktrees, such as
   those in `.worktrees`. With hundreds of them it was busy for minutes before it answered
   anything, and it reported problems in every copy.
+- **Hovers show documentation whole.** A comment in an example no longer counts as a
+  heading, and a value that contains three backticks no longer breaks the hover.
+- **The `lib` output of a flake** no longer shows the NixOS option named `lib`.
+- **Go to definition on a path to a directory** without a `default.nix` no longer opens
+  the directory, which an editor cannot show.
 - **Symbolic links to directories** no longer cause false "missing import" and "not
   git-tracked" warnings.
 - **Answers fit the text you asked about.** A rename, quick fix or hover that is still

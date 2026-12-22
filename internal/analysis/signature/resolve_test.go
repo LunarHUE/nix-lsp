@@ -291,3 +291,25 @@ func TestLabelUnits(t *testing.T) {
 		t.Errorf("got %v in %q, want %v", got, l.Text, want)
 	}
 }
+
+// A comment in a code block starts like a heading.
+func TestSectionsSkipCode(t *testing.T) {
+	const block = "```nix\nf 1\n# a comment\n=> 2\n```"
+	doc := "Adds.\n\n" + block + "\n\n# Type\n\n" + block + "\n\n# Examples\n\nMore."
+	if got, want := Summary(doc), "Adds.\n\n"+block; got != want {
+		t.Errorf("summary %q, want %q", got, want)
+	}
+	if got := section(doc, "Type"); got != block {
+		t.Errorf("section %q, want %q", got, block)
+	}
+	if got, want := WithoutSection(doc, "Type"), "Adds.\n\n"+block+"\n\n# Examples\n\nMore."; got != want {
+		t.Errorf("without the section %q, want %q", got, want)
+	}
+	list := "1.  ```nix\n    f 1\n    ```"
+	if got := section(list+"\n\n# Type\n\na", "Type"); got != "a" {
+		t.Errorf("section %q after a code block in a list, want a", got)
+	}
+	if got := section("```\n# Type\n```", "Type"); got != "" {
+		t.Errorf("section %q found in code", got)
+	}
+}

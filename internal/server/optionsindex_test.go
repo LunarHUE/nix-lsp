@@ -231,3 +231,28 @@ func TestHandlerHoverOptionWildcardHeaderUsesInstanceName(t *testing.T) {
 		t.Errorf("hover header carries a stripped-placeholder \"..\":\n%s", value)
 	}
 }
+
+// The lib output of a flake is no option, though NixOS has one with that name.
+func TestHandlerHoverFlakeLibIsNoOption(t *testing.T) {
+	handler := newTestHandler()
+	defer handler.Close()
+	root := t.TempDir()
+	optionsPath := filepath.Join(root, "options.json")
+	writeFile(t, optionsPath, `{"lib": {"type": "attribute set", "description": "Helper functions for modules.", "loc": ["lib"], "declarations": []}}`)
+	for name, want := range map[string]bool{"flake.nix": false, "module.nix": true} {
+		text := "{ outputs = { self }: { lib.x = 1; }; }"
+		if want {
+			text = "{ config, ... }: { lib.x = 1; }"
+		}
+		path := filepath.Join(root, name)
+		writeFile(t, path, text)
+		initWithOptions(t, handler, root, optionsPath)
+		uri := mustURI(t, path)
+		openDocument(t, handler, uri, text)
+		line, char := posOf(t, text, "lib", 0)
+		hover := requestHover(t, handler, uri, line, char)
+		if got := hover != nil && strings.Contains(hover.Contents.Value, "Helper functions"); got != want {
+			t.Errorf("hover on lib in %s has the option: %v, want %v", name, got, want)
+		}
+	}
+}

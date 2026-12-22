@@ -316,6 +316,19 @@ func TestRenderBindingHoverIndentedStrings(t *testing.T) {
 			want:    []string{"```nix", "''"},
 			wantNot: []string{"```bash"},
 		},
+		{
+			// Markdown in the text must not end the block early.
+			name:    "text with a code block of its own",
+			src:     "{ description = ''\n    a\n    ```\n    b\n    ```\n  ''; }",
+			binding: "description",
+			want:    []string{"\n````nix\n", "\n````"},
+		},
+		{
+			name:    "script with a code block of its own",
+			src:     "{ script = ''\n    a\n    ```\n    b\n  ''; }",
+			binding: "script",
+			want:    []string{"\n````bash\na\n```\nb\n````"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

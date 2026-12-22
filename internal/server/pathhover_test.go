@@ -90,7 +90,8 @@ func TestHandlerDefinitionOnDirectoryPathJumpsToDefault(t *testing.T) {
 }
 
 // TestHandlerDefinitionOnUnfollowablePathsReturnsNull covers missing,
-// interpolated, and `<nixpkgs>` search-path targets, all of which yield null.
+// interpolated, and `<nixpkgs>` search-path targets, and a directory that has no
+// default.nix, which an editor cannot open. All of them yield null.
 func TestHandlerDefinitionOnUnfollowablePathsReturnsNull(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -100,6 +101,7 @@ func TestHandlerDefinitionOnUnfollowablePathsReturnsNull(t *testing.T) {
 		{"missing", "{ a = ./missing.nix; }", "./missing.nix"},
 		{"interpolated", "{ a = ./x/${n}.nix; }", "./x/"},
 		{"search path", "{ a = <nixpkgs>; }", "<nixpkgs>"},
+		{"directory", "{ src = ./fixtures; }", "./fixtures"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,6 +111,7 @@ func TestHandlerDefinitionOnUnfollowablePathsReturnsNull(t *testing.T) {
 			root := t.TempDir()
 			source := filepath.Join(root, "default.nix")
 			writeFile(t, source, tc.src)
+			writeFile(t, filepath.Join(root, "fixtures", "data.txt"), "")
 			sourceURI := mustURI(t, source)
 			openDocument(t, handler, sourceURI, tc.src)
 

@@ -19,7 +19,8 @@ import (
 // option path or no prefix of the path is known.
 func (h *Handler) optionHover(ctx context.Context, doc *document, pos syntax.Position) *Hover {
 	path, r, ok := scopes.OptionPathAt(doc.tree, pos)
-	if !ok {
+	// The lib output of a flake has the name of an option.
+	if !ok || path[0] == "lib" && doc.isRootFlake() {
 		return nil
 	}
 	note, noted := mistakes.StateVersionHover(path)
