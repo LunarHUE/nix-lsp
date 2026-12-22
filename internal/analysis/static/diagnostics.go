@@ -126,6 +126,10 @@ func badInheritDiagnostics(file *scopes.File) []syntax.Diagnostic {
 		if !ref.FromInherit || ref.Target != nil || ref.WithUncertain {
 			continue
 		}
+		if _, _, ok := file.Dialect.Global(ref.Name); ok {
+			// A builtin of another release, which DialectDiagnostics reports.
+			continue
+		}
 		diagnostics = append(diagnostics, syntax.Diagnostic{
 			Message:  fmt.Sprintf("inherit of undefined variable %q", ref.Name),
 			Range:    ref.Range,

@@ -113,3 +113,10 @@ func TestUnknownNeverWarns(t *testing.T) {
 		t.Fatalf("Resolve() = %+v, want unknown", got)
 	}
 }
+
+func TestRefsThroughPipes(t *testing.T) {
+	refs := imports.Refs(parse(t, "[ (./a.nix |> import) (pkgs.callPackage <| ./b.nix) (./c.nix |> f) ]"))
+	if got, want := literals(refs), "./a.nix ./b.nix"; got != want {
+		t.Fatalf("Refs() = %q, want %q", got, want)
+	}
+}

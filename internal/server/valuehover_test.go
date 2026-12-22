@@ -111,16 +111,16 @@ func TestHandlerValueHoverUndefinedReturnsNull(t *testing.T) {
 	}
 }
 
-func TestHandlerValueHoverBuiltinReturnsNull(t *testing.T) {
+func TestHandlerHoverShadowedBuiltin(t *testing.T) {
 	handler := NewHandler()
 	defer handler.Close()
 
-	src := `{ s = toString 1; }`
+	src := `let toString = 7; in { s = toString 1; }`
 	uri := valueHoverWorkspace(t, handler, src)
 
-	line, char := posOf(t, src, "toString", 0)
-	if hover := requestHover(t, handler, uri, line, char+1); hover != nil {
-		t.Fatalf("hover on builtin = %+v, want null", hover)
+	line, char := posOf(t, src, "toString", 1)
+	if hover := requestHover(t, handler, uri, line, char+1); hover == nil || !strings.Contains(hover.Contents.Value, "let binding") {
+		t.Fatalf("hover on a local toString = %+v, want its value", hover)
 	}
 }
 

@@ -5,8 +5,24 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+### Added (2026-12-22)
+
+- **Nix versions.** The server checks files for the Nix you use: Nix 2.3 to 2.36,
+  Lix 2.91 to 2.96 or Determinate Nix 3. It asks the `nix` on `PATH`, or takes the
+  new `nixls.nixVersion` setting, which applies without a restart. A builtin or
+  syntax your Nix lacks gets one message that names the version or feature it
+  needs. When the version is unknown, nothing is reported.
+- **Experimental features.** The server reads which ones are on from Nix and from
+  `nixConfig` in the root `flake.nix`. Pipe operators `|>` and `<|` work in every
+  feature. With flakes off, `flake.nix` gets one note and keeps its checks.
+- **Hover and completion for `builtins`**, with the manual text and the version or
+  feature each one needs.
+
 ### Fixed (2026-12-22)
 
+- **`~/${name}` paths and empty `inherit;`** are no longer syntax errors.
+- **`inputs.self`** settings such as `inputs.self.submodules` no longer count as an
+  input missing from `flake.lock`.
 - **Large files no longer hang the editor.** Outline, hover, completion and
   diagnostics took time that grew with the square of the file size. They now grow
   in step with it, and a test fails if that changes.

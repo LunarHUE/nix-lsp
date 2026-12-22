@@ -3,7 +3,6 @@ package scopes
 import (
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -34,44 +33,6 @@ func exampleSources(t *testing.T) map[string]string {
 		t.Fatal("no example files")
 	}
 	return sources
-}
-
-// TestGlobalsMatchNix compares the table with the names nix-instantiate resolves.
-// Extra `__` names are fine, because Nix versions differ in those.
-func TestGlobalsMatchNix(t *testing.T) {
-	nix, err := exec.LookPath("nix-instantiate")
-	if err != nil {
-		t.Skip("nix-instantiate is not installed")
-	}
-	eval := func(expr string) []string {
-		cmd := exec.Command(nix, "--eval", "--strict", "--expr", expr)
-		cmd.Env = append(os.Environ(), "NIX_STATE_DIR="+t.TempDir(), "NIX_STORE_DIR=/nix/store")
-		var stderr strings.Builder
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("nix-instantiate: %v\n%s", err, stderr.String())
-		}
-		return strings.Fields(strings.Trim(strings.TrimSpace(string(out)), `"`))
-	}
-	names := eval(`builtins.concatStringsSep " " (builtins.attrNames builtins)`)
-	for _, name := range names {
-		if globalNames[name] == globalNames["__"+name] {
-			t.Errorf("%s: plain = %v and prefixed = %v, want exactly one", name, globalNames[name], globalNames["__"+name])
-		}
-	}
-	for name := range globalNames {
-		if !strings.HasPrefix(name, "__") && !slices.Contains(names, name) {
-			t.Errorf("%s is not a builtin", name)
-		}
-	}
-	// Every plain name must parse without `builtins.`, and no other may.
-	for _, name := range names {
-		plain := exec.Command(nix, "--parse", "--expr", name).Run() == nil
-		if globalNames[name] != plain {
-			t.Errorf("%s: plain = %v, Nix says %v", name, globalNames[name], plain)
-		}
-	}
 }
 
 func TestLegacyLetScope(t *testing.T) {

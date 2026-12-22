@@ -10,8 +10,8 @@ package scopes
 
 import (
 	"sort"
-	"strings"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/dialect"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -183,6 +183,8 @@ type Reference struct {
 
 // File is the analysis result for one parsed file.
 type File struct {
+	// Dialect decides which names are globals.
+	Dialect  dialect.Dialect
 	Root     *Scope
 	Scopes   []*Scope
 	Bindings []*Binding
@@ -252,7 +254,12 @@ type analyzer struct {
 // Analyze builds the scope tree and symbol table for a parsed file. It returns
 // a non-nil *File even for a nil or empty tree.
 func Analyze(tree *syntax.Tree) *File {
-	file := &File{builtins: make(map[string]*Binding)}
+	return AnalyzeIn(dialect.Dialect{}, tree)
+}
+
+// AnalyzeIn is Analyze with the globals of dialect d.
+func AnalyzeIn(d dialect.Dialect, tree *syntax.Tree) *File {
+	file := &File{Dialect: d, builtins: make(map[string]*Binding)}
 	root := &Scope{Kind: ScopeRoot}
 	file.Root = root
 	file.Scopes = append(file.Scopes, root)
@@ -568,11 +575,11 @@ func (a *analyzer) resolve(scope *Scope, name string) (v *Variable, withUncertai
 
 // builtin returns a shared binding for a Nix global, or nil if name is not one.
 func (a *analyzer) builtin(name string) *Binding {
-	if !globalNames[name] {
-		return nil
-	}
 	if b, ok := a.file.builtins[name]; ok {
 		return b
+	}
+	if _, lacks, ok := a.file.Dialect.Global(name); !ok || !lacks.OK() {
+		return nil
 	}
 	b := &Binding{Name: name, AttrPath: name, Kind: Builtin, DefScope: a.file.Root}
 	b.Var = &Variable{Defs: []*Binding{b}}
@@ -608,39 +615,4 @@ func positionLess(a, b syntax.Position) bool {
 		return a.Line < b.Line
 	}
 	return a.Character < b.Character
-}
-
-// globalNames holds the names Nix defines without a `builtins.` prefix, as
-// TestGlobalsMatchNix checks against nix-instantiate. Every builtin that is not a
-// plain global is one under a `__` prefix. `__curPos` is missing on purpose: it is
-// syntax, and `inherit __curPos;` is an error.
-var globalNames = globalSet(`
-	abort baseNameOf break builtins derivation derivationStrict dirOf false
-	fetchGit fetchMercurial fetchTarball fetchTree fromTOML import isNull map null
-	placeholder removeAttrs scopedImport throw toString true
-`, `
-	add addDrvOutputDependencies addErrorContext all any appendContext attrNames
-	attrValues bitAnd bitOr bitXor catAttrs ceil compareVersions concatLists
-	concatMap concatStringsSep convertHash currentSystem currentTime deepSeq div
-	elem elemAt fetchClosure fetchurl filter filterSource findFile flakeRefToString
-	floor foldl' fromJSON functionArgs genList genericClosure getAttr getContext
-	getEnv getFlake groupBy hasAttr hasContext hashFile hashString head
-	intersectAttrs isAttrs isBool isFloat isFunction isInt isList isPath isString
-	langVersion length lessThan listToAttrs mapAttrs match mul nixPath nixVersion
-	outputOf parseDrvName parseFlakeRef partition path pathExists readDir readFile
-	readFileType replaceStrings seq sort split splitVersion storeDir storePath
-	stringLength sub substring tail toFile toJSON toPath toXML trace traceVerbose
-	tryEval typeOf unsafeDiscardOutputDependency unsafeDiscardStringContext
-	unsafeGetAttrPos warn zipAttrsWith
-`)
-
-func globalSet(plain, prefixed string) map[string]bool {
-	names := make(map[string]bool)
-	for _, name := range strings.Fields(plain) {
-		names[name] = true
-	}
-	for _, name := range strings.Fields(prefixed) {
-		names["__"+name] = true
-	}
-	return names
 }

@@ -53,7 +53,7 @@ func capabilityMappings(caps lsp.ServerCapabilities) []capabilityMapping {
 var intentionallyUnadvertised = []string{
 	lsp.MethodInitialize,                      // lifecycle handshake, not a feature provider
 	lsp.MethodTextDocumentDidSave,             // tolerated no-op; textDocumentSync=Full advertises no save
-	lsp.MethodWorkspaceDidChangeConfiguration, // tolerated no-op notification
+	lsp.MethodWorkspaceDidChangeConfiguration, // client notification; no static capability field
 	lsp.MethodWorkspaceDidChangeWatchedFiles,  // client notification; no static capability field
 }
 

@@ -78,10 +78,9 @@ func Refs(tree *syntax.Tree) []Ref {
 		}
 	}
 	walk(tree, func(node syntax.Node) {
-		if apply, ok := syntax.AsApply(node); ok {
-			function := apply.Function()
+		if function, argument, ok := syntax.Application(node); ok {
 			if function.Text() == "import" || isCallPackageFunction(function) {
-				add(apply.Argument())
+				add(argument)
 			}
 		}
 		if binding, ok := syntax.AsBinding(node); ok && binding.AttrPath().Text() == "imports" {

@@ -1,0 +1,47 @@
+# Binaries the table is generated from, oldest first per implementation.
+#
+# Nix 2.13 to 2.36 (except 2.14): releases.nixos.org/nix/nix-<v>/fallback-paths.nix
+# Nix 2.3 to 2.12 and 2.14: the store path named in that release's binary tarball
+# Lix: the lix packages of nixpkgs. Lix 2.90 is no longer in any cache.
+#
+# Fetch one with: nix build --no-link <store path>
+lix-2.91.3 /nix/store/kr0ip6s6vbllsadkvbgqm70m7gkyywwc-lix-2.91.3
+lix-2.92.3 /nix/store/wd7fgkh6j8c43n4pbwxpyhidyk7ds87f-lix-2.92.3
+lix-2.93.3 /nix/store/5ybnk39xlxwj0ylv3dnxb6zhhs58raxi-lix-2.93.3
+lix-2.94.3 /nix/store/6n4axnhcm8wdc3y2wxarz3i17lba530r-lix-2.94.3
+lix-2.95.4 /nix/store/4vlpgf4mjhy2jgm9fpw0pjx513glcvvi-lix-2.95.4
+lix-2.96.0 /nix/store/897wynzqgcc2vzwaz4l75lmzl2nfn0fa-lix-2.96.0
+nix-2.3.18 /nix/store/2z1gi62709743fzi587blxjy15alw2w6-nix-2.3.18
+nix-2.4 /nix/store/hapw7q1fkjxvprnkcgw9ppczavg4daj2-nix-2.4
+nix-2.5.1 /nix/store/azld8vfyqb4fx6bxdz28n3nw23nghf88-nix-2.5.1
+nix-2.6.1 /nix/store/lf71w8bsmj6pijwxcw12s272fimxqwv1-nix-2.6.1
+nix-2.7.0 /nix/store/0n2wfvi1i3fg97cjc54wslvk0804y0sn-nix-2.7.0
+nix-2.8.1 /nix/store/6mjgljq8sm9bsz6k22as5ar3jw78644m-nix-2.8.1
+nix-2.9.2 /nix/store/gccngwwdzwm5gybfh4gpvmnv1fdlw3av-nix-2.9.2
+nix-2.10.3 /nix/store/3af6g226v4hsv6x7xzh23d6wqyq0nzjp-nix-2.10.3
+nix-2.11.1 /nix/store/xdlpraypxdimjyfrr4k06narrv8nmfgh-nix-2.11.1
+nix-2.12.1 /nix/store/5ljam7b674r6bw0pjws1k2syf7i8iys6-nix-2.12.1
+nix-2.13.6 /nix/store/1kkh9znb3547fdq1pg2l2mpir5ca1xaz-nix-2.13.6
+nix-2.14.1 /nix/store/9yyfg6fzhs4sf454q2rf179kp3miy9mg-nix-2.14.1
+nix-2.15.3 /nix/store/0xaygyvn1mlj3m30rgivrpxj4kxc0c5d-nix-2.15.3
+nix-2.16.3 /nix/store/nmmzvj9nsas669jvwh07k9hqlrfy5swh-nix-2.16.3
+nix-2.17.2 /nix/store/r0h573jzjw483ay9b4hmq8klljc9jw7d-nix-2.17.2
+nix-2.18.9 /nix/store/v8313qszvb42ixasqf418ppvz75p4xaa-nix-2.18.9
+nix-2.19.7 /nix/store/0mf73p4f6q3z2gwjvbvmajqcddpwh7r0-nix-2.19.7
+nix-2.20.9 /nix/store/adrwgcrxagxbn1cc6ms1zngjraycmbnh-nix-2.20.9
+nix-2.21.5 /nix/store/wj1rbz95f4gkvpfbmdxyng8czryg8hxr-nix-2.21.5
+nix-2.22.4 /nix/store/bz8cn2skyvrn58qsjmg73p0rjxy66bcn-nix-2.22.4
+nix-2.23.4 /nix/store/35vqswnqa0b6qbnd1pys3b09d55bbsic-nix-2.23.4
+nix-2.24.15 /nix/store/11a57w5l63nl83mqyn57f1md76gzlvki-nix-2.24.15
+nix-2.25.5 /nix/store/3lc2qfxfck17bhb044q7yjc9mjs4crqy-nix-2.25.5
+nix-2.26.4 /nix/store/mgipqsnydfn47vhmh7dca9ns557dkizn-nix-2.26.4
+nix-2.27.1 /nix/store/yyw1mm0qfanbg5syfm86cxb40iipgacj-nix-2.27.1
+nix-2.28.8 /nix/store/v1a1jgknicc73bbahvgfh10jsnq4ymcn-nix-2.28.8
+nix-2.29.4 /nix/store/amx8s9cmy2xk57mjwbmr3nn8f0a3y7cj-nix-2.29.4
+nix-2.30.6 /nix/store/53xx9sa308shl52jwhaxk6g1q808r0ll-nix-2.30.6
+nix-2.31.6 /nix/store/xkpj7d37zzq5jwpi18lqq1kwvvy7mvyr-nix-2.31.6
+nix-2.32.8 /nix/store/h24vkdhm4b93bi8lphzrmx87h8c0rqg3-nix-2.32.8
+nix-2.33.6 /nix/store/8q3hxkvvvk01r0g2ds2dl3zr4j9xl6s1-nix-2.33.6
+nix-2.34.9 /nix/store/mw9ls4zxx884y7yq0a04ildfdjfy1vn2-nix-2.34.9
+nix-2.35.6 /nix/store/wffw9p7v3h90fqqyvpy90vqzqwzsgi5x-nix-2.35.6
+nix-2.36.1 /nix/store/sq37bsl8ijznfm9b8g74573zq7q9ad70-nix-2.36.1

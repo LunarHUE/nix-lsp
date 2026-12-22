@@ -30,6 +30,8 @@ const (
 	// string content typed before the cursor, and Replace the content span inside
 	// the quotes.
 	ValueString
+	// BuiltinAttr completes an attribute of `builtins`.
+	BuiltinAttr
 )
 
 // String returns a stable label for a completion kind, used in tests.
@@ -45,6 +47,8 @@ func (k CompletionKind) String() string {
 		return "LocalName"
 	case ValueString:
 		return "ValueString"
+	case BuiltinAttr:
+		return "BuiltinAttr"
 	default:
 		return "None"
 	}
@@ -161,13 +165,15 @@ func valueStringContext(tree *syntax.Tree, content []byte, off int, f *frame) (C
 }
 
 // classifyBase turns a select/variable base name plus its completed segments into
-// a package or option context. Only `pkgs` and `config` bases are recognized.
+// a package, option or builtin context. No other base is recognized.
 func classifyBase(name string, segs []string, partial string, replace syntax.Range) (CompletionContext, bool) {
 	switch name {
 	case "pkgs":
 		return CompletionContext{Kind: PkgAttr, Prefix: segs, Partial: partial, Replace: replace}, true
 	case "config":
 		return optionContext(segs, partial, replace)
+	case "builtins":
+		return CompletionContext{Kind: BuiltinAttr, Partial: partial, Replace: replace}, len(segs) == 0
 	}
 	return CompletionContext{}, false
 }

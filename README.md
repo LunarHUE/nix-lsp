@@ -187,6 +187,13 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   `${...}`) shows the source expression it is bound to; script-carrying
   attributes like `shellHook` render their content as highlighted bash.
 - Completion for lexically visible local names everywhere else.
+- Checks for the Nix you use. The server asks the `nix` on `PATH` for its version
+  and experimental features, and `nixls.nixVersion` overrides the version with one
+  like `"2.18"`, `"lix-2.91"` or `"determinate-3.11"`. The change applies without a
+  restart. Features in the root flake's `nixConfig` count too. Builtins and syntax
+  that this Nix lacks get a message that names what they need. Other editors can
+  send `nixVersion` in `initializationOptions` or `workspace/didChangeConfiguration`.
+- Hover and completion for `builtins.*`, with the versions and features each needs.
 - Editor niceties from the bundled extension: full TextMate syntax highlighting
   with embedded-bash regions in shebang strings, `script`/`shellHook` attrs,
   and `writeShellScript(Bin)` calls; `flake.lock` highlighted as JSON; Nix file

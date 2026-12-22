@@ -44,3 +44,21 @@ func StaticName(n Node) (name string, ok bool) {
 func StaticPath(attrpath Node) (path []string, ok bool) {
 	return AttrPathOf(attrpath).Static()
 }
+
+// Application returns the function and argument of a function application, which
+// is `f x` or one of the pipes `x |> f` and `f <| x`.
+func Application(n Node) (function, argument Node, ok bool) {
+	switch n.Kind() {
+	case "apply_expression":
+		return n.ChildByFieldName("function"), n.ChildByFieldName("argument"), true
+	case "binary_expression":
+		left, right := n.ChildByFieldName("left"), n.ChildByFieldName("right")
+		switch n.ChildByFieldName("operator").Text() {
+		case "|>":
+			return right, left, true
+		case "<|":
+			return left, right, true
+		}
+	}
+	return Node{}, Node{}, false
+}

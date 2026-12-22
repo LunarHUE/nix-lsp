@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/dialect"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	importedges "github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
@@ -27,6 +28,7 @@ const (
 	QueryFlakeLock       = "FlakeLock"
 	QueryFlakeModel      = "FlakeModel"
 	QueryGitState        = "GitState"
+	QueryDialect         = "Dialect"
 )
 
 const workspaceInputID = "current"
@@ -38,6 +40,9 @@ const flakeLockInputID = "current"
 // gitStateInputID keys the single current git-state version input, mirroring the
 // workspace singleton-input pattern.
 const gitStateInputID = "current"
+
+// dialectInputID keys the single current dialect input.
+const dialectInputID = "current"
 
 // fileIDSeparator joins a file's path and content hash into a single memo key
 // ID. Path is a genuine input to path-dependent queries (relative import
@@ -67,6 +72,9 @@ func Register(engine *memo.Engine) {
 	engine.Register(QueryScopes, scopesQuery)
 	engine.Register(QueryFlakeModel, flakeModel)
 	engine.Register(QueryFileDiagnostics, fileDiagnostics)
+	// An input rather than a query, because a scratch engine runs queries itself
+	// and reads only inputs from its parent.
+	SetDialect(engine, dialect.Dialect{})
 }
 
 // workspaceInput is the workspace with its set of git-tracked paths, which every
@@ -98,6 +106,12 @@ func SetFlakeLock(engine *memo.Engine, content []byte) {
 // no .nix file — can no longer serve a cached, stale GitTracked edge.
 func SetGitState(engine *memo.Engine, token string) {
 	engine.SetInput(GitStateKey(), token)
+}
+
+// SetDialect stores the Nix dialect files are analyzed in. Until it is called,
+// they are analyzed as a guess that allows everything.
+func SetDialect(engine *memo.Engine, d dialect.Dialect) {
+	engine.SetInput(DialectKey(), d)
 }
 
 // SetFileInput stores the current file input for fileID. fileID must be a
@@ -192,6 +206,11 @@ func FlakeLockKey() memo.Key {
 // GitStateKey returns the current git-state input key.
 func GitStateKey() memo.Key {
 	return memo.Key{Kind: QueryGitState, ID: gitStateInputID}
+}
+
+// DialectKey returns the current dialect input key.
+func DialectKey() memo.Key {
+	return memo.Key{Kind: QueryDialect, ID: dialectInputID}
 }
 
 // FlakeModelKey returns the flake input-model query key for fileID.
@@ -393,7 +412,11 @@ func scopesQuery(ctx context.Context, q *memo.Context, key memo.Key) (any, error
 	if err != nil {
 		return nil, err
 	}
-	return scopes.Analyze(tree), nil
+	d, err := getDialect(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return scopes.AnalyzeIn(d, tree), nil
 }
 
 func flakeModel(ctx context.Context, q *memo.Context, key memo.Key) (any, error) {
@@ -438,6 +461,7 @@ func fileDiagnostics(ctx context.Context, q *memo.Context, key memo.Key) (any, e
 	}
 	diagnostics = append(diagnostics, static.ImportDiagnostics(workspace.Workspace, edges)...)
 	diagnostics = append(diagnostics, static.BindingDiagnostics(file, tree)...)
+	diagnostics = append(diagnostics, static.DialectDiagnostics(file, tree)...)
 
 	// Only the workspace root flake.nix carries flake diagnostics.
 	if workspace.Root != "" && input.Path == filepath.Join(workspace.Root, "flake.nix") {
@@ -451,6 +475,7 @@ func fileDiagnostics(ctx context.Context, q *memo.Context, key memo.Key) (any, e
 		}
 		lock, hasLock := parseFlakeLock(lockBytes)
 		diagnostics = append(diagnostics, flake.Diagnostics(model, lock, hasLock)...)
+		diagnostics = append(diagnostics, flake.DialectDiagnostics(file.Dialect, tree, model)...)
 	}
 	return diagnostics, nil
 }
@@ -570,6 +595,15 @@ func getGitState(ctx context.Context, q *memo.Context) (string, error) {
 		return "", fmt.Errorf("facts: GitState returned %T", value)
 	}
 	return token, nil
+}
+
+func getDialect(ctx context.Context, q *memo.Context) (dialect.Dialect, error) {
+	value, err := q.Get(ctx, DialectKey())
+	if err != nil {
+		return dialect.Dialect{}, err
+	}
+	d, _ := value.(dialect.Dialect)
+	return d, nil
 }
 
 func getImportEdges(ctx context.Context, q *memo.Context, fileID string) ([]importedges.Edge, error) {

@@ -41,6 +41,7 @@ func run() int {
 	// default (empty optionsPath) mode fetches and caches it for the locked
 	// nixpkgs channel. Explicit-path and "off" modes are unaffected.
 	handler.EnableOptionsDownload()
+	handler.EnableNixDetection()
 	defer handler.Close()
 
 	lspServer := lsp.NewServer(os.Stdin, os.Stdout, handler)

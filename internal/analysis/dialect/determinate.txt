@@ -1,0 +1,20 @@
+# Determinate Nix, read from the source of github.com/DeterminateSystems/nix-src
+# at the .0 tag of each minor version. No binary was run.
+#
+# base <minor> <upstream minor>, from .version
+base	3.0	2.26
+base	3.1	2.27
+base	3.3	2.28
+base	3.4	2.28
+base	3.6	2.29
+base	3.8	2.30
+base	3.10	2.31
+base	3.12	2.32
+base	3.15	2.33
+base	3.19	2.34
+base	3.22	2.35
+# builtin <name> <args> <first minor> <feature> <doc>, from src/libexpr
+builtin	parallel	xs x	3.11	parallel-eval	Start evaluating the values in the list *xs* in the background and return *x*.
+builtin	filterAttrs	f attrset	3.15		Return the attributes of *attrset* for which *f name value* is `true`.
+builtin	wasm	config arg	3.16	wasm-builtin	Call a function of a WebAssembly module with *arg* and return its result.
+builtin	bakedDerivation	attrs	3.23	baked-derivations	Return a derivation whose outputs are already known.

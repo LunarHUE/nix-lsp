@@ -28,6 +28,8 @@ func (h *Handler) completionResolve(params json.RawMessage) (any, error) {
 		h.resolvePackageDoc(&item)
 	case "wellknown":
 		h.resolveWellknownDoc(&item)
+	case "builtin":
+		h.resolveBuiltinDoc(&item)
 	}
 	return item, nil
 }

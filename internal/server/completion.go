@@ -57,6 +57,8 @@ func (h *Handler) contextCompletion(ctx context.Context, uri string, pos syntax.
 		return h.localNameCompletion(file, pos, cctx)
 	case scopes.ValueString:
 		return h.valueStringCompletion(cctx)
+	case scopes.BuiltinAttr:
+		return h.builtinCompletion(file.Dialect, cctx)
 	}
 	return nil
 }

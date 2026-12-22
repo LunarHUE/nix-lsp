@@ -78,6 +78,9 @@ type Handler struct {
 	// tree-sitter parse.
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
+
+	// dialect is the Nix version and features that files are checked for.
+	dialect dialectState
 }
 
 // NewHandler creates a handler with empty in-memory state.
@@ -192,6 +195,7 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		h.progressSupported = initializeProgressSupported(params)
 		h.mu.Unlock()
 		h.configureDatasets(params)
+		h.startDialect(params)
 		h.startWorkspaceDiscovery(params)
 		return lsp.InitializeResult{
 			Capabilities: lsp.ServerCapabilities{
@@ -241,7 +245,9 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		return h.executeCommand(ctx, params)
 	case lsp.MethodWorkspaceDidChangeWatchedFiles:
 		return nil, h.didChangeWatchedFiles(params)
-	case lsp.MethodTextDocumentDidSave, lsp.MethodWorkspaceDidChangeConfiguration:
+	case lsp.MethodWorkspaceDidChangeConfiguration:
+		return nil, h.didChangeConfiguration(params)
+	case lsp.MethodTextDocumentDidSave:
 		return nil, nil
 	default:
 		return nil, &lsp.ResponseError{Code: errMethodNotFound, Message: fmt.Sprintf("method not found: %s", method)}
@@ -336,6 +342,7 @@ func (h *Handler) startWorkspaceDiscovery(params json.RawMessage) {
 			snapshot := h.vfs.Snapshot()
 			h.refreshFlakeLock(snapshot)
 			h.refreshGitState()
+			h.settleDialect(ctx)
 			total := len(workspace.Files)
 			lastPct := -1
 			for i, file := range workspace.Files {
@@ -600,6 +607,7 @@ func (h *Handler) refreshWatchedFiles(ctx context.Context, root string, changes 
 	// Refresh the flake.lock input so the root flake.nix diagnostics reflect a
 	// lock change (or any re-discovery) below.
 	h.refreshFlakeLock(snapshot)
+	h.refreshFlakeFeatures(ctx)
 
 	// Refresh the git-state token so a .git/index change (a terminal git add, the
 	// gitAdd command, or any re-discovery) invalidates the cached import edges and
@@ -811,6 +819,9 @@ func (h *Handler) runFileDiagnostics(ctx context.Context, uri, path string, debo
 	// this file's cached import edges and its stale untracked-import warning. The
 	// token is a single stat, cheap enough to run on every coalesced recompute.
 	h.refreshGitState()
+	if h.isRootFlake(path) {
+		h.refreshFlakeFeatures(ctx)
+	}
 	generation := h.nextGeneration()
 	snapshot := h.vfs.Snapshot()
 	_ = h.computeFileDiagnostics(ctx, snapshot, uri, path, generation, debounce)
@@ -860,6 +871,7 @@ type diagnosticInputs struct {
 	// flake.lock read would only duplicate work the memo layer already tracks).
 	gitIndexToken string
 	flakeLockHash string
+	// The Nix dialect is a memo input too (SetDialect), set by updateDialect.
 }
 
 func (h *Handler) computeFileDiagnostics(ctx context.Context, snapshot *vfs.Snapshot, uri string, path string, generation uint64, debounce bool) error {

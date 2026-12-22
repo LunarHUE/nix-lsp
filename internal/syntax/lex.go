@@ -30,7 +30,7 @@ type Token struct {
 }
 
 // operators lists the multi-byte operators, longest first.
-var operators = [...]string{"...", "==", "!=", "<=", ">=", "&&", "||", "->", "//", "++"}
+var operators = [...]string{"...", "==", "!=", "<=", ">=", "&&", "||", "->", "//", "++", "|>", "<|"}
 
 // Lex splits src into tokens. It accepts any input: a string or comment that is
 // still open at the end simply stops there. Tokens are ordered and never
@@ -79,7 +79,7 @@ func Lex(src []byte) []Token {
 			i++
 		case c == '#':
 			end := i
-			for end < len(src) && src[end] != '\n' {
+			for end < len(src) && src[end] != '\n' && src[end] != '\r' {
 				end++
 			}
 			i = add(TokenComment, i, end)

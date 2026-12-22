@@ -69,7 +69,15 @@ module.exports = grammar({
     _hpath_start: ($) => /\~\/[a-zA-Z0-9\._\-\+\/]+/,
     hpath_expression: ($) =>
       seq(
-        alias($._hpath_start, $.path_fragment),
+        // `~/${x}` is the only way to follow `~/` with nothing, because Nix
+        // rejects a path that ends in a slash.
+        choice(
+          alias($._hpath_start, $.path_fragment),
+          seq(
+            alias("~/", $.path_fragment),
+            alias($._immediate_interpolation, $.interpolation),
+          ),
+        ),
         repeat(
           choice(
             $.path_fragment,
@@ -160,7 +168,48 @@ module.exports = grammar({
         field("body", $._expr_function_expression),
       ),
 
-    _expr_if: ($) => choice($.if_expression, $._expr_op),
+    _expr_if: ($) =>
+      choice(
+        $.if_expression,
+        alias($.pipe_into_expression, $.binary_expression),
+        alias($.pipe_from_expression, $.binary_expression),
+        $._expr_op,
+      ),
+
+    // The experimental pipe operators bind weaker than every other operator. Lix
+    // binds `|>` tighter than `<|`. Nix rejects a mix without parentheses, which
+    // the server reports, so the grammar takes the wider Lix rule.
+    pipe_into_expression: ($) =>
+      seq(
+        field(
+          "left",
+          choice(
+            alias($.pipe_into_expression, $.binary_expression),
+            $._expr_op,
+          ),
+        ),
+        field("operator", "|>"),
+        field("right", $._expr_op),
+      ),
+    pipe_from_expression: ($) =>
+      seq(
+        field(
+          "left",
+          choice(
+            alias($.pipe_into_expression, $.binary_expression),
+            $._expr_op,
+          ),
+        ),
+        field("operator", "<|"),
+        field(
+          "right",
+          choice(
+            alias($.pipe_from_expression, $.binary_expression),
+            alias($.pipe_into_expression, $.binary_expression),
+            $._expr_op,
+          ),
+        ),
+      ),
 
     if_expression: ($) =>
       seq(
@@ -353,14 +402,14 @@ module.exports = grammar({
         field("expression", $._expression),
         ";",
       ),
-    inherit: ($) => seq("inherit", field("attrs", $.inherited_attrs), ";"),
+    inherit: ($) => seq("inherit", optional(field("attrs", $.inherited_attrs)), ";"),
     inherit_from: ($) =>
       seq(
         "inherit",
         "(",
         field("expression", $._expression),
         ")",
-        field("attrs", $.inherited_attrs),
+        optional(field("attrs", $.inherited_attrs)),
         ";",
       ),
 
@@ -389,7 +438,7 @@ module.exports = grammar({
       seq("[", repeat(field("element", $._expr_select_expression)), "]"),
 
     comment: ($) =>
-      token(choice(seq("#", /.*/), seq("/*", /[^*]*\*+([^/*][^*]*\*+)*/, "/"))),
+      token(choice(seq("#", /[^\r\n]*/), seq("/*", /[^*]*\*+([^/*][^*]*\*+)*/, "/"))),
   },
 });
 

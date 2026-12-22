@@ -105,6 +105,11 @@
           "type": "string",
           "default": "",
           "description": "Path to a decompressed packages.json for package version hover. \"off\" disables the feature; empty auto-downloads the dataset for the locked nixpkgs channel and caches a trimmed extract under the user cache dir."
+        },
+        "nixls.nixVersion": {
+          "type": "string",
+          "default": "auto",
+          "description": "Nix version to check files for, such as \"2.18\", \"lix-2.91\" or \"determinate-3.11\". \"auto\" asks the nix on PATH. Changes apply at once."
         }
       }
     }

@@ -16,6 +16,8 @@ type File struct {
 	InputsRange syntax.Range
 	HasInputs   bool
 	Outputs     *Outputs
+	// SelfAttributes are the settings under inputs.self, which is not an input.
+	SelfAttributes []SelfAttribute
 }
 
 // Input is one declared flake input, merged from every binding that names it.
@@ -90,6 +92,8 @@ func AnalyzeInputs(tree *syntax.Tree) *File {
 			}
 			if len(segs) == 1 {
 				collectNestedInputs(value, byName, file)
+			} else if segs[1] == "self" {
+				file.addSelfAttributes(segNodes[2:], value)
 			} else {
 				input := ensureInput(byName, file, segs[1], segNodes[1].Range(), entry)
 				applyLeaves(input, segs[2:], value)
@@ -118,8 +122,28 @@ func collectNestedInputs(value syntax.Node, byName map[string]*Input, file *File
 		if !ok || len(segs) == 0 {
 			continue
 		}
+		if segs[0] == "self" {
+			file.addSelfAttributes(segNodes[1:], entry.ChildByFieldName("expression"))
+			continue
+		}
 		input := ensureInput(byName, file, segs[0], segNodes[0].Range(), entry)
 		applyLeaves(input, segs[1:], entry.ChildByFieldName("expression"))
+	}
+}
+
+// addSelfAttributes records the attributes set at path under inputs.self.
+func (f *File) addSelfAttributes(path []syntax.Node, value syntax.Node) {
+	if len(path) == 0 {
+		for _, entry := range attrsetBindingSet(value).NamedChildren() {
+			if _, nodes, ok := staticSegments(entry.ChildByFieldName("attrpath")); ok {
+				f.addSelfAttributes(nodes, value)
+			}
+		}
+		return
+	}
+	switch name := path[0].Text(); name {
+	case "submodules", "lfs":
+		f.SelfAttributes = append(f.SelfAttributes, SelfAttribute{Name: name, Range: path[0].Range()})
 	}
 }
 

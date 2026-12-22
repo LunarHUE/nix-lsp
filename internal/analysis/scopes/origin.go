@@ -125,13 +125,14 @@ func (w *originWalker) origin(expr syntax.Node) Origin {
 		return Origin{}
 	}
 	expr = syntax.Unwrap(expr)
+	if function, argument, ok := syntax.Application(expr); ok {
+		return w.apply(w.origin(function), argument)
+	}
 	switch expr.Kind() {
 	case "variable_expression":
 		return w.referenceAt(expr)
 	case "select_expression":
 		return w.selection(expr)
-	case "apply_expression":
-		return w.apply(w.origin(expr.ChildByFieldName("function")), expr.ChildByFieldName("argument"))
 	case "function_expression":
 		return Origin{Kind: OriginValue, Expr: expr}
 	case "attrset_expression", "rec_attrset_expression":
