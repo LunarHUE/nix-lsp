@@ -24,163 +24,137 @@ type Edge struct {
 	ViaDefault bool
 }
 
-// Analyze extracts import-like relative paths from tree and resolves them
-// relative to sourcePath.
-func Analyze(sourcePath string, tree *syntax.Tree, tracked map[string]bool) ([]Edge, error) {
-	normalizedSource, err := vfs.NormalizePath(sourcePath)
-	if err != nil {
-		return nil, err
-	}
-	if tree == nil {
-		return nil, nil
-	}
+// Ref is a static relative path literal as written in a source file.
+type Ref struct {
+	Literal string
+	Range   syntax.Range
+}
 
-	var edges []Edge
-	var analyzeErr error
-	tree.Walk(func(node syntax.Node) bool {
-		if analyzeErr != nil {
-			return false
+// Existence says whether a target is on disk. The zero value makes no claim.
+type Existence uint8
+
+const (
+	ExistenceUnknown Existence = iota
+	Missing
+	Present
+)
+
+// GitStatus says whether the workspace repository tracks a target. The zero
+// value makes no claim: there is no repository, git could not be read, or the
+// target belongs to another repository.
+type GitStatus uint8
+
+const (
+	GitUnknown GitStatus = iota
+	Tracked
+	Untracked
+)
+
+// Target is what a Ref points at on disk.
+type Target struct {
+	// Path is the file a directory literal resolves to when the directory has a
+	// default.nix, and the literal joined to its base directory otherwise.
+	Path   string
+	Exists Existence
+	Git    GitStatus
+	// ViaDefault reports that the literal named a directory and Path is that
+	// directory's default.nix.
+	ViaDefault bool
+}
+
+// Import is a Ref with its Target.
+type Import struct {
+	Ref
+	Target
+}
+
+// Refs returns the paths tree imports: the argument of import and callPackage,
+// and the elements of an imports list. It never reads the disk.
+func Refs(tree *syntax.Tree) []Ref {
+	var refs []Ref
+	add := func(node syntax.Node) {
+		if ref, ok := refFor(unwrapParenthesized(node)); ok {
+			refs = append(refs, ref)
 		}
-
+	}
+	walk(tree, func(node syntax.Node) {
 		if apply, ok := syntax.AsApply(node); ok {
-			edge, ok, err := analyzeApply(normalizedSource, apply, tracked)
-			if err != nil {
-				analyzeErr = err
-				return false
-			}
-			if ok {
-				edges = append(edges, edge)
+			function := apply.Function()
+			if function.Text() == "import" || isCallPackageFunction(function) {
+				add(apply.Argument())
 			}
 		}
-
-		if binding, ok := syntax.AsBinding(node); ok {
-			listEdges, err := analyzeImportsBinding(normalizedSource, binding, tracked)
-			if err != nil {
-				analyzeErr = err
-				return false
+		if binding, ok := syntax.AsBinding(node); ok && binding.AttrPath().Text() == "imports" {
+			if list, ok := syntax.AsList(unwrapParenthesized(binding.Expression())); ok {
+				for _, element := range list.Elements() {
+					add(element)
+				}
 			}
-			edges = append(edges, listEdges...)
 		}
-
-		return true
 	})
-	if analyzeErr != nil {
-		return nil, analyzeErr
-	}
-	return edges, nil
+	return refs
 }
 
-// AnalyzeAllPaths extracts an edge for every static relative path literal in
-// tree, regardless of the syntactic context it appears in. Unlike Analyze,
-// which is limited to import/imports/callPackage shapes for the flake
-// untracked-import diagnostic, this powers go-to-definition and hover on any
-// path literal (a bare binding value, an arbitrary list element, and so on). It
-// reuses Analyze's resolution and git-tracking rules exactly, so interpolated
-// paths and paths written inside strings are skipped.
-func AnalyzeAllPaths(sourcePath string, tree *syntax.Tree, tracked map[string]bool) ([]Edge, error) {
-	normalizedSource, err := vfs.NormalizePath(sourcePath)
-	if err != nil {
-		return nil, err
-	}
+// AllRefs returns every static relative path literal in tree, whatever
+// expression it appears in. Go-to-definition and hover use it. Interpolated
+// paths and paths inside strings are skipped, as in Refs.
+func AllRefs(tree *syntax.Tree) []Ref {
+	var refs []Ref
+	walk(tree, func(node syntax.Node) {
+		if ref, ok := refFor(node); ok {
+			refs = append(refs, ref)
+		}
+	})
+	return refs
+}
+
+func walk(tree *syntax.Tree, visit func(syntax.Node)) {
 	if tree == nil {
-		return nil, nil
+		return
 	}
-
-	var edges []Edge
-	var analyzeErr error
 	tree.Walk(func(node syntax.Node) bool {
-		if analyzeErr != nil {
-			return false
-		}
-		edge, ok, err := edgeForPath(normalizedSource, node, tracked)
-		if err != nil {
-			analyzeErr = err
-			return false
-		}
-		if ok {
-			edges = append(edges, edge)
-		}
+		visit(node)
 		return true
 	})
-	if analyzeErr != nil {
-		return nil, analyzeErr
-	}
-	return edges, nil
 }
 
-func analyzeApply(sourcePath string, apply syntax.Apply, tracked map[string]bool) (Edge, bool, error) {
-	function := apply.Function()
-	argument := unwrapParenthesized(apply.Argument())
-
-	if function.Text() == "import" {
-		return edgeForPath(sourcePath, argument, tracked)
-	}
-	if isCallPackageFunction(function) {
-		return edgeForPath(sourcePath, argument, tracked)
-	}
-	return Edge{}, false, nil
-}
-
-func analyzeImportsBinding(sourcePath string, binding syntax.Binding, tracked map[string]bool) ([]Edge, error) {
-	if binding.AttrPath().Text() != "imports" {
-		return nil, nil
-	}
-
-	list, ok := syntax.AsList(unwrapParenthesized(binding.Expression()))
-	if !ok {
-		return nil, nil
-	}
-
-	edges := make([]Edge, 0)
-	for _, element := range list.Elements() {
-		edge, ok, err := edgeForPath(sourcePath, unwrapParenthesized(element), tracked)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			edges = append(edges, edge)
-		}
-	}
-	return edges, nil
-}
-
-func edgeForPath(sourcePath string, node syntax.Node, tracked map[string]bool) (Edge, bool, error) {
+func refFor(node syntax.Node) (Ref, bool) {
 	path, ok := syntax.AsPathLiteral(node)
 	if !ok || !isStaticRelativePath(path) || isInsideString(path.Node) {
-		return Edge{}, false, nil
+		return Ref{}, false
 	}
+	return Ref{Literal: path.Text(), Range: path.Range()}, true
+}
 
-	target := filepath.Join(filepath.Dir(sourcePath), filepath.FromSlash(path.Text()))
-	normalizedTarget, err := vfs.NormalizePath(target)
+// Analyze resolves Refs(tree) relative to sourcePath.
+func Analyze(sourcePath string, tree *syntax.Tree, tracked map[string]bool) ([]Edge, error) {
+	return edges(sourcePath, Refs(tree), tracked)
+}
+
+// AnalyzeAllPaths resolves AllRefs(tree) relative to sourcePath.
+func AnalyzeAllPaths(sourcePath string, tree *syntax.Tree, tracked map[string]bool) ([]Edge, error) {
+	return edges(sourcePath, AllRefs(tree), tracked)
+}
+
+func edges(sourcePath string, refs []Ref, tracked map[string]bool) ([]Edge, error) {
+	source, err := vfs.NormalizePath(sourcePath)
 	if err != nil {
-		return Edge{}, false, err
+		return nil, err
 	}
-
-	resolvedTarget, exists, viaDefault := resolveImportTarget(normalizedTarget)
-	uri := ""
-	gitTracked := false
-	if exists {
-		resolvedTarget, err = vfs.NormalizePath(resolvedTarget)
-		if err != nil {
-			return Edge{}, false, err
+	var edges []Edge
+	for _, ref := range refs {
+		edge := Edge{SourcePath: source, Literal: ref.Literal, Range: ref.Range}
+		target := filepath.Join(filepath.Dir(source), filepath.FromSlash(ref.Literal))
+		edge.TargetPath, edge.Exists, edge.ViaDefault = resolveImportTarget(target)
+		if edge.Exists {
+			if edge.TargetURI, err = vfs.PathToURI(edge.TargetPath); err != nil {
+				return nil, err
+			}
+			edge.GitTracked = tracked[edge.TargetPath]
 		}
-		uri, err = vfs.PathToURI(resolvedTarget)
-		if err != nil {
-			return Edge{}, false, err
-		}
-		gitTracked = tracked[resolvedTarget]
+		edges = append(edges, edge)
 	}
-
-	return Edge{
-		SourcePath: sourcePath,
-		Literal:    path.Text(),
-		Range:      path.Range(),
-		TargetPath: resolvedTarget,
-		TargetURI:  uri,
-		Exists:     exists,
-		GitTracked: gitTracked,
-		ViaDefault: viaDefault,
-	}, true, nil
+	return edges, nil
 }
 
 // resolveImportTarget resolves path to a concrete file: a regular file is
