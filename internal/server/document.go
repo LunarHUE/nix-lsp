@@ -7,6 +7,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/symbols"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
@@ -20,6 +21,7 @@ type document struct {
 	tree  *syntax.Tree
 	snap  *Snapshot
 	state *project.State // never nil; empty before the first discovery
+	names *symbols.Index // which files a search can skip; nil when it is unknown
 }
 
 // document returns the file at uri: the buffer if it is open, else the file on
@@ -30,7 +32,7 @@ func (h *Handler) document(ctx context.Context, uri string) (*document, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc := &document{uri: uri, path: path, snap: h.snapshot(ctx), state: &project.State{}}
+	doc := &document{uri: uri, path: path, snap: h.snapshot(ctx), state: &project.State{}, names: &h.symbols.names}
 	if doc.snap.Disk != nil {
 		doc.state = doc.snap.Disk
 	}

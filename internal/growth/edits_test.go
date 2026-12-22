@@ -23,9 +23,7 @@ func edits(t *testing.T, files int) (save, create, remove, burst int64) {
 	t.Helper()
 	dir := workspace(t, files)
 	for i := range files {
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d.nix", i)), []byte("[ (import ./f1.nix) (import ./f2.nix) ]"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeOld(t, filepath.Join(dir, fmt.Sprintf("f%d.nix", i)), "[ (import ./f1.nix) (import ./f2.nix) ]")
 	}
 	handler := openWorkspace(t, dir)
 	defer handler.Close()

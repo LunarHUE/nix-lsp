@@ -247,7 +247,7 @@ func (s *nameSearch) file(ctx context.Context, i int) ([]symbolHit, error) {
 	}
 	bindings, err := file.Scopes(ctx)
 	if err == nil {
-		s.kept.names.Put(s.files, path, stamp, symbols.Sign(bindings))
+		s.kept.names.Put(s.files, path, stamp, symbols.Sign(bindings, content))
 	}
 	return hits, ctx.Err()
 }

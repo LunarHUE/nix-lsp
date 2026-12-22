@@ -598,11 +598,21 @@ func workspace(t testing.TB, files int) string {
 	dir := t.TempDir()
 	for i := range files {
 		path := filepath.Join(dir, fmt.Sprintf("f%d.nix", i))
-		if err := os.WriteFile(path, []byte(shapes["nested"](5)), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeOld(t, path, shapes["nested"](5))
 	}
 	return dir
+}
+
+// writeOld writes a file with an old date. The server does less for a file that is a
+// moment old, so the steps would depend on the speed of the machine.
+func writeOld(t testing.TB, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, time.Time{}, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // index opens dir as a workspace, waits for the initial indexing and closes it.

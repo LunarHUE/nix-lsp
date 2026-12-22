@@ -170,6 +170,7 @@ func searchFiles(ctx context.Context, doc *document, searches []search) ([][]use
 	paths = slices.DeleteFunc(slices.Compact(paths), func(path string) bool { return filepath.Ext(path) != ".nix" })
 
 	found := make([][][]use, len(paths))
+	skippable := doc.skippable(paths, searches)
 	var next atomic.Int64
 	var failed atomic.Pointer[error]
 	var workers sync.WaitGroup
@@ -179,6 +180,9 @@ func searchFiles(ctx context.Context, doc *document, searches []search) ([][]use
 				i := int(next.Add(1)) - 1
 				if i >= len(paths) {
 					return
+				}
+				if doc.snap.Open[paths[i]] == nil && unchanged(paths[i], skippable[i]) {
+					continue
 				}
 				uses, err := searchFile(ctx, doc, paths[i], searches)
 				if err != nil {

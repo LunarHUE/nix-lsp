@@ -88,3 +88,64 @@ func TestSearchGrowth(t *testing.T) {
 		t.Errorf("no match: %d steps for %d files", none, size)
 	}
 }
+
+// maxPerSkipped is how many steps a search for uses may take for a file whose words
+// rule it out: a few for its filter and one for its stamp.
+const maxPerSkipped = 60
+
+// references counts the steps of three searches for uses in a workspace with that many
+// files, all long: of an attribute whose name every file has, of a file, and of an
+// option that only one file sets.
+func references(t *testing.T, files int) (attr, file, option int64) {
+	t.Helper()
+	dir := t.TempDir()
+	old := time.Now().Add(-time.Hour) // a new file could still change unseen
+	write := func(name, source string) {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range files {
+		write(fmt.Sprintf("f%d.nix", i), "{\n  # target.nix wanted\n"+lines(50, "  attr# = { common = [ ./other.nix 2 3 ]; };\n")+"}\n")
+	}
+	write("target.nix", "{\n  common = 1;\n  options.wanted.it = 1;\n}\n")
+	write("user.nix", "{ a = (import ./target.nix).common; wanted.it = 2; }\n")
+	handler := openWorkspace(t, dir)
+	defer handler.Close()
+	search := func(line, character, want int) int64 {
+		least := int64(math.MaxInt64)
+		for range 3 {
+			before := steps.Load()
+			answer, err := handler.Handle(context.Background(), lsp.MethodTextDocumentReferences, json.RawMessage(fmt.Sprintf(
+				`{"textDocument":{"uri":"file://%s/target.nix"},"position":{"line":%d,"character":%d},"context":{"includeDeclaration":false}}`, dir, line, character)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			least = min(least, steps.Load()-before)
+			if found := answer.([]server.Location); len(found) != want {
+				t.Fatalf("%d uses of the name in line %d, want %d", len(found), line, want)
+			}
+		}
+		return least
+	}
+	return search(1, 4, 1), search(0, 0, 1), search(2, 19, 1)
+}
+
+// TestReferencesGrowth checks that a search for uses reads only files that can have one.
+func TestReferencesGrowth(t *testing.T) {
+	if !counting(t, 5*time.Minute) {
+		return
+	}
+	attr, file, option := references(t, size)
+	attr2, file2, option2 := references(t, 2*size)
+	t.Logf("%d files: attribute %d, file %d, option %d; twice as many: %d, %d, %d", size, attr, file, option, attr2, file2, option2)
+	for name, more := range map[string]int64{"attribute": attr2 - attr, "file": file2 - file, "option": option2 - option} {
+		if more > size*maxPerSkipped {
+			t.Errorf("%s: %d more steps with %d more files", name, more, size)
+		}
+	}
+}

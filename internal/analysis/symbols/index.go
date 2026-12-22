@@ -39,18 +39,47 @@ func appendGrams(grams []uint32, text []byte) []uint32 {
 // Signature tells which names a file cannot have.
 type Signature struct {
 	common uint64
-	// bits is a Bloom filter of the grams of the other names, in lower case. It
-	// has four bits for each gram and sets two: one in seven grams that a file
-	// lacks looks present.
-	bits []byte
+	// bits has the grams of the other names, in lower case.
+	bits  filter
+	words Words
 }
+
+// filter is a Bloom filter. Each hash sets two bits.
+type filter []byte
 
 // maxBits is the longest filter in bytes.
 const maxBits = 1<<16 - 1
 
-// Sign returns the signature of the symbols in file.
-func Sign(file *scopes.File) Signature {
-	var s Signature
+// newFilter returns a filter with room bits for each hash. With four, one in seven
+// hashes that it lacks looks present. It sorts hashes.
+func newFilter(hashes []uint32, room int) filter {
+	slices.Sort(hashes)
+	hashes = slices.Compact(hashes)
+	f := make(filter, min((len(hashes)*room+7)/8, maxBits))
+	for _, hash := range hashes {
+		a, b := f.places(hash)
+		f[a/8] |= 1 << (a % 8)
+		f[b/8] |= 1 << (b % 8)
+	}
+	return f
+}
+
+func (f filter) places(hash uint32) (a, b uint32) {
+	mixed, size := uint64(hash)*0x9e3779b97f4a7c15, uint32(len(f)*8)
+	return uint32(mixed>>32) % size, uint32(mixed>>8) % size
+}
+
+func (f filter) has(hash uint32) bool {
+	if len(f) == 0 {
+		return false
+	}
+	a, b := f.places(hash)
+	return f[a/8]&(1<<(a%8)) != 0 && f[b/8]&(1<<(b%8)) != 0
+}
+
+// Sign returns the signature of a file: of its symbols, and of the words in src.
+func Sign(file *scopes.File, src []byte) Signature {
+	s := Signature{words: WordsOf(src)}
 	var grams []uint32
 	var lower []byte
 	limit := maxBits
@@ -67,37 +96,23 @@ func Sign(file *scopes.File) Signature {
 			limit = max(limit, 2*len(grams))
 		}
 	})
-	slices.Sort(grams)
-	grams = slices.Compact(grams)
-	s.bits = make([]byte, min((len(grams)+1)/2, maxBits))
-	for _, gram := range grams {
-		a, b := places(gram, len(s.bits))
-		s.bits[a/8] |= 1 << (a % 8)
-		s.bits[b/8] |= 1 << (b % 8)
-	}
+	s.bits = newFilter(grams, 4)
 	return s
-}
-
-// places returns the two bits of a gram in a filter of size bytes.
-func places(gram uint32, size int) (a, b uint32) {
-	hash := uint64(gram) * 0x9e3779b97f4a7c15
-	return uint32(hash>>32) % uint32(size*8), uint32(hash>>8) % uint32(size*8)
 }
 
 // rank returns the best rank that a name of the file can have.
 func (s Signature) rank(q *Query) int {
 	for rank := range NoMatch {
-		if s.common&q.common[rank] != 0 || len(s.bits) > 0 && s.hasAll(q.grams[rank]) {
+		if s.common&q.common[rank] != 0 || len(s.bits) > 0 && s.bits.hasAll(q.grams[rank]) {
 			return rank
 		}
 	}
 	return NoMatch
 }
 
-func (s Signature) hasAll(grams []uint32) bool {
-	for _, gram := range grams {
-		a, b := places(gram, len(s.bits))
-		if s.bits[a/8]&(1<<(a%8)) == 0 || s.bits[b/8]&(1<<(b%8)) == 0 {
+func (f filter) hasAll(hashes []uint32) bool {
+	for _, hash := range hashes {
+		if !f.has(hash) {
 			return false
 		}
 	}
@@ -128,17 +143,17 @@ type Index struct {
 	mu      sync.Mutex
 	files   []string // sorted; mostly the list of the caller, to save the space
 	entries []entry  // of each file
-	// filters holds the filters one after the other, each behind its size in two
-	// bytes. waste counts the bytes that no entry uses any more.
+	// filters holds the two filters of each file one after the other, behind their
+	// sizes in two bytes each. waste counts the bytes that no entry uses any more.
 	filters []byte
 	waste   int
 }
 
 // entry is a Signature without pointers. The stamp is 0 when there is none.
 type entry struct {
-	common uint64
-	stamp  Stamp
-	at     uint32 // of the filter in filters
+	common, words uint64
+	stamp         Stamp
+	at            uint32 // of the filters in Index.filters
 }
 
 // Put sets the signature of path, which is one of files. A stamp of 0 removes it.
@@ -155,8 +170,10 @@ func (x *Index) Put(files []string, path string, stamp Stamp, s Signature) {
 	}
 	x.drop(x.entries[i])
 	if x.entries[i] = (entry{}); stamp != 0 {
-		x.entries[i] = entry{s.common, stamp, uint32(len(x.filters))}
-		x.filters = append(binary.LittleEndian.AppendUint16(x.filters, uint16(len(s.bits))), s.bits...)
+		x.entries[i] = entry{s.common, s.words.common, stamp, uint32(len(x.filters))}
+		x.filters = binary.LittleEndian.AppendUint16(x.filters, uint16(len(s.bits)))
+		x.filters = binary.LittleEndian.AppendUint16(x.filters, uint16(len(s.words.bits)))
+		x.filters = append(append(x.filters, s.bits...), s.words.bits...)
 	}
 	if x.waste > len(x.filters)/2 {
 		x.pack()
@@ -165,13 +182,20 @@ func (x *Index) Put(files []string, path string, stamp Stamp, s Signature) {
 
 func (x *Index) drop(e entry) {
 	if e.stamp != 0 {
-		x.waste += 2 + len(x.filter(e))
+		x.waste += len(x.stored(e))
 	}
 }
 
-func (x *Index) filter(e entry) []byte {
-	size := binary.LittleEndian.Uint16(x.filters[e.at:])
-	return x.filters[e.at+2:][:size]
+// stored returns what filters holds for a file.
+func (x *Index) stored(e entry) []byte {
+	at := x.filters[e.at:]
+	return at[:4+int(binary.LittleEndian.Uint16(at))+int(binary.LittleEndian.Uint16(at[2:]))]
+}
+
+func (x *Index) signature(e entry) Signature {
+	stored := x.stored(e)
+	split := 4 + int(binary.LittleEndian.Uint16(stored))
+	return Signature{e.common, stored[4:split], Words{e.words, stored[split:]}}
 }
 
 // pack drops the waste and the spare room.
@@ -180,7 +204,7 @@ func (x *Index) pack() {
 	for i, e := range x.entries {
 		if e.stamp != 0 {
 			x.entries[i].at = uint32(len(filters))
-			filters = append(filters, x.filters[e.at:][:2+len(x.filter(e))]...)
+			filters = append(filters, x.stored(e)...)
 		}
 	}
 	x.filters, x.waste = filters, 0
@@ -230,8 +254,29 @@ func (x *Index) Ranks(files []string, stamps []Stamp, q *Query) []uint8 {
 	for i, e := range x.entries {
 		ranks[i] = Unknown
 		if e.stamp != 0 && e.stamp == stamps[i] {
-			ranks[i] = uint8(Signature{e.common, x.filter(e)}.rank(q))
+			ranks[i] = uint8(x.signature(e).rank(q))
 		}
 	}
 	return ranks
+}
+
+// Reject returns, for each of files, the stamp of the content whose words may turns
+// down, or 0. files is sorted.
+func (x *Index) Reject(files []string, may func(path string, words Words) bool) []Stamp {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	stamps := make([]Stamp, len(files))
+	at := 0
+	for i, path := range files {
+		for at < len(x.files) && x.files[at] < path {
+			at++
+		}
+		if at == len(x.files) {
+			break
+		}
+		if e := x.entries[at]; x.files[at] == path && e.stamp != 0 && !may(path, x.signature(e).words) {
+			stamps[i] = e.stamp
+		}
+	}
+	return stamps
 }

@@ -13,11 +13,12 @@ import (
 
 func signed(t *testing.T, names ...string) Signature {
 	t.Helper()
-	tree, err := syntax.Parse([]byte("{ " + strings.Join(names, " = 1; ") + " = 1; }"))
+	src := []byte("{ " + strings.Join(names, " = 1; ") + " = 1; }")
+	tree, err := syntax.Parse(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Sign(scopes.Analyze(tree))
+	return Sign(scopes.Analyze(tree), src)
 }
 
 func TestRank(t *testing.T) {

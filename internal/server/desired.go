@@ -122,7 +122,7 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 			return Result{}, err
 		}
 	} else if result.stamp != 0 {
-		result.names = symbols.Sign(bindings)
+		result.names = symbols.Sign(bindings, file.Content())
 	}
 	diagnostics = append(diagnostics, static.ImportDiagnostics(state, tree, found)...)
 	diagnostics = append(diagnostics, untrackedFileDiagnostics(state, tree, found, read)...)

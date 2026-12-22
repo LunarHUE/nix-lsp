@@ -14,11 +14,16 @@ import (
 )
 
 // maxRetained is what a closed file without diagnostics may cost in live heap
-// once indexing is done. Its path and URI alone are about 250 bytes.
+// once indexing is done, beside maxPerName for each name in it. Its path and URI
+// alone are about 250 bytes.
 const maxRetained = 1500
 
+// maxPerName leaves room for the filter that lets a search for uses skip the file.
+const maxPerName = 2
+
 // TestRetainedPerClosedFile indexes files of 8 KB and of 64 KB. Neither may keep
-// more than maxRetained bytes each, so no text, tree or scope stays behind.
+// more than maxRetained bytes each and maxPerName for each name, so no text, tree or
+// scope stays behind.
 func TestRetainedPerClosedFile(t *testing.T) {
 	const files = 60
 	for _, count := range []int{200, 1600} {
@@ -52,9 +57,9 @@ func TestRetainedPerClosedFile(t *testing.T) {
 		searched := retained()
 		handler.Close()
 		t.Logf("%d bytes of source: %d bytes retained per file after indexing, %d after a symbol search", len(source), indexed, searched)
-		if indexed > maxRetained || searched > maxRetained {
+		if limit := maxRetained + count*maxPerName; indexed > limit || searched > limit {
 			t.Errorf("a closed file of %d bytes keeps %d bytes after indexing and %d after a symbol search, want at most %d",
-				len(source), indexed, searched, maxRetained)
+				len(source), indexed, searched, limit)
 		}
 	}
 }
