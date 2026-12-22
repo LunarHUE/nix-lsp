@@ -15,7 +15,7 @@ import "strings"
 //	option   answers a question about one option.
 //	walk     lists the options for the options index, in the format of
 //	         options.json.
-//	packages lists what ends up on the PATH.
+//	installed is what ends up on the PATH, and packages lists its names.
 var library = strings.Join(strings.Fields(`
 let
   b = builtins;
@@ -155,22 +155,23 @@ let
     let d = b.parseDrvName (p.name or "without a name"); in
     if !(b.isAttrs p) then [ ]
     else [ [ (plain (p.pname or d.name)) (plain (toString (p.version or d.version))) ] ];
-  packages = c:
+  installed = c:
     let
       cfg = c.config;
       home = u: u.home.packages or [ ];
-      all = (cfg.environment.systemPackages or [ ])
-        ++ home cfg
-        ++ b.concatMap (u: u.packages or [ ]) (b.attrValues (cfg.users.users or { }))
-        ++ b.concatMap home (b.attrValues (cfg.home-manager.users or { }));
     in
-    b.concatMap (p: let r = try (package p); in if r.success then r.value else [ ]) all;
+    (cfg.environment.systemPackages or [ ])
+      ++ home cfg
+      ++ b.concatMap (u: u.packages or [ ]) (b.attrValues (cfg.users.users or { }))
+      ++ b.concatMap home (b.attrValues (cfg.home-manager.users or { }));
+  packages = c:
+    b.concatMap (p: let r = try (package p); in if r.success then r.value else [ ]) (installed c);
   check = c:
     if c ? activationPackage then plain c.activationPackage.drvPath
     else if c.config ? system.build.toplevel then plain c.config.system.build.toplevel.drvPath
     else b.seq (b.attrNames c.config) "";
 in
-{ inherit option users children list packages check; }
+{ inherit option users children list installed packages check; }
 `), " ")
 
 // The names below live in the repl. They are defined after the flake's outputs

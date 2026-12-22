@@ -45,6 +45,10 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **The outputs of your own flake.** Go to definition, find references and completion
   work on `self.packages.x86_64-linux.foo`, `inputs.self.nixosModules.bar` and the like,
   also when `flake.nix` imports the output from another file.
+- **Update vendorHash, cargoHash and npmDepsHash.** After you change a version, a quick
+  fix finds the new hash and writes it. It needs evaluation to be on. It downloads the
+  dependencies but does not build the package. If the source hash is old too, it tells
+  you to update that one first.
 
 ### Changed (2026-12-22)
 

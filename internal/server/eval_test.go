@@ -59,6 +59,13 @@ func fakeEvaluator(dir string) {
 		fmt.Printf(`{"path":%q}`, fakeStore)
 		return
 	}
+	if os.Args[1] == "build" {
+		for read("build.wait") != "" {
+			time.Sleep(5 * time.Millisecond)
+		}
+		fmt.Fprint(os.Stderr, read("build.err"))
+		os.Exit(1)
+	}
 	if strings.Contains(os.Args[len(os.Args)-1], "rev=") {
 		prefix = "rev-"
 	}
@@ -80,6 +87,9 @@ func fakeEvaluator(dir string) {
 			question, answer = "probe", "false"
 		case strings.HasPrefix(expr, "{ nixos"):
 			question = "hosts"
+		case strings.HasPrefix(expr, "nixls__hash."):
+			question, _, _ = strings.Cut(strings.TrimPrefix(expr, "nixls__hash."), " ")
+			answer = "[]"
 		case m != nil && m[1] == "option":
 			question, answer = "option", `{"found":false}`
 			files, _ := filepath.Glob(filepath.Join(dir, "option-*.json"))

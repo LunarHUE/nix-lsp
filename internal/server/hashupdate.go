@@ -65,7 +65,7 @@ func updatable(doc *document) (version int, ok bool) {
 func (h *Handler) hashUpdateAt(ctx context.Context, doc *document, pos syntax.Position) (hashUpdate, bool) {
 	if builds := h.nix.builds; builds != nil && builds.Trusted(doc.state.Root) {
 		if field, ok := fetchers.BuildHashAt(doc.tree, pos); ok {
-			return hashUpdate{"Update " + field.Attr + " (builds the package)", field, func(ctx context.Context) ([]byte, error) {
+			return hashUpdate{"Update " + field.Attr + " (downloads the dependencies)", field, func(ctx context.Context) ([]byte, error) {
 				return builds.BuildHash(ctx, doc.path, doc.file.Content(), field)
 			}}, true
 		}

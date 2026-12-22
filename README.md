@@ -237,6 +237,10 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   `nix flake update`, and a quick fix that makes an input follow yours.
 - "Update hash" on `fetchurl`, `fetchzip`, `fetchgit`, `fetchFromGitHub` and similar
   calls. It runs `nix-prefetch-url` or `nix flake prefetch` after you click it.
+- "Update vendorHash", also for `cargoHash` and `npmDepsHash`, when evaluation is on.
+  After you click it, Nix downloads the dependencies of the package to learn their hash.
+  The package itself is not built. It has to be an output of the flake, or installed by
+  the selected configuration, and the file has to be saved. Needs Nix 2.13 or newer.
 - Clickable paths, where a directory opens its `default.nix`, and URLs in strings.
 - Values from your own configuration, off by default. See
   [Evaluating your configuration](#evaluating-your-configuration).
@@ -282,7 +286,8 @@ You get:
 **Evaluation runs code from the repository.** It needs the setting and, in VS Code,
 a trusted workspace. If only the workspace's own settings turn it on, VS Code asks
 you first. Evaluation is pure, ignores the flake's `nixConfig`, builds nothing,
-does not import from derivations and leaves `flake.lock` alone. Hover shows option
+does not import from derivations and leaves `flake.lock` alone. Only the "Update
+vendorHash" quick fix starts a build, of the dependencies, when you click it. Hover shows option
 values as they are, so a password written in plain text in your configuration
 shows too. The server never opens a file that a value points to.
 

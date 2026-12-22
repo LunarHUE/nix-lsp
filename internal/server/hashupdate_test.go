@@ -157,8 +157,7 @@ func (b *fakeBuilds) BuildHash(context.Context, string, []byte, fetchers.HashFie
 	return digest, nil
 }
 
-// Nothing builds in this server. The interface is there for the part that will,
-// and only for a project the user trusts.
+// A hash that needs a build is offered only for a project the user trusts.
 func TestBuildHashNeedsTrustedBuilder(t *testing.T) {
 	source := `{ buildGoModule }: buildGoModule { vendorHash = "` + oldHash + `"; }`
 	s := startNix(t, map[string]string{"flake.nix": "{ outputs = _: { }; }", "a.nix": source})
@@ -180,7 +179,7 @@ func TestBuildHashNeedsTrustedBuilder(t *testing.T) {
 		t.Fatalf("offered for an untrusted project: %q", actionTitles(got))
 	}
 	builds.trusted = true
-	s.click(actionByTitle(t, offer(), "Update vendorHash (builds the package)").Command)
+	s.click(actionByTitle(t, offer(), "Update vendorHash (downloads the dependencies)").Command)
 	if builds.builds != 1 || len(s.editor.edits) != 1 {
 		t.Errorf("%d builds, edits %+v", builds.builds, s.editor.edits)
 	}

@@ -58,6 +58,10 @@ func fakeNix(dir string) {
 		fmt.Printf(`{"path":%q}`, store)
 		return
 	}
+	if os.Args[1] == "build" || os.Args[1] == "beat" {
+		fakeBuild(dir, read)
+		return
+	}
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(nil, 1<<20)
 	fmt.Println("Nix 9.9\nType :? for help.")
@@ -83,6 +87,10 @@ func fakeNix(dir string) {
 			if m := questionName.FindStringSubmatch(expr); m != nil {
 				question = m[1]
 			}
+		}
+		hashAnswer := ""
+		if question == "other" {
+			question, hashAnswer = hashQuestion(expr)
 		}
 		log("ask " + question)
 		switch read(question + ".do") {
@@ -134,6 +142,8 @@ func fakeNix(dir string) {
 		answer := read(question + ".json")
 		switch {
 		case answer != "":
+		case hashAnswer != "":
+			answer = hashAnswer
 		case question == "probe":
 			answer = "false"
 		case question == "check":

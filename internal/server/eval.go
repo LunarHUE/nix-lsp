@@ -89,6 +89,7 @@ func (h *Handler) EnableEvaluation() {
 
 func (h *Handler) enableEvaluation(cache string) {
 	h.eval.available, h.eval.cache = true, cache
+	h.nix.builds = evalBuilds{h}
 }
 
 // startEval reads the settings in the initialize parameters.
@@ -289,12 +290,7 @@ func returnMemory() { time.AfterFunc(2*time.Second, debug.FreeOSMemory) }
 // update looks at the files, lists the configurations and, with check, evaluates
 // all of the chosen one.
 func (ev *evaluation) update(ctx context.Context, check bool) {
-	if ev.engine.Refresh(ctx) {
-		ev.mu.Lock()
-		close(ev.changed)
-		ev.changed = make(chan struct{})
-		ev.mu.Unlock()
-	}
+	ev.refresh(ctx)
 	hosts, err := ev.engine.Hosts(ctx)
 	if ctx.Err() != nil {
 		return
@@ -328,6 +324,16 @@ func (ev *evaluation) update(ctx context.Context, check bool) {
 	// The other answers are of use while this runs.
 	if err := ev.engine.Check(ctx, host); ctx.Err() == nil {
 		ev.report(ctx, host, err)
+	}
+}
+
+// refresh looks at the files, and lets go of what was known about older ones.
+func (ev *evaluation) refresh(ctx context.Context) {
+	if ev.engine.Refresh(ctx) {
+		ev.mu.Lock()
+		close(ev.changed)
+		ev.changed = make(chan struct{})
+		ev.mu.Unlock()
 	}
 }
 

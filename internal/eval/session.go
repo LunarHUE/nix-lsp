@@ -34,15 +34,16 @@ const (
 
 // safeFlags go on every nix command that evaluates. The setting beats nix.conf,
 // NIX_CONFIG and the flake's nixConfig, because it is on the command line.
-var safeFlags = []string{
+var safeFlags = append([]string{"--option", "max-jobs", "0", "--option", "builders", ""}, buildFlags...)
+
+// buildFlags are the safe flags of the one command that builds, for BuildHash.
+var buildFlags = []string{
 	"--extra-experimental-features", "nix-command flakes repl-flake",
 	"--no-accept-flake-config",
 	"--no-write-lock-file",
 	"--option", "pure-eval", "true",
 	"--option", "allow-import-from-derivation", "false",
 	"--option", "allow-unsafe-native-code-during-evaluation", "false",
-	"--option", "max-jobs", "0",
-	"--option", "builders", "",
 	"--option", "warn-dirty", "false",
 }
 

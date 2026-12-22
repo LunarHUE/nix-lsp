@@ -42,7 +42,8 @@ const (
 type nixState struct {
 	runner nixcmd.Runner
 	now    func() time.Time
-	// builds computes the hashes that need a build. It is nil, so none is offered.
+	// builds computes the hashes that need a build. It is nil when the server cannot
+	// evaluate, and then none is offered.
 	builds buildHasher
 
 	mu sync.Mutex

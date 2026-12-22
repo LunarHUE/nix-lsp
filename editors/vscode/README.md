@@ -15,7 +15,7 @@ there is nothing else to install.
 - **Go to definition**, references and symbol search across files.
 - **Rename** for variables and arguments, including the callers of a file.
 - **Quick fixes** that remove unused code, add a missing argument, update a hash or add
-  a `follows` line.
+  a `follows` line. With evaluation on, also `vendorHash`, `cargoHash` and `npmDepsHash`.
 - **Formatting** with your installed nixfmt, alejandra or nixpkgs-fmt.
 - **Values from your own configuration**, off by default. Hover shows what an option is
   set to and where, and evaluation errors appear on your line after a save.
