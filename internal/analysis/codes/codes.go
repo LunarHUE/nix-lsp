@@ -1,0 +1,43 @@
+// Package codes lists every diagnostic code the server can publish.
+package codes
+
+import (
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
+)
+
+// All returns every code. TestAllIsComplete fails when one is missing.
+func All() []string {
+	return []string{
+		ignore.CodeSyntaxError,
+		ignore.CodeMissingSyntax,
+		ignore.CodeUnknownIgnore,
+		datadiag.CodeOptionTypeMismatch,
+		datadiag.CodeRemovedOption,
+		datadiag.CodeRenamedOption,
+		datadiag.CodeUnknownOption,
+		datadiag.CodeUnknownPackage,
+		flake.CodeDanglingFollows,
+		flake.CodeFlakesOff,
+		flake.CodeInputNotLocked,
+		flake.CodeStaleLockEntry,
+		flake.CodeUnavailableSelfAttr,
+		flake.CodeUnusedInput,
+		mistakes.CodeImportsUsesConfig,
+		mistakes.CodeListCallNeedsParens,
+		mistakes.CodeMixedModule,
+		mistakes.CodeOverlaySelfReference,
+		mistakes.CodeSystemdWrongSection,
+		mistakes.CodeUntrackedFile,
+		static.CodeBadInherit,
+		static.CodeDuplicateBinding,
+		static.CodeMissingImport,
+		static.CodeUnavailableBuiltin,
+		static.CodeUnavailableSyntax,
+		static.CodeUntrackedImport,
+		static.CodeUnusedBinding,
+	}
+}
