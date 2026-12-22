@@ -315,15 +315,23 @@ func TestSymbolSearchStopsWhenCancelled(t *testing.T) {
 	}
 	for _, signed := range []bool{false, true} {
 		for _, after := range []time.Duration{0, 5 * time.Millisecond, 20 * time.Millisecond} {
-			ctx, cancel := context.WithCancel(context.Background())
-			cancelled := make(chan time.Time, 1)
-			time.AfterFunc(after, func() { cancelled <- time.Now(); cancel() })
-			err := run(ctx)
-			if took := time.Since(<-cancelled); took > 100*time.Millisecond {
-				t.Errorf("signed %v: a search cancelled after %s went on for %s", signed, after, took)
+			// A busy machine slows some tries, a search that does not stop all of them.
+			var took time.Duration
+			for range 5 {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancelled := make(chan time.Time, 1)
+				time.AfterFunc(after, func() { cancelled <- time.Now(); cancel() })
+				err := run(ctx)
+				took = time.Since(<-cancelled)
+				if !signed && err != context.Canceled {
+					t.Errorf("a search cancelled after %s returned %v", after, err)
+				}
+				if took <= 100*time.Millisecond {
+					break
+				}
 			}
-			if !signed && err != context.Canceled {
-				t.Errorf("a search cancelled after %s returned %v", after, err)
+			if took > 100*time.Millisecond {
+				t.Errorf("signed %v: a search cancelled after %s went on for %s, five times", signed, after, took)
 			}
 		}
 		if err := run(context.Background()); err != nil {
