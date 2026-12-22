@@ -4,7 +4,6 @@ package syntaxtest
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -18,8 +17,7 @@ type Sample struct {
 // examples/nixos/configuration.nix is not one: it changes too often.
 func Samples(t testing.TB) []Sample {
 	t.Helper()
-	_, self, _, _ := runtime.Caller(0)
-	root := filepath.Join(filepath.Dir(self), "..", "..", "..")
+	root := repoRoot(t)
 	var samples []Sample
 	for _, name := range []string{
 		"examples/demo/demo.nix",
@@ -44,4 +42,24 @@ func Samples(t testing.TB) []Sample {
 		samples = append(samples, Sample{name, src})
 	}
 	return samples
+}
+
+// repoRoot looks upwards from the directory of the test, where go test runs it.
+// The source path that runtime.Caller gives is no help with -trimpath.
+func repoRoot(t testing.TB) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("no go.mod above the test")
+		}
+		dir = parent
+	}
 }
