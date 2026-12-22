@@ -160,12 +160,11 @@ func TestCompactKeepsRecords(t *testing.T) {
 	keeper.Touch()
 	waitIdle(t, keeper)
 	log.expect(t, "compacted", "", "")
-	for _, name := range []string{"x.nix", "y.nix"} {
-		tree(t, root, name, "{}")
-		keeper.Touch(filepath.Join(root, name))
-	}
+	tree(t, root, "x.nix", "{}", "y.nix", "{}")
+	// One call, because two may lead to one refresh or to two.
+	keeper.Touch(filepath.Join(root, "x.nix"), filepath.Join(root, "y.nix"))
 	waitIdle(t, keeper)
-	log.expect(t, "imports created", "a.nix x.nix b.nix y.nix", "")
+	log.expect(t, "imports created", "a.nix b.nix x.nix y.nix", "")
 }
 
 // The tracked names are cut out of the paths of the workspace files, however the
@@ -202,6 +201,9 @@ func TestTrackedNamesShareText(t *testing.T) {
 			}
 		}
 		want := len(state.Files) - 1 // all but new.nix
+		if filepath.Separator != '/' {
+			want = 1 // git spells the others with another separator
+		}
 		if filepath.Base(root) == "link" {
 			want = 0 // no path below link has ws in it
 		}
