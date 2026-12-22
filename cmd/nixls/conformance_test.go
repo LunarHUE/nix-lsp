@@ -122,7 +122,7 @@ func TestConformance(t *testing.T) {
 		wantExit    int
 	}{
 		{"clean session", []string{init, notification("initialized"), shutdown, exit}, []string{"0 ok", "9 null"}, 0},
-		{"workspace diagnostics follow initialize", []string{initialize("0", "file://"+root), shutdown, exit}, []string{"0 ok", "9 null"}, 0},
+		{"workspace diagnostics follow initialize", []string{initialize("0", fileURI(t, root)), shutdown, exit}, []string{"0 ok", "9 null"}, 0},
 		{"exit without shutdown", []string{init, exit}, []string{"0 ok"}, 1},
 		{"exit before initialize", []string{exit}, nil, 1},
 		{"input ends between frames", []string{init, ""}, []string{"0 ok"}, 0},

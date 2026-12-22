@@ -13,6 +13,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/testkit/lspcheck"
 	"github.com/wesleybaldwin/nix-lsp/internal/textpos"
+	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 // workspace has something for every request to find. The emoji and the CRLF file
@@ -60,6 +61,16 @@ var knownProblems = map[string]bool{
 
 var listIndex = regexp.MustCompile(`\[\d+\]`)
 
+// fileURI returns the address of a file, which has another form on Windows.
+func fileURI(t *testing.T, path string) string {
+	t.Helper()
+	uri, err := vfs.PathToURI(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uri
+}
+
 // TestResultsAreValid asks the real server everything it can answer about each
 // file of the workspace, at every position, and checks the JSON it sends.
 func TestResultsAreValid(t *testing.T) {
@@ -70,11 +81,11 @@ func TestResultsAreValid(t *testing.T) {
 		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		docs["file://"+file] = []byte(text)
+		docs[fileURI(t, file)] = []byte(text)
 	}
 
 	s := &session{t: t, process: start(t, 60*time.Second), docs: docs, seen: map[string]bool{}, answers: map[string]int{}}
-	s.send(initialize("0", "file://"+root))
+	s.send(initialize("0", fileURI(t, root)))
 	s.read("0", "initialize", "")
 	s.send(notification("initialized"))
 	for uri, text := range docs {
