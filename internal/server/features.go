@@ -156,11 +156,34 @@ func (h *Handler) definition(ctx context.Context, params json.RawMessage) (any, 
 	if err != nil || doc == nil {
 		return nil, err
 	}
-	location, err := h.definitionIn(ctx, doc, syntax.Position(decoded.Position))
+	pos := syntax.Position(decoded.Position)
+	location, err := h.definitionInFlake(ctx, doc, pos)
+	if err == nil && location == nil {
+		// Every place that sets an option, which includes the one at pos.
+		if places := h.evalDefinition(ctx, doc, pos); len(places) > 0 {
+			return places, nil
+		}
+		location, err = h.definitionIn(ctx, doc, pos)
+	}
 	if err != nil || location == nil {
 		return nil, err
 	}
 	return location, nil
+}
+
+// definitionInFlake jumps from a follows target or an outputs formal in the root
+// flake.nix to the input declaration. It runs before scope resolution because an
+// outputs formal is itself a scope binding that would otherwise resolve to its own
+// name.
+func (h *Handler) definitionInFlake(ctx context.Context, doc *document, pos syntax.Position) (*Location, error) {
+	if !doc.isRootFlake() {
+		return nil, nil
+	}
+	model, err := doc.file.FlakeModel(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return flakeDefinitionAt(model, doc.uri, pos), nil
 }
 
 func (h *Handler) definitionIn(ctx context.Context, doc *document, pos syntax.Position) (*Location, error) {
@@ -177,19 +200,6 @@ func (h *Handler) definitionIn(ctx context.Context, doc *document, pos syntax.Po
 			if location, err := crossFileAttr(ctx, doc.snap, target, wanted); location != nil || err != nil {
 				return location, err
 			}
-		}
-	}
-
-	// In the root flake.nix a follows target or an outputs formal jumps to the
-	// input declaration. It runs before scope resolution because an outputs formal
-	// is itself a scope binding that would otherwise resolve to its own name.
-	if doc.isRootFlake() {
-		model, err := doc.file.FlakeModel(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if location := flakeDefinitionAt(model, doc.uri, pos); location != nil {
-			return location, nil
 		}
 	}
 

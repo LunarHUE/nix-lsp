@@ -31,7 +31,7 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 	}
 	switch cctx.Kind {
 	case scopes.OptionPath:
-		return h.optionPathCompletion(doc.tree, pos, cctx)
+		return h.optionPathCompletion(doc, pos, cctx)
 	case scopes.PkgAttr:
 		return dropTaken(h.pkgAttrCompletion(cctx), cctx)
 	case scopes.WithPkgsName:
@@ -45,7 +45,7 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 	case scopes.PathEntry:
 		return pathCompletion(doc.path, cctx)
 	case scopes.ValueString:
-		return h.valueStringCompletion(cctx)
+		return h.valueStringCompletion(doc.path, cctx)
 	case scopes.BuiltinAttr:
 		return dropTaken(h.builtinCompletion(file.Dialect, cctx), cctx)
 	case scopes.LibAttr:
@@ -64,16 +64,8 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 // partial. It returns nil (falling through to LSP null) for a non-enum option, an
 // unresolvable path, or an unloaded dataset — no other completion is meaningful
 // inside a string.
-func (h *Handler) valueStringCompletion(cctx scopes.CompletionContext) *CompletionList {
-	data := h.options.Snapshot()
-	if data == nil {
-		return nil
-	}
-	typ, ok := data.Index.Type(cctx.Prefix)
-	if !ok {
-		return nil
-	}
-	values, _, ok := options.EnumValues(typ)
+func (h *Handler) valueStringCompletion(path string, cctx scopes.CompletionContext) *CompletionList {
+	values, _, ok := options.EnumValues(h.optionType(path, cctx.Prefix))
 	if !ok {
 		return nil
 	}
@@ -104,15 +96,12 @@ func (h *Handler) valueStringCompletion(cctx scopes.CompletionContext) *Completi
 // already defines is left out, but a group is not, since more can go below it. It
 // returns nil when the options dataset is unloaded, nothing matches, or the
 // position needs a module and the file is none.
-func (h *Handler) optionPathCompletion(tree *syntax.Tree, pos syntax.Position, cctx scopes.CompletionContext) *CompletionList {
-	data := h.options.Snapshot()
-	if data == nil {
-		return nil
-	}
+func (h *Handler) optionPathCompletion(doc *document, pos syntax.Position, cctx scopes.CompletionContext) *CompletionList {
+	children, prefix := h.optionChildren(doc.path, cctx.Prefix, cctx.Partial)
 	edit := toProtocolRange(cctx.Replace)
 	items := make([]CompletionItem, 0)
-	for _, child := range data.Index.Children(cctx.Prefix) {
-		if !strings.HasPrefix(child.Name, cctx.Partial) || child.IsOption && cctx.Taken[child.Name] {
+	for _, child := range children {
+		if child.IsOption && cctx.Taken[child.Name] {
 			continue
 		}
 		item := CompletionItem{
@@ -123,7 +112,7 @@ func (h *Handler) optionPathCompletion(tree *syntax.Tree, pos syntax.Position, c
 			// A documented node is a leaf even when it also has sub-options. Its
 			// markdown is filled lazily on completionItem/resolve, so the item ships
 			// with only the type detail and the concrete path resolve looks up.
-			path := append(append([]string{}, cctx.Prefix...), child.Name)
+			path := slices.Concat(prefix, []string{child.Name})
 			item.Kind = completionItemKindField
 			item.Detail = child.Type
 			item.Data = &CompletionData{Source: "option", Path: path}
@@ -134,7 +123,7 @@ func (h *Handler) optionPathCompletion(tree *syntax.Tree, pos syntax.Position, c
 		}
 		items = append(items, item)
 	}
-	if len(items) == 0 || cctx.NeedsModule && !isModule(tree, pos, data.Index) {
+	if len(items) == 0 || cctx.NeedsModule && !h.isModule(doc, pos) {
 		return nil
 	}
 	return &CompletionList{Items: items}
@@ -143,9 +132,10 @@ func (h *Handler) optionPathCompletion(tree *syntax.Tree, pos syntax.Position, c
 // isModule reports whether the file is a module by the rule the option diagnostics
 // use. Half-typed code can hide the shape they look for, so a tree with the word at
 // pos taken out counts as well.
-func isModule(tree *syntax.Tree, pos syntax.Position, index *options.Index) bool {
-	for candidate := range scopes.CompletionTrees(tree, pos) {
-		if datadiag.IsModule(candidate, index) {
+func (h *Handler) isModule(doc *document, pos syntax.Position) bool {
+	views := h.optionViews(doc.path)
+	for candidate := range scopes.CompletionTrees(doc.tree, pos) {
+		if slices.ContainsFunc(views, func(v optionView) bool { return datadiag.IsModule(candidate, v.index) }) {
 			return true
 		}
 	}

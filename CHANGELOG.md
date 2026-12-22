@@ -14,9 +14,18 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   calling, and completes their names. This works for functions in the file, files you
   `import` or `callPackage`, nixpkgs `lib` and common builders. Hover explains `lib`
   functions and arguments, and `lib.` completes with documentation.
+- **Values from your own configuration.** This is off by default, because it runs Nix on
+  your files. Turn on `nixls.eval.enable` in a workspace you trust. Hover on an option
+  then shows its value and every place that sets it, also for home-manager and your own
+  modules, and evaluation errors appear on your line after a save. Completion knows
+  those options, and "Go to Definition" lists every place that sets one.
+- **Rebuild preview.** With evaluation on, "nixls: Preview Rebuild" lists the packages
+  that your changes add, remove or update. It builds nothing.
 
 ### Changed (2026-12-22)
 
+- **The VS Code extension starts the server only in a trusted workspace.** Highlighting
+  works without trust.
 - **Faster indexing.** All 46,053 files of nixpkgs take 15 to 50 seconds, depending on
   the machine, instead of minutes. Files you have open are checked first, also while
   the rest is still being indexed.

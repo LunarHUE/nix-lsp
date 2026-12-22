@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -12,32 +14,29 @@ import (
 // documented prefix, so hovering a wildcard instance segment like
 // systemd.services.demo-web shows the attrsOf doc), and renders the doc as
 // markdown headed by the concrete matched path. The two stateVersion options get
-// a note about what they mean, with or without the index. It returns nil when the
-// position is not on a static option path or no prefix of the path is known.
-func (h *Handler) optionHover(doc *document, pos syntax.Position) *Hover {
+// a note about what they mean, with or without the index. When evaluation is on, the
+// hover also has the value. It returns nil when the position is not on a static
+// option path or no prefix of the path is known.
+func (h *Handler) optionHover(ctx context.Context, doc *document, pos syntax.Position) *Hover {
 	path, r, ok := scopes.OptionPathAt(doc.tree, pos)
 	if !ok {
 		return nil
 	}
 	note, noted := mistakes.StateVersionHover(path)
-	hover := &Hover{Contents: MarkupContent{Kind: "markdown", Value: note}, Range: toProtocolRange(r)}
-	data := h.options.Snapshot()
-	if data == nil && noted {
-		return hover
-	} else if data == nil {
-		return nil
-	}
-	option, matched, ok := data.Index.LookupNearest(path)
-	if noted && (!ok || len(matched) < len(path)) {
-		return hover
-	} else if !ok {
-		return nil
-	}
 	// The hover range stays the hovered segment even when a shorter prefix
 	// matched; the header names the matched path so it never overclaims.
-	hover.Contents.Value = option.MarkdownForChannel(matched, data.ID.Channel)
-	if noted {
-		hover.Contents.Value = note + "\n\n---\n\n" + hover.Contents.Value
+	text, matched := h.optionMarkdown(doc.path, path)
+	if noted && matched < len(path) {
+		text = ""
 	}
-	return hover
+	text = h.evalHover(ctx, doc, path, text)
+	switch {
+	case noted && text != "":
+		text = note + "\n\n---\n\n" + text
+	case noted:
+		text = note
+	case text == "":
+		return nil
+	}
+	return &Hover{Contents: MarkupContent{Kind: "markdown", Value: text}, Range: toProtocolRange(r)}
 }

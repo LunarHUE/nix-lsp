@@ -218,6 +218,8 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - "Update hash" on `fetchurl`, `fetchzip`, `fetchgit`, `fetchFromGitHub` and similar
   calls. It runs `nix-prefetch-url` or `nix flake prefetch` after you click it.
 - Clickable paths, where a directory opens its `default.nix`, and URLs in strings.
+- Values from your own configuration, off by default. See
+  [Evaluating your configuration](#evaluating-your-configuration).
 - Editor niceties from the bundled extension: full TextMate syntax highlighting
   with embedded-bash regions in shebang strings, `script`/`shellHook` attrs,
   and `writeShellScript(Bin)` calls; `flake.lock` highlighted as JSON; Nix file
@@ -240,5 +242,43 @@ edges are not followed, so it never guesses a wrong jump.
 Option and package data reflects the nixpkgs **channel tip**, not your exact
 locked revision, and overlays can change real package versions (hovers say so).
 The server uses **full-document** text sync (the whole document is resent on
-each change), and it never executes `nix` — everything is static analysis plus
-the two downloaded datasets.
+each change). Checks are static analysis plus the two downloaded datasets. The
+server evaluates your Nix files only when you turn that on, as described below.
+
+### Evaluating your configuration
+
+This is off by default, because it runs Nix on your files. With
+`nixls.eval.enable` on, the server uses your installed Nix to evaluate one of the
+flake's `nixosConfigurations`, `darwinConfigurations` or `homeConfigurations`.
+You get:
+
+- the value of an option on hover, with every place that sets it, also for the
+  options of home-manager, sops-nix and your own modules
+- a jump from an option to every place that sets it
+- completion of the options of home-manager and your own modules
+- evaluation errors after a save, on the line in your files that caused them
+- a rebuild preview, which lists the packages added, removed and changed
+
+**Evaluation runs code from the repository.** It needs the setting and, in VS Code,
+a trusted workspace. If only the workspace's own settings turn it on, VS Code asks
+you first. Evaluation is pure, ignores the flake's `nixConfig`, builds nothing,
+does not import from derivations and leaves `flake.lock` alone. Hover shows option
+values as they are, so a password written in plain text in your configuration
+shows too. The server never opens a file that a value points to.
+
+Nix runs in its own process and exits after 5 idle minutes. It can use about 1 GB
+for a NixOS configuration. The server stops it above `nixls.eval.memoryLimitMB`
+(4096) or after `nixls.eval.timeoutSeconds` (180).
+
+The commands are **nixls: Select Configuration**, **nixls: Preview Rebuild** and
+**nixls: Show Evaluation Error**.
+
+Other editors turn it on with `initializationOptions`. Set `workspaceTrusted` only
+for repositories whose code you are willing to run:
+
+```json
+{ "eval": { "enable": true, "workspaceTrusted": true, "memoryLimitMB": 4096, "timeoutSeconds": 180 } }
+```
+
+They can run the server commands `nix-lsp.evalHosts`, `nix-lsp.evalSelectHost`
+(argument: the name), `nix-lsp.evalPreview` and `nix-lsp.evalTrace`.

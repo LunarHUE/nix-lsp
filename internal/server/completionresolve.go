@@ -43,15 +43,9 @@ func (h *Handler) completionResolve(ctx context.Context, params json.RawMessage)
 // documented prefix of the concrete path. It leaves the item untouched when the
 // index is unloaded, the payload carries no path, or no prefix resolves.
 func (h *Handler) resolveOptionDoc(item *CompletionItem) {
-	data := h.options.Snapshot()
-	if data == nil || len(item.Data.Path) == 0 {
-		return
+	if text, _ := h.optionMarkdown("", item.Data.Path); text != "" {
+		item.Documentation = &MarkupContent{Kind: "markdown", Value: text}
 	}
-	doc, matched, ok := data.Index.LookupNearest(item.Data.Path)
-	if !ok {
-		return
-	}
-	item.Documentation = &MarkupContent{Kind: "markdown", Value: doc.MarkdownForChannel(matched, data.ID.Channel)}
 }
 
 // resolvePackageDoc fills a package item's markdown from the packages dataset,

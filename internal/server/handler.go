@@ -57,6 +57,7 @@ type Handler struct {
 	progressSeq atomic.Uint64
 	dialect     dialectState
 	formatter   formatterSetting
+	eval        evalState
 	nix         nixState // runs the Nix commands the user clicks (see nixrun.go)
 
 	mu       sync.Mutex
@@ -120,6 +121,7 @@ func (h *Handler) WaitIdle(ctx context.Context) error {
 // stores go first, because the others may be waiting for them.
 func (h *Handler) Close() {
 	h.dialect.stop()
+	h.closeEval()
 	h.options.Close()
 	h.packages.Close()
 	h.keeper.Close()
@@ -277,6 +279,7 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 	case lsp.MethodWorkspaceDidChangeConfiguration:
 		return nil, h.didChangeConfiguration(params)
 	case lsp.MethodTextDocumentDidSave:
+		h.evalFilesChanged()
 		return nil, nil
 	default:
 		return nil, &lsp.ResponseError{Code: errMethodNotFound, Message: fmt.Sprintf("method not found: %s", method)}
@@ -295,6 +298,7 @@ func (h *Handler) initialize(params json.RawMessage) (any, error) {
 	h.configureNix(params)
 	h.startDialect(params)
 	h.keeper.Start(decoded.startPath())
+	h.startEval(params)
 	h.session.Go(func(ctx context.Context) {
 		h.index(ctx, decoded.Capabilities.Window.WorkDoneProgress)
 	})
@@ -318,7 +322,7 @@ func (h *Handler) initialize(params json.RawMessage) (any, error) {
 			SelectionRangeProvider:     true,
 			CodeLensProvider:           &lsp.CodeLensOptions{},
 			InlayHintProvider:          true,
-			ExecuteCommandProvider:     &lsp.ExecuteCommandOptions{Commands: append([]string{commandGitAdd}, nixCommands...)},
+			ExecuteCommandProvider:     &lsp.ExecuteCommandOptions{Commands: slices.Concat([]string{commandGitAdd}, nixCommands, evalCommands)},
 		},
 		ServerInfo: &lsp.ServerInfo{Name: "nix-lsp"},
 	}, nil
@@ -494,13 +498,14 @@ func (h *Handler) didChangeWatchedFiles(params json.RawMessage) error {
 	}
 	if len(paths) > 0 {
 		h.keeper.Touch(paths...)
+		h.evalFilesChanged()
 	}
 	return nil
 }
 
 // executeCommand handles workspace/executeCommand. commandGitAdd stages an
 // untracked import target, and the refresh that follows clears its warnings.
-// nixrun.go has the other commands.
+// nixrun.go and evalcmd.go have the other commands.
 func (h *Handler) executeCommand(ctx context.Context, params json.RawMessage) (any, error) {
 	decoded, err := decode[executeCommandParams]("executeCommand", params)
 	if err != nil {
@@ -508,6 +513,9 @@ func (h *Handler) executeCommand(ctx context.Context, params json.RawMessage) (a
 	}
 	if slices.Contains(nixCommands, decoded.Command) {
 		return h.executeNixCommand(ctx, decoded)
+	}
+	if isEvalCommand(decoded.Command) {
+		return h.evalCommand(ctx, decoded.Command, decoded.Arguments)
 	}
 	if decoded.Command != commandGitAdd {
 		return nil, invalidParams("unknown command %q", decoded.Command)

@@ -63,7 +63,7 @@ func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error
 	if hover := h.packageHover(doc, file, pos); hover != nil {
 		return hover, nil
 	}
-	if hover := h.optionHover(doc, pos); hover != nil {
+	if hover := h.optionHover(ctx, doc, pos); hover != nil {
 		return hover, nil
 	}
 	if use, ok := file.BuiltinAt(doc.tree, pos); ok {

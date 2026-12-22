@@ -125,6 +125,11 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 	for _, found := range findMistakes(tree, bindings, snap.Options) {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
+	if p := snap.Eval; p != nil && p.path == path {
+		if d, ok := p.diagnostic(file.Content()); ok {
+			diagnostics = append(diagnostics, d)
+		}
+	}
 	result.Diagnostics = diagnostics
 	return result, ctx.Err()
 }

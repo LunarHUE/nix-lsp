@@ -44,6 +44,7 @@ type Snapshot struct {
 	Options  *dataset.Snapshot[*options.Index]  // nil until loaded
 	Packages *dataset.Snapshot[*packages.Index] // nil until loaded
 	Dialect  dialect.Dialect                    // Update puts every File of Open in it
+	Eval     *evalProblem                       // the error in the saved configuration, nil if none or off
 }
 
 // Session owns the current Snapshot and the diagnostics published from it.

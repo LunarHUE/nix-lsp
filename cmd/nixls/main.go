@@ -43,6 +43,8 @@ func run() int {
 	// nixpkgs channel. Explicit-path and "off" modes are unaffected.
 	handler.EnableOptionsDownload()
 	handler.EnableNixDetection()
+	// The client still has to turn evaluation on for a workspace.
+	handler.EnableEvaluation()
 	defer handler.Close()
 
 	lspServer := lsp.NewServer(os.Stdin, os.Stdout, handler)

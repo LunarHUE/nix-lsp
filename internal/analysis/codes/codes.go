@@ -9,9 +9,14 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 )
 
+// CodeEvalError is on an error from evaluating the user's configuration, which the
+// server adds itself.
+const CodeEvalError = "eval-error"
+
 // All returns every code. TestAllIsComplete fails when one is missing.
 func All() []string {
 	return []string{
+		CodeEvalError,
 		ignore.CodeSyntaxError,
 		ignore.CodeMissingSyntax,
 		ignore.CodeUnknownIgnore,
