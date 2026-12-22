@@ -126,12 +126,11 @@
           ];
         };
 
-        # The language server. `subPackages` scopes the build/install to
-        # cmd/nixls, but that alone would also scope checkPhase to cmd/nixls.
-        # `preCheck` unsets subPackages so getGoDirs falls back to `./...`,
-        # making checkPhase run the full `go test ./...` suite (cmd/ and
-        # everything under internal/). That is what makes `nix
-        # build`/`nix flake check` the real verification gate. git is in
+        # The language server. `subPackages` scopes the build and install to
+        # cmd/nixls. The check phase runs the full test suite, which makes `nix
+        # build`/`nix flake check` the real verification gate. It is one `go
+        # test`, because the phase of buildGoModule tests one package at a time
+        # and compiles everything again without -trimpath. git is in
         # nativeCheckInputs because tests in internal/{project,server,analysis}
         # exec `git init/add/ls-files/rev-parse` against throwaway repos (they
         # skip via exec.LookPath when git is absent, which is why this gap went
@@ -149,7 +148,11 @@
             "-X main.version=${version}"
           ];
           nativeCheckInputs = [ pkgs.git ];
-          preCheck = "unset subPackages";
+          checkPhase = ''
+            runHook preCheck
+            go test -p "$NIX_BUILD_CORES" ./...
+            runHook postCheck
+          '';
           passthru = { inherit releaseVersion; };
           # On macOS nixpkgs links its own libresolv. Load the copy that ships
           # with macOS instead, so the binary also runs without Nix. Editing the
@@ -164,27 +167,22 @@
 
         # The Linux release binary. The plain build loads glibc from /nix/store,
         # so it cannot start on a machine without Nix. This one is linked
-        # statically against musl, with zig as the C compiler.
+        # statically against musl.
         nixls-static = nixls.overrideAttrs (old: {
           pname = "nixls-static";
-          # The plain build runs the tests. Depending on it here means that a
-          # failing test also stops the release binary.
-          testedBuild = nixls;
           doCheck = false;
           ldflags = old.ldflags ++ [
             "-linkmode external"
             "-extldflags -static"
           ];
-          preBuild = ''
-            export CC="${pkgs.zig}/bin/zig cc -target ${pkgs.stdenv.hostPlatform.parsed.cpu.name}-linux-musl"
-            export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig
-          '';
+          preBuild = "export CC=${pkgs.musl.dev}/bin/musl-gcc";
           # Fail the build if the binary still points at glibc.
           disallowedReferences = [ pkgs.stdenv.cc.libc ];
         });
 
-        # The binary that releases ship on this system.
-        nixls-release = if isDarwin then nixls else nixls-static;
+        # The binary that releases ship on this system. It does not run the tests,
+        # so that they can run at the same time: a release builds nixls too.
+        nixls-release = if isDarwin then nixls.overrideAttrs { doCheck = false; } else nixls-static;
 
         # VS Code platform target for this nix system; the vsix package exists
         # only where the mapping does (Windows has no nix — its VSIX is built

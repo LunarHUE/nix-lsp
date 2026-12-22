@@ -1,12 +1,13 @@
-# PR/push gate: `nix flake check` builds the server with the full go test
-# suite in the check phase — one command, same derivation the release ships.
-# The release binary then runs without Nix, and a separate job runs the Go
-# tests with the race detector.
-# Runs on ubuntu-latest and macos-15 so the darwin build (cgo + vendored
+# PR/push gate. The jobs run side by side, so the slowest one sets the time:
+#   test     the full Go test suite and the other flake checks, in Nix
+#   package  the release binary and VSIX, which then run without Nix
+#   race     the Go tests with the race detector
+#   windows  the Go tests on Windows, which Nix does not support
+# The Nix jobs also run on macos-15, so the darwin build (cgo + vendored
 # tree-sitter) is proven on every push/PR, not first at release time.
-# Every nix job has a timeout so a hung installer/build can never require a
-# manual cancel. The Nix store is not cached: restoring one fails with
-# Determinate Nix 3.25 (nix-community/cache-nix-action#372).
+# Every job has a timeout so a hung installer/build can never require a manual
+# cancel. The Nix store is not cached: restoring one fails with Determinate Nix
+# 3.25 (nix-community/cache-nix-action#372).
 name: ci
 
 on:
@@ -14,8 +15,13 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request replaces the run of the one before.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
-  check:
+  test:
     strategy:
       fail-fast: false
       matrix:
@@ -32,14 +38,37 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: true
-      - run: nix flake check --print-build-logs
+      # Every check except the VSIX, which the package job builds.
+      - name: Run the checks
+        run: |
+          system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+          checks="$(nix eval --raw ".#checks.$system" --apply \
+            "c: builtins.concatStringsSep \" \" (map (n: \".#checks.$system.\" + n) (builtins.attrNames (removeAttrs c [ \"vsix\" ])))")"
+          nix build --no-link --print-build-logs $checks
+      - name: Evaluate the whole flake
+        run: nix flake check --no-build
+      - name: Build devshell (the only source of go/node for development)
+        run: nix develop --command go version
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: true
+      - run: nix build .#vsix --out-link result-vsix --print-build-logs
       - name: Run the release binaries without Nix
         run: |
           nix build .#nixls-release --out-link result-bin
-          nix build .#vsix --out-link result-vsix
           scripts/smoke-release.sh result-bin/bin/nixls result-vsix/*.vsix
-      - name: Build devshell (the only source of go/node for development)
-        run: nix develop --command go version
 
   race:
     runs-on: ubuntu-latest
@@ -62,6 +91,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+      - name: Turn off the virus scan of every compiled file
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod

@@ -1,6 +1,6 @@
 # Nix-first release pipeline: every platform that nix supports builds the
-# server and its platform VSIX with a single `nix build .#vsix` (buildGoModule
-# runs the full test suite in its check phase, so the build IS the gate).
+# server and its platform VSIX with `nix build .#vsix .#nixls`. The check phase
+# of nixls runs the full test suite, so the build IS the gate.
 # Windows is the one exception — nix does not run there, so it keeps a plain
 # Go + npm job producing the same artifact shape. The tag must be the
 # releaseVersion in flake.nix, with or without a leading v. Runs on tags AND
@@ -72,8 +72,8 @@ jobs:
           expected="$(nix eval --raw .#nixls.releaseVersion)"
           [[ "${TAG#v}" == "$expected" ]] || { echo "tag '$TAG' does not match releaseVersion '$expected' in flake.nix"; exit 1; }
 
-      - name: Build platform VSIX (tests run in the nix check phase)
-        run: nix build .#vsix --print-build-logs
+      - name: Build platform VSIX and run the tests
+        run: nix build .#vsix .#nixls --print-build-logs
 
       - name: Stage artifacts
         run: |
@@ -102,6 +102,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Turn off the virus scan of every compiled file
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
