@@ -89,6 +89,7 @@
         #   - third_party/     (vendored tree-sitter grammar, cgo-compiled from
         #                       internal/syntax)
         #   - testdata/        (fixtures the internal/* tests load)
+        #   - examples/        (sample configurations the scope tests walk)
         # No package uses //go:embed, so nothing else at the repo root is read.
         serverSrc = mkAllowlistSrc {
           allowed = [
@@ -98,6 +99,7 @@
             "internal"
             "third_party"
             "testdata"
+            "examples"
           ];
         };
 
