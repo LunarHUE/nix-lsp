@@ -1,0 +1,69 @@
+package facts
+
+import (
+	"context"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
+)
+
+// File is one immutable content and the facts that depend on nothing else. New
+// content means a new File, so a fact can never be stale and dropping a File only
+// costs time. Anything that also depends on the path, the disk, git or a dataset
+// does not belong here.
+type File struct {
+	content []byte
+
+	tree   Cell[*syntax.Tree]
+	scopes Cell[*scopes.File]
+	flake  Cell[*flake.File]
+	refs   Cell[[]imports.Ref]
+}
+
+// NewFile returns the File for content. It keeps content without copying it, so
+// the caller must not change it.
+func NewFile(content []byte) *File {
+	return &File{content: content}
+}
+
+// Tree returns the parse tree.
+func (f *File) Tree(ctx context.Context) (*syntax.Tree, error) {
+	return f.tree.Get(ctx, func(ctx context.Context) (*syntax.Tree, error) {
+		return syntax.ParseCtx(ctx, f.content)
+	})
+}
+
+// Scopes returns the scope analysis.
+func (f *File) Scopes(ctx context.Context) (*scopes.File, error) {
+	return fromTree(ctx, f, &f.scopes, func(tree *syntax.Tree) (*scopes.File, error) {
+		return scopes.Analyze(tree), nil
+	})
+}
+
+// FlakeModel returns the flake input model.
+func (f *File) FlakeModel(ctx context.Context) (*flake.File, error) {
+	return fromTree(ctx, f, &f.flake, func(tree *syntax.Tree) (*flake.File, error) {
+		return flake.AnalyzeInputs(tree), nil
+	})
+}
+
+// Refs returns the import references as written. Callers share the slice and must
+// not change it.
+func (f *File) Refs(ctx context.Context) ([]imports.Ref, error) {
+	return fromTree(ctx, f, &f.refs, func(tree *syntax.Tree) ([]imports.Ref, error) {
+		return imports.Refs(tree), nil
+	})
+}
+
+func fromTree[T any](ctx context.Context, f *File, cell *Cell[T], analyze func(*syntax.Tree) (T, error)) (T, error) {
+	return cell.Get(ctx, func(ctx context.Context) (T, error) {
+		tree, err := f.Tree(ctx)
+		if err != nil {
+			var zero T
+			return zero, err
+		}
+		return analyze(tree)
+	})
+}
