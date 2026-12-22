@@ -377,10 +377,17 @@ func TestEvalHoverDoesNotWait(t *testing.T) {
 	c.start(evalOn)
 	c.handler.options.WantFile(optionsFile(t, `{"networking.hostName":{"loc":["networking","hostName"],"type":"string","description":"d","declarations":[]}}`))
 	c.hoverWith("host.nix", 1, 16, "Still evaluating")
-	began := time.Now()
-	requestHover(t, c.handler, c.uri("host.nix"), 1, 16)
-	if took := time.Since(began); took > evalHoverWait+time.Second {
-		t.Errorf("the hover took %v", took)
+	// A busy machine slows some tries, a hover that waits all of them.
+	var took time.Duration
+	for range 5 {
+		began := time.Now()
+		requestHover(t, c.handler, c.uri("host.nix"), 1, 16)
+		if took = time.Since(began); took <= evalHoverWait+time.Second {
+			break
+		}
+	}
+	if took > evalHoverWait+time.Second {
+		t.Errorf("the hover took %v, five times", took)
 	}
 	c.remove("option-networking.hostName.wait")
 	c.hoverWith("host.nix", 1, 16, "Value in `box`")

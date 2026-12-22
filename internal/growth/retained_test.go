@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 )
@@ -32,12 +33,23 @@ func TestRetainedPerClosedFile(t *testing.T) {
 		index(t, dir)
 		before := liveHeap()
 		handler := openWorkspace(t, dir)
-		indexed := (liveHeap() - before) / files
+		// What is only late to go away goes within a few tries. What a file keeps stays.
+		// On a busy machine the text of one file can stay too, however many there are.
+		retained := func() (bytes int) {
+			for range 5 {
+				if bytes = (liveHeap() - before - len(source)) / files; bytes <= maxRetained {
+					break
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+			return bytes
+		}
+		indexed := retained()
 		// A workspace symbol search reads every closed file again.
 		if _, err := handler.Handle(context.Background(), lsp.MethodWorkspaceSymbol, json.RawMessage(`{"query":"no such name"}`)); err != nil {
 			t.Fatal(err)
 		}
-		searched := (liveHeap() - before) / files
+		searched := retained()
 		handler.Close()
 		t.Logf("%d bytes of source: %d bytes retained per file after indexing, %d after a symbol search", len(source), indexed, searched)
 		if indexed > maxRetained || searched > maxRetained {

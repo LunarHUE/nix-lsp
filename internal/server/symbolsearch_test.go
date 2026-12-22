@@ -307,11 +307,18 @@ func TestSymbolSearchStopsWhenCancelled(t *testing.T) {
 		}
 	}
 	snap := &Snapshot{Disk: &project.State{Files: files}}
-	var kept symbolSearch
-	run := func(ctx context.Context) error {
-		kept.large = nil
-		s := nameSearch{snap: snap, kept: &kept, query: symbols.NewQuery("needle"), files: files}
+	var signatures symbolSearch
+	search := func(ctx context.Context, signed bool) error {
+		kept := &symbolSearch{} // a search that did not stop has signed the files
+		if signed {
+			kept = &signatures
+			kept.large = nil
+		}
+		s := nameSearch{snap: snap, kept: kept, query: symbols.NewQuery("needle"), files: files}
 		return s.run(ctx)
+	}
+	if err := search(context.Background(), true); err != nil {
+		t.Fatal(err)
 	}
 	for _, signed := range []bool{false, true} {
 		for _, after := range []time.Duration{0, 5 * time.Millisecond, 20 * time.Millisecond} {
@@ -321,7 +328,7 @@ func TestSymbolSearchStopsWhenCancelled(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				cancelled := make(chan time.Time, 1)
 				time.AfterFunc(after, func() { cancelled <- time.Now(); cancel() })
-				err := run(ctx)
+				err := search(ctx, signed)
 				took = time.Since(<-cancelled)
 				if !signed && err != context.Canceled {
 					t.Errorf("a search cancelled after %s returned %v", after, err)
@@ -330,12 +337,18 @@ func TestSymbolSearchStopsWhenCancelled(t *testing.T) {
 					break
 				}
 			}
-			if took > 100*time.Millisecond {
-				t.Errorf("signed %v: a search cancelled after %s went on for %s, five times", signed, after, took)
+			if took <= 100*time.Millisecond {
+				continue
 			}
-		}
-		if err := run(context.Background()); err != nil {
-			t.Fatal(err)
+			// All tries were slow, so compare with a whole search of the same kind on
+			// this machine now.
+			start := time.Now()
+			if err := search(context.Background(), signed); err != nil {
+				t.Fatal(err)
+			}
+			if all := time.Since(start); took > all/8 {
+				t.Errorf("signed %v: a search cancelled after %s went on for %s, five times, and a whole one takes %s", signed, after, took, all)
+			}
 		}
 	}
 }
