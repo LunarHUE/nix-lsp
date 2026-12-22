@@ -44,6 +44,8 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ### Changed (2026-12-22)
 
+- **The VS Code extension is now `LunarHUE.nixls`**, with an icon and a new README. It
+  was `nix-lsp.nixls-dev-client`; remove that one before you install this one.
 - **Much less memory.** Files you don't have open no longer keep their syntax tree.
   Indexing home-manager peaks at about 21 MB instead of 463 MB, and rust-overlay at
   17 MB instead of 1,288 MB, with the same diagnostics. Both also use about a

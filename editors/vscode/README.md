@@ -1,49 +1,50 @@
-# nixls dev client
+# nixls: Nix language server
 
-A minimal VS Code extension used to exercise the `nixls` Nix language server
-during development. It launches the server over stdio and wires up diagnostics
-for `.nix` files, and bundles a TextMate grammar so `.nix` files get syntax
-highlighting. It intentionally does nothing else.
+Editor support for Nix, NixOS, home-manager and flakes. The server is included, so
+there is nothing else to install.
 
-The grammar (`syntaxes/nix.tmLanguage.json`) and `language-configuration.json`
-are vendored from [nix-community/vscode-nix-ide](https://github.com/nix-community/vscode-nix-ide)
-(MIT, see `syntaxes/LICENSE.vscode-nix-ide`).
+## What it does
 
-## Build
+- **Checks** the whole workspace: unused and duplicate names, missing files, misspelled
+  options and packages, wrong option types, and common mistakes in modules and flakes.
+- **Completion** for options, packages, builtins, names in scope and file paths.
+- **Hover** with the documentation of NixOS options and builtins, package versions, and
+  the locked revision of flake inputs.
+- **Go to definition**, references and symbol search across files.
+- **Rename** for variables and arguments, including the callers of a file.
+- **Quick fixes** that remove unused code, add a missing argument, update a hash or add
+  a `follows` line.
+- **Formatting** with your installed nixfmt, alejandra or nixpkgs-fmt.
+- **Highlighting** for Nix and the shell code inside it.
 
-```sh
-cd editors/vscode
-npm install
-npm run compile
-```
+It checks files for the Nix you use: Nix 2.3 to 2.36, Lix 2.91 to 2.96 or Determinate
+Nix 3. Nix itself is needed only to update inputs and hashes.
 
-`npm run compile` runs `tsc` and emits JavaScript into `out/`.
+## Supported systems
 
-## Run (Extension Development Host)
+Linux and Windows on x64, Linux on ARM64, and Macs with Apple silicon.
 
-1. Build the server from the repo root: `go build -o nixls ./cmd/nixls`.
-2. Open the `editors/vscode/` folder in VS Code.
-3. Press `F5` (Run and Debug -> "Run Extension") to launch an Extension
-   Development Host window.
-4. In that new window, set `nixls.serverPath` (Settings -> search "nixls") to
-   the absolute path of your built `nixls` binary, e.g. `/workspace/nixls`.
-   Leave it as `nixls` if the binary is already on your `PATH`.
-5. Open a folder containing `.nix` files. The server publishes diagnostics on
-   `initialize` for git-tracked `.nix` files, and on open/change for the file
-   you are editing.
+## Settings
 
-## Configuration
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `nixls.serverPath` | `nixls` | Another server to run instead of the included one. |
+| `nixls.nixVersion` | `auto` | The Nix version to check for, such as `2.18` or `lix-2.91`. |
+| `nixls.formatter` | | The formatter to run, with its arguments. |
+| `nixls.optionsPath` | | A local `options.json`, or `off`. |
+| `nixls.packagesPath` | | A local `packages.json`, or `off`. |
 
-| Setting             | Default | Description                                              |
-| ------------------- | ------- | -------------------------------------------------------- |
-| `nixls.serverPath`  | `nixls` | Path to the `nixls` binary (absolute path recommended).  |
+## Network and privacy
 
-## Package (optional)
+nixls sends nothing about your code. To know the options and packages of your locked
+nixpkgs channel, it downloads their lists from `channels.nixos.org` and keeps them in
+your cache directory. Set `nixls.optionsPath` and `nixls.packagesPath` to `off` to stop
+that. Nix runs on your files only when you click an update button.
 
-```sh
-npm install -g @vscode/vsce
-vsce package
-```
+## Credits
 
-This produces a `.vsix` you can install via
-`code --install-extension nixls-dev-client-0.0.1.vsix`.
+The grammar and language configuration come from
+[vscode-nix-ide](https://github.com/nix-community/vscode-nix-ide) (MIT). The file icon is
+the NixOS logo by the NixOS Foundation (CC BY 4.0).
+
+[Source and issues](https://github.com/LunarHUE/nix-lsp)

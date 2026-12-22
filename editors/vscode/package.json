@@ -1,17 +1,30 @@
 {
-  "name": "nixls-dev-client",
-  "displayName": "nixls dev client",
-  "description": "Minimal development VS Code client for the nixls Nix language server.",
+  "name": "nixls",
+  "displayName": "nixls: Nix language server",
+  "description": "Completion, checks, quick fixes, rename and hover for Nix, NixOS and flakes. The server is included.",
   "version": "0.0.1",
-  "publisher": "nix-lsp",
-  "private": true,
+  "publisher": "LunarHUE",
+  "icon": "icons/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LunarHUE/nix-lsp.git",
+    "directory": "editors/vscode"
+  },
+  "keywords": [
+    "nix",
+    "nixos",
+    "flake",
+    "home-manager",
+    "language server"
+  ],
   "license": "MIT",
   "engines": {
     "vscode": "^1.82.0"
   },
   "categories": [
     "Programming Languages",
-    "Linters"
+    "Linters",
+    "Formatters"
   ],
   "main": "./out/extension.js",
   "activationEvents": [

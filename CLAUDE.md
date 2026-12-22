@@ -2,7 +2,7 @@
 
 `nixls` is a Go language server for Nix (whole-workspace analysis, flake-aware
 diagnostics, editor features over LSP/JSON-RPC on stdio). The server lives under
-`cmd/nixls` + `internal/`; the VS Code dev client is under `editors/vscode`. The
+`cmd/nixls` + `internal/`; the VS Code extension is under `editors/vscode`. The
 whole thing builds via a Nix flake (`flake.nix`).
 
 ## Environment
