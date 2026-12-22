@@ -115,7 +115,7 @@ func newRig(t *testing.T, root string) *rig {
 	})
 	r.session = NewSession(func(ctx context.Context, snap *Snapshot, path string) (Result, error) {
 		r.hook("claimed", path)
-		result, err := desired(ctx, hookedKeeper{r.keeper, r}, snap, path)
+		result, err := desired(ctx, hookedKeeper{r.keeper, r}, nil, snap, path)
 		r.hook("computed", path)
 		return result, err
 	}, func(ctx context.Context, params publishDiagnosticsParams) {
@@ -693,7 +693,7 @@ func TestCancelledComputeIsAnError(t *testing.T) {
 		snap.Options = opts
 		ctx, cancel := context.WithCancel(t.Context())
 		r.hook = func(string, string) { cancel() } // the last point desired hands out
-		result, err := desired(ctx, hookedKeeper{r.keeper, r}, &snap, r.path("a.nix"))
+		result, err := desired(ctx, hookedKeeper{r.keeper, r}, nil, &snap, r.path("a.nix"))
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("desired() = %v, %v, want context.Canceled", result, err)
 		}

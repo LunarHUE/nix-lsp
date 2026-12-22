@@ -187,7 +187,7 @@ func corpusDiagnostics(disk *project.Keeper, snap *Snapshot, path string) (publi
 			published = []syntax.Diagnostic{{Code: "panic", Message: fmt.Sprint(r)}}
 		}
 	}()
-	result, err := desired(context.Background(), disk, snap, path)
+	result, err := desired(context.Background(), disk, nil, snap, path)
 	if err != nil {
 		return []syntax.Diagnostic{{Code: "publish-failed", Message: err.Error()}}
 	}

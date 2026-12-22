@@ -94,8 +94,9 @@ they are for that worktree.
 nixls sends nothing about your code. To know the options and packages of your locked
 nixpkgs channel, it downloads their lists from `channels.nixos.org` and keeps them in
 your cache directory. Set `nixls.optionsPath` and `nixls.packagesPath` to `off` to stop
-that. Nix runs on your files only when you click an update button, or after
-you turn on evaluation.
+that. For a faster start it also keeps some facts about each file without warnings there:
+a hash of its content, the paths it names, and an index of its names. Nix runs on your
+files only when you click an update button, or after you turn on evaluation.
 
 ## Credits
 

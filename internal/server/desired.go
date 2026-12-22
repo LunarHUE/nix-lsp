@@ -63,8 +63,9 @@ type Result struct {
 
 // desired returns what the client should see for path: the diagnostics of the
 // buffer if it is open, of the file on disk if it belongs to the workspace, and
-// otherwise none. Cancellation is always an error, never a partial result.
-func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Result, error) {
+// otherwise none. Cancellation is always an error, never a partial result. known may be
+// nil.
+func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot, path string) (Result, error) {
 	result := address(snap, path)
 	doc := snap.Open[path]
 	// Opening and closing both run desired, so this keeps up with the editor. It
@@ -93,6 +94,19 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		return result, nil
 	}
 
+	nixpkgs := snap.flakeOf(path)
+	var key string // of the entry in known, if this file can have one
+	if doc == nil && (snap.Eval == nil || snap.Eval.path != path) {
+		key = known.key(snap, nixpkgs, file.Content())
+	}
+	if saved, ok := known.find(key, nixpkgs); ok && noneAbroad(disk, path, saved) {
+		if result.stamp != 0 {
+			result.names = saved.names
+		}
+		result.UsesPackages = saved.usesPackages
+		return result, ctx.Err()
+	}
+
 	tree, err := file.Tree(ctx)
 	if err != nil {
 		return Result{}, err
@@ -113,15 +127,13 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		state = &project.State{}
 	}
 
-	nixpkgs := snap.flakeOf(path)
-
 	var diagnostics []syntax.Diagnostic
 	if tree.Root().HasError() {
-		result.stamp = 0 // only the tree can tell its symbols
+		result.stamp, key = 0, "" // only the tree can tell its symbols
 		if diagnostics, err = syntaxDiagnostics(ctx, tree, nixpkgs.Options); err != nil {
 			return Result{}, err
 		}
-	} else if result.stamp != 0 {
+	} else if result.stamp != 0 || key != "" {
 		result.names = symbols.Sign(bindings, file.Content())
 	}
 	diagnostics = append(diagnostics, static.ImportDiagnostics(state, tree, found)...)
@@ -129,6 +141,7 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 	diagnostics = append(diagnostics, static.BindingDiagnostics(bindings, tree)...)
 	diagnostics = append(diagnostics, static.DialectDiagnostics(bindings, tree)...)
 	if state.OwnsLock(path) {
+		key = "" // see noneAbroad
 		model, err := file.FlakeModel(ctx)
 		if err != nil {
 			return Result{}, err
@@ -159,7 +172,30 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 	}
 	rules := ignore.Parse(tree)
 	result.Diagnostics = rules.Filter(append(diagnostics, rules.Unknown(codes.All())...))
+	if len(result.Diagnostics) == 0 && ctx.Err() == nil {
+		known.put(key, savedFile{refs: literalsOf(refs), files: literalsOf(files), names: result.names, usesPackages: result.UsesPackages}, nixpkgs)
+	}
 	return result, ctx.Err()
+}
+
+// noneAbroad reports whether the file at path, which has nothing to report by itself, has
+// nothing to report about other files either. It may say no for one that has nothing.
+func noneAbroad(disk keeper, path string, saved savedFile) bool {
+	found := disk.Track(path, slices.Concat(refsOf(saved.refs), refsOf(saved.files)))
+	state := disk.State()
+	if state == nil {
+		state = &project.State{}
+	}
+	if state.OwnsLock(path) {
+		return false // its diagnostics follow from the lock too
+	}
+	for i, target := range found {
+		if i < len(saved.refs) && (target.Exists == imports.Missing || static.ShouldWarnUntracked(state, target)) ||
+			i >= len(saved.refs) && static.ShouldWarnUntrackedFile(state, target) {
+			return false
+		}
+	}
+	return true
 }
 
 // syntaxDiagnostics returns the syntax errors of a broken tree, with the names of

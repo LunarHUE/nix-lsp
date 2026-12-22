@@ -100,6 +100,27 @@ func Sign(file *scopes.File, src []byte) Signature {
 	return s
 }
 
+// Append appends s to data, for ReadSignature.
+func (s Signature) Append(data []byte) []byte {
+	data = binary.LittleEndian.AppendUint64(data, s.common)
+	data = binary.LittleEndian.AppendUint64(data, s.words.common)
+	data = binary.LittleEndian.AppendUint16(data, uint16(len(s.bits)))
+	return append(append(data, s.bits...), s.words.bits...)
+}
+
+// ReadSignature returns the Signature that Append wrote as data. It keeps data.
+func ReadSignature(data []byte) (s Signature, ok bool) {
+	const fixed = 8 + 8 + 2
+	if len(data) < fixed {
+		return s, false
+	}
+	split := fixed + int(binary.LittleEndian.Uint16(data[16:]))
+	if len(data) < split || len(data)-split > maxBits {
+		return s, false
+	}
+	return Signature{binary.LittleEndian.Uint64(data), data[fixed:split], Words{binary.LittleEndian.Uint64(data[8:]), data[split:]}}, true
+}
+
 // rank returns the best rank that a name of the file can have.
 func (s Signature) rank(q *Query) int {
 	for rank := range NoMatch {

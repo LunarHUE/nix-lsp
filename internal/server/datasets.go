@@ -64,6 +64,7 @@ func (h *Handler) EnableOptionsDownload() {
 		fmt.Fprintf(os.Stderr, "nixls: datasets are not cached: %v\n", err)
 	} else {
 		dir = filepath.Join(dir, "nixls")
+		h.files.dir = filepath.Join(dir, "files")
 	}
 	h.openDatasets(dataset.Channels(http.DefaultClient), dir)
 }
@@ -149,6 +150,7 @@ func (h *Handler) loadEarly(start string) {
 	if err != nil {
 		return
 	}
+	h.session.Go(func(context.Context) { h.files.start(root) })
 	content, _ := vfs.ReadRegular(filepath.Join(root, "flake.lock"))
 	h.session.Update(func(next *Snapshot) []string {
 		next.Root = root
@@ -183,7 +185,7 @@ func (h *Handler) datasetsChanged() {
 func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Result, error) {
 	closed := snap.Open[path] == nil
 	h.refreshFlakeFeatures(ctx, snap, path)
-	result, err := desired(ctx, h.keeper, snap, path)
+	result, err := desired(ctx, h.keeper, &h.files, snap, path)
 	if err != nil {
 		return result, err
 	}

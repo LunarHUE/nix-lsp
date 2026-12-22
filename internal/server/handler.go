@@ -64,6 +64,7 @@ type Handler struct {
 	eval        evalState
 	symbols     symbolSearch
 	own         ownOptions
+	files       fileCache
 	nix         nixState // runs the Nix commands the user clicks (see nixrun.go)
 
 	// storePath says where Nix keeps a source. Tests point it at a directory.
@@ -146,6 +147,7 @@ func (h *Handler) Close() {
 
 // diskChanged brings a Keeper change into the session.
 func (h *Handler) diskChanged(change project.Change) {
+	h.files.start(change.State.Root)
 	h.settleDialect(change.State)
 	nested := false
 	h.session.Update(func(next *Snapshot) []string {
@@ -361,6 +363,7 @@ func (h *Handler) index(ctx context.Context, wanted bool) {
 	state := h.keeper.State()
 	if state == nil {
 		h.selectChannels(nil)
+		h.files.finish()
 		end("Indexing failed")
 		return
 	}
@@ -383,6 +386,7 @@ func (h *Handler) index(ctx context.Context, wanted bool) {
 			// The pass leaves a heap of garbage that an idle server would keep.
 			h.keeper.Compact()
 			h.symbols.names.Compact(state.Files)
+			h.files.finish()
 			freeMemory()
 			return
 		}

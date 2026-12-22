@@ -46,6 +46,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **References, renames and jumps in large workspaces read fewer files.** nixls remembers
   which names each file mentions, and skips the files that cannot hold a use. In nixpkgs
   it used to read all 46,000 files for each request.
+- **A restart is faster.** nixls keeps the results of files without warnings in your cache
+  directory and does not check them again while they are the same. home-manager, with
+  4,000 files, is ready in 0.25 seconds instead of 1.
 - **Errors in small files show sooner.** nixls waited 150 ms after each edit. Now it waits
   three times as long as the last check of the file took, at least 10 ms and at most 150 ms.
 - **Moving the cursor in a large file costs less.** Code actions, hovers and jumps no
