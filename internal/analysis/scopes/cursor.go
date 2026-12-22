@@ -49,6 +49,15 @@ type frame struct {
 	// an interpolation.
 	text    int
 	literal bool
+
+	// The fields below serve completion only. See completionframe.go.
+	module moduleState
+	// taken holds the attribute paths this set or let already defines.
+	taken [][]string
+	// from is set when the current inherit names a source, as in `inherit (x) a`.
+	from bool
+	// rec is set for `rec { ... }`, whose names are visible inside it.
+	rec bool
 }
 
 // naming reports whether an attribute name is expected.
@@ -87,6 +96,8 @@ type cursor struct {
 	tokens    []syntax.Token
 	inComment bool
 	frame     *frame
+	// stack holds every open frame, outermost first. frame is its last.
+	stack []*frame
 }
 
 func (c *cursor) inString() bool { return c.frame.kind == frameString }
@@ -103,10 +114,11 @@ func (c *cursor) text(i int) string {
 // scanCursor reads prefix and describes its end.
 func scanCursor(prefix []byte) cursor {
 	c := cursor{src: prefix}
-	stack := []*frame{{kind: frameRoot, pathOK: true}}
+	stack := []*frame{{kind: frameRoot, pathOK: true, module: moduleState{ok: true}}}
 	push := func(kind frameKind) *frame {
 		path, ok := stack[len(stack)-1].valuePath()
 		f := &frame{kind: kind, path: path, pathOK: ok, attrOK: true, direct: true}
+		f.module = stack[len(stack)-1].openModule(kind)
 		stack = append(stack, f)
 		return f
 	}
@@ -154,6 +166,9 @@ func scanCursor(prefix []byte) cursor {
 		case syntax.TokenStringOpen:
 			direct := top.direct
 			f := push(frameString)
+			if !afterDot {
+				top.module.operand()
+			}
 			f.text, f.literal, f.direct = tok.End, text == `"`, direct
 
 		case syntax.TokenStringText:
@@ -167,6 +182,9 @@ func scanCursor(prefix []byte) cursor {
 				name(literal, plain)
 			} else {
 				top.direct = false
+				if top.inherit && plain {
+					top.taken = append(top.taken, []string{literal})
+				}
 			}
 
 		case syntax.TokenInterpOpen:
@@ -184,39 +202,52 @@ func scanCursor(prefix []byte) cursor {
 			if top.naming() {
 				switch {
 				case text == "inherit":
-					top.inherit = true
+					top.inherit, top.from = true, false
 				case text == "in" && top.kind == frameLet && !afterDot:
 					top.kind, top.direct = frameBody, true
+					top.module.skip = 0
 				default:
 					name(text, true)
 				}
 				continue
 			}
+			if top.inherit {
+				top.taken = append(top.taken, []string{text})
+			}
 			switch text {
 			case "rec":
 			case "let":
 				push(frameLet)
+				top.module.operand()
 			case "in":
 				if i := find(frameLet); i > 0 {
 					stack = stack[:i+1]
 					stack[i].nextBinding()
 					stack[i].kind, stack[i].direct, stack[i].pending = frameBody, true, 0
+					stack[i].module.skip = 0
 				}
 			case "with", "assert":
 				top.pending++
 				top.direct = false
+				top.module.head()
 			default:
 				top.direct = false
+				top.module.name(text, afterDot, len(c.tokens) > 1 && c.text(len(c.tokens)-2) == "or")
 			}
 
 		case syntax.TokenPunct:
 			switch text {
 			case "{":
-				push(frameSet)
+				f := push(frameSet)
+				f.rec = len(c.tokens) > 1 && c.text(len(c.tokens)-2) == "rec"
+				top.module.operand()
 			case "(":
+				top.from = top.from || top.inherit && c.text(len(c.tokens)-2) == "inherit"
 				push(frameParen)
+				top.module.operand()
 			case "[":
 				push(frameList)
+				top.module.operand()
 			case "}":
 				pop(frameSet)
 			case ")":
@@ -230,12 +261,14 @@ func scanCursor(prefix []byte) cursor {
 				}
 				if top.pending > 0 {
 					top.pending--
+					top.module.headDone(top.pending)
 				} else if top.kind == frameSet || top.kind == frameLet {
 					top.nextBinding()
 				}
 			case "=":
 				if top.kind != frameSet && top.kind != frameLet {
 					top.direct = false
+					top.module.skip = -1
 					continue
 				}
 				if !top.naming() {
@@ -246,6 +279,10 @@ func scanCursor(prefix []byte) cursor {
 					top.attr, top.attrOK = c.chain(len(c.tokens) - 2)
 				}
 				top.inValue, top.direct = true, true
+				top.module.bind(top.kind == frameSet)
+				if top.attrOK {
+					top.taken = append(top.taken, top.attr)
+				}
 			case ",":
 				if top.kind == frameSet {
 					top.nextBinding()
@@ -255,17 +292,24 @@ func scanCursor(prefix []byte) cursor {
 					top.inValue = true // a formal's default
 				}
 				top.direct = false
+				top.module.skip = -1
+			case ".":
+				if !top.naming() {
+					top.direct = false
+				}
 			default:
 				if !top.naming() {
 					top.direct = false
+					top.module.operator(text, top.kind)
 				}
 			}
 
 		default:
 			top.direct = false
+			top.module.operand()
 		}
 	}
-	c.frame = stack[len(stack)-1]
+	c.stack, c.frame = stack, stack[len(stack)-1]
 	return c
 }
 

@@ -7,6 +7,10 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ### Added (2026-12-22)
 
+- **Completion in more places.** Option names inside nested sets, on a blank line or
+  after a letter, without the ones you already set. Names in `inherit`, from the scope
+  around it or from `pkgs`, `builtins`, `config` and sets in the file. Files and
+  directories in `./` and `../` paths.
 - **Nix versions.** The server checks files for the Nix you use: Nix 2.3 to 2.36,
   Lix 2.91 to 2.96 or Determinate Nix 3. It asks the `nix` on `PATH`, or takes the
   new `nixls.nixVersion` setting, which applies without a restart. A builtin or

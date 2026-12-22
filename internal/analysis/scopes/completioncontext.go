@@ -1,6 +1,7 @@
 package scopes
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,6 +33,15 @@ const (
 	ValueString
 	// BuiltinAttr completes an attribute of `builtins`.
 	BuiltinAttr
+	// ScopeName completes a name of the enclosing scope in `inherit name;`. The
+	// names are in Bindings.
+	ScopeName
+	// SetName completes an attribute of a set written in this file, in
+	// `inherit (set) name;`. The names are in Names.
+	SetName
+	// PathEntry completes a file or directory name in a path literal. Prefix holds
+	// one element, the directory as typed, such as "./modules/".
+	PathEntry
 )
 
 // String returns a stable label for a completion kind, used in tests.
@@ -49,6 +59,12 @@ func (k CompletionKind) String() string {
 		return "ValueString"
 	case BuiltinAttr:
 		return "BuiltinAttr"
+	case ScopeName:
+		return "ScopeName"
+	case SetName:
+		return "SetName"
+	case PathEntry:
+		return "PathEntry"
 	default:
 		return "None"
 	}
@@ -68,6 +84,15 @@ type CompletionContext struct {
 	// Replace is the range the completion item should replace: the partial
 	// segment, or a zero-width range at the cursor when Partial is "".
 	Replace syntax.Range
+	// NeedsModule is set for an OptionPath where nothing but the enclosing sets
+	// suggests an option. It applies only when the file is a module, which
+	// CompletionTrees helps to decide.
+	NeedsModule bool
+	// Taken holds the names that the set already defines at this path.
+	Taken map[string]bool
+	// Bindings and Names are the candidates of a ScopeName and a SetName.
+	Bindings []*Binding
+	Names    []string
 }
 
 // CompletionContextAt classifies the completion applicable at pos in a
@@ -86,18 +111,31 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 		return valueStringContext(tree, content, off, c.frame)
 	}
 
+	if start, ok := pathStart(content[:off]); ok {
+		return pathContext(tree, content, start, off)
+	}
+
 	start, end := wordAt(content, off)
 	partial := string(content[start:off])
 	replace := syntax.Range{Start: tree.PositionAt(start), End: tree.PositionAt(end)}
 	c := scanCursor(content[:start])
 	switch {
+	case c.frame.inherit:
+		return inheritContext(file, tree, content, start, end, partial, replace, &c)
+
 	case c.after("."):
 		if c.frame.naming() {
 			path, ok := c.frame.fullPath()
+			if m := c.frame.module; m.ok {
+				path = append(slices.Clip(m.path), c.frame.attr...)
+			}
 			if !ok || len(c.frame.attr) == 0 || c.frame.kind == frameLet {
 				return CompletionContext{}, false
 			}
-			return optionContext(path, partial, replace)
+			cctx, ok := optionContext(path, partial, replace)
+			after, _ := namesAfter(content[end:], false)
+			cctx.Taken = takenBelow(c.frame.attr, c.frame.taken, after)
+			return cctx, ok
 		}
 		chain, ok := c.chain(len(c.tokens) - 2)
 		if !ok {
@@ -105,12 +143,197 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 		}
 		return classifyBase(chain[0], chain[1:], partial, replace)
 
-	case partial == "" && c.after("{") && c.frame.kind == frameSet:
-		// An empty set that is the value of an option offers the option's children.
-		cctx, _ := optionContext(c.frame.path, "", replace)
-		return cctx, c.frame.pathOK && len(cctx.Prefix) > 0
+	case c.frame.kind == frameSet && c.frame.naming() && (c.after("{") || c.after(";")):
+		return attrNameContext(content[end:], partial, replace, c.frame)
 	}
 	return bareCompletion(file, tree, pos, partial, replace)
+}
+
+// attrNameContext classifies the start of a binding in the set f, where only a new
+// attribute name can go. after is the text right of the word.
+func attrNameContext(after []byte, partial string, replace syntax.Range, f *frame) (CompletionContext, bool) {
+	names, formals := namesAfter(after, false)
+	if formals || !f.module.ok {
+		return CompletionContext{}, false
+	}
+	cctx, _ := optionContext(f.module.path, partial, replace)
+	cctx.NeedsModule = true
+	cctx.Taken = takenBelow(nil, f.taken, names)
+	// The top level has too many groups to list before anything is typed.
+	return cctx, len(cctx.Prefix) > 0 || partial != ""
+}
+
+// inheritContext classifies a name in `inherit a b;` or `inherit (source) a b;`.
+// A name listed or defined elsewhere in the same set cannot be inherited too.
+func inheritContext(file *File, tree *syntax.Tree, content []byte, start, end int, partial string, replace syntax.Range, c *cursor) (CompletionContext, bool) {
+	if c.after(".") || file == nil {
+		return CompletionContext{}, false
+	}
+	after, _ := namesAfter(content[end:], true)
+	cctx := CompletionContext{
+		Partial: partial,
+		Replace: replace,
+		Taken:   takenBelow(nil, c.frame.taken, after),
+	}
+
+	// The statement needs a name and a ';' to parse. Both only join the text the
+	// analysis reads, and nothing left of the word moves.
+	if tree.Root().HasError() {
+		text := string(content[start:end])
+		if text == "" {
+			text = "x"
+		}
+		if next := syntax.Lex(content[end:]); len(next) == 0 || content[end+next[0].Start] != ';' {
+			text += ";"
+		}
+		best, fewest := tree, tree.ErrorCount()
+		for candidate := range completionTrees(tree, content, start, end, text) {
+			if n := candidate.ErrorCount(); n < fewest {
+				best, fewest = candidate, n
+			}
+			if fewest == 0 {
+				break
+			}
+		}
+		if best != tree {
+			file = AnalyzeIn(file.Dialect, best)
+			tree = best
+		}
+	}
+
+	if !c.frame.from {
+		cctx.Kind = ScopeName
+		cctx.Bindings = inheritable(file, tree.PositionAt(start), c.frame)
+		return cctx, true
+	}
+	return sourceContext(cctx, file.Origin(inheritSource(tree, start)))
+}
+
+// sourceContext completes the attributes of o, the source of an inherit. A source
+// this package does not know, such as `lib`, offers nothing. Library functions
+// belong here once an Origin can name them.
+func sourceContext(cctx CompletionContext, o Origin) (CompletionContext, bool) {
+	cctx.Prefix = o.Rest
+	switch {
+	case o.Kind == OriginPackages:
+		cctx.Kind = PkgAttr
+	case o.Kind == OriginConfig:
+		cctx.Kind = OptionPath
+	case o.Kind == OriginGlobal && o.Name == "builtins":
+		cctx.Kind = BuiltinAttr
+	case isSet(o):
+		cctx.Kind = SetName
+		cctx.Names = o.names()
+	default:
+		return CompletionContext{}, false
+	}
+	return cctx, true
+}
+
+// names lists the attributes of a set in source order, without duplicates.
+func (o Origin) names() []string {
+	var names []string
+	seen := map[string]bool{}
+	add := func(segments []syntax.Node, i int) {
+		if i >= len(segments) {
+			return
+		}
+		if name, ok := syntax.StaticName(segments[i]); ok && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	for _, entry := range o.set {
+		if entry.node.Kind() == "binding" {
+			add(entry.node.ChildByFieldName("attrpath").NamedChildren(), entry.depth)
+			continue
+		}
+		attrs := entry.node.ChildByFieldName("attrs").NamedChildren()
+		for i := range attrs {
+			add(attrs, i)
+		}
+	}
+	return names
+}
+
+// inheritSource returns the source expression of the innermost `inherit (source)`
+// around offset.
+func inheritSource(tree *syntax.Tree, offset int) syntax.Node {
+	var source syntax.Node
+	for node := tree.Root(); ; {
+		if node.Kind() == "inherit_from" {
+			source = node.ChildByFieldName("expression")
+		}
+		touching := node.ChildrenTouching(offset)
+		if len(touching) == 0 {
+			return source
+		}
+		node = touching[len(touching)-1]
+	}
+}
+
+// inheritable returns the bindings that `inherit name;` in f can name. The names of
+// a let or `rec` set are visible inside it, but an inherit reads the scope around.
+func inheritable(file *File, pos syntax.Position, f *frame) []*Binding {
+	scopes := visibleScopes(file, pos)
+	if f.kind == frameLet || f.rec {
+		i := slices.IndexFunc(scopes, func(s *Scope) bool { return s.Kind == ScopeLet || s.Kind == ScopeRecAttrs })
+		if i >= 0 {
+			scopes = slices.Delete(scopes, i, i+1)
+		}
+	}
+	return bindingsOf(scopes)
+}
+
+// pathStart returns where the relative path that ends at the end of prefix starts.
+func pathStart(prefix []byte) (int, bool) {
+	start := len(prefix)
+	for start > 0 && (isPathByte(prefix[start-1]) || prefix[start-1] == '/') {
+		start--
+	}
+	text := string(prefix[start:])
+	if !strings.HasPrefix(text, "./") && !strings.HasPrefix(text, "../") {
+		return 0, false
+	}
+	// `./` alone is not a path yet. With one more character the lexer tells a path
+	// from the end of a URI or of an interpolated path.
+	tokens := syntax.Lex(append(slices.Clip(prefix), 'a'))
+	last := tokens[len(tokens)-1]
+	return start, last.Kind == syntax.TokenPath && last.Start == start
+}
+
+// pathContext classifies a cursor at off in the relative path starting at start.
+func pathContext(tree *syntax.Tree, content []byte, start, off int) (CompletionContext, bool) {
+	c := scanCursor(content[:start])
+	if c.after(".") || c.frame.naming() || c.frame.inherit {
+		return CompletionContext{}, false
+	}
+	name := start + strings.LastIndexByte(string(content[start:off]), '/') + 1
+	end := off
+	for end > name && end < len(content) && isPathByte(content[end]) {
+		end++
+	}
+	return CompletionContext{
+		Kind:    PathEntry,
+		Prefix:  []string{string(content[start:name])},
+		Partial: string(content[name:off]),
+		Replace: syntax.Range{Start: tree.PositionAt(name), End: tree.PositionAt(end)},
+	}, true
+}
+
+// IsPathName reports whether a path literal can hold name as one of its parts.
+func IsPathName(name string) bool {
+	for i := range len(name) {
+		if !isPathByte(name[i]) {
+			return false
+		}
+	}
+	return name != ""
+}
+
+// isPathByte reports whether b may appear in a path literal between slashes.
+func isPathByte(b byte) bool {
+	return isIdentContinue(b) && b != '\'' || b == '.' || b == '+'
 }
 
 // FormalNameAt returns the range a formal name completed at pos replaces. It
@@ -229,6 +452,11 @@ func bareCompletion(file *File, tree *syntax.Tree, pos syntax.Position, partial 
 // first. Builtins are excluded (they are synthesized on demand and never enter a
 // scope's binding list).
 func VisibleBindings(file *File, pos syntax.Position) []*Binding {
+	return bindingsOf(visibleScopes(file, pos))
+}
+
+// visibleScopes returns the scopes around pos, innermost first.
+func visibleScopes(file *File, pos syntax.Position) []*Scope {
 	if file == nil {
 		return nil
 	}
@@ -252,7 +480,10 @@ func VisibleBindings(file *File, pos syntax.Position) []*Binding {
 		}
 		return positionLess(a.End, b.End)
 	})
+	return scopes
+}
 
+func bindingsOf(scopes []*Scope) []*Binding {
 	var bindings []*Binding
 	for _, s := range scopes {
 		bindings = append(bindings, s.Bindings...)

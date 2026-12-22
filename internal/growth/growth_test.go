@@ -45,26 +45,30 @@ func lines(n int, format string) string {
 
 // shapes generates sources whose length is proportional to n.
 var shapes = map[string]func(n int) string{
-	"flat":        func(n int) string { return "{\n" + lines(n, "  a# = #;\n") + "}\n" },
-	"nested":      func(n int) string { return "{\n" + lines(n, "  g# = { x = { y = 1; }; };\n") + "}\n" },
-	"list":        func(n int) string { return "{ imports = [\n" + lines(n, "  ./x.nix\n") + "]; }\n" },
-	"comments":    func(n int) string { return "{\n" + lines(n, "  /* hello */\n") + "}\n" },
-	"one-line":    func(n int) string { return "{ " + lines(n, "a# = \"é\"; ") + "}\n" },
-	"string":      func(n int) string { return "{ a = ''\n" + lines(n, "  echo ${x}\n") + "''; }\n" },
-	"attrpath":    func(n int) string { return "{ a" + lines(n, ".b") + " = 1; }\n" },
-	"formals":     func(n int) string { return "{ " + lines(n, "a#, ") + "... }: a1\n" },
-	"inherit":     func(n int) string { return "let x = 1; in { inherit " + lines(n, "a# ") + "; }\n" },
-	"let-used":    func(n int) string { return "let\n" + lines(n, "  a# = 1; b# = a#;\n") + "in b1\n" },
-	"let-unused":  func(n int) string { return "let\n" + lines(n, "  a# = 1;\n") + "in 1\n" },
-	"deep-attrs":  func(n int) string { return lines(n/4, "{a=") + "1" + lines(n/4, ";}") },
-	"deep-parens": func(n int) string { return lines(n/4, "(") + "a" + lines(n/4, ")") },
-	"deep-let":    func(n int) string { return "let " + lines(n/4, "a# = q; in let\n") + "a = q; in q" },
-	"deep-concat": func(n int) string { return "[]" + lines(n/4, "\n++ [ ./x.nix ]") },
-	"deep-apply":  func(n int) string { return "f" + lines(n/4, " 1") },
-	"unclosed":    func(n int) string { return "{ config, ... }: {\n" + lines(n, "  a# = #;\n") },
-	"deep-open":   func(n int) string { return lines(n, "{a=") },
-	"wide-error":  func(n int) string { return "{ a =\n" + lines(n, " ) ;\n") + "}\n" },
-	"bad-equals":  func(n int) string { return "{\n" + lines(n, "  x = = 1;\n") + "}\n" },
+	"flat":         func(n int) string { return "{\n" + lines(n, "  a# = #;\n") + "}\n" },
+	"nested":       func(n int) string { return "{\n" + lines(n, "  g# = { x = { y = 1; }; };\n") + "}\n" },
+	"list":         func(n int) string { return "{ imports = [\n" + lines(n, "  ./x.nix\n") + "]; }\n" },
+	"comments":     func(n int) string { return "{\n" + lines(n, "  /* hello */\n") + "}\n" },
+	"one-line":     func(n int) string { return "{ " + lines(n, "a# = \"é\"; ") + "}\n" },
+	"string":       func(n int) string { return "{ a = ''\n" + lines(n, "  echo ${x}\n") + "''; }\n" },
+	"attrpath":     func(n int) string { return "{ a" + lines(n, ".b") + " = 1; }\n" },
+	"formals":      func(n int) string { return "{ " + lines(n, "a#, ") + "... }: a1\n" },
+	"inherit":      func(n int) string { return "let x = 1; in { inherit " + lines(n, "a# ") + "; }\n" },
+	"let-used":     func(n int) string { return "let\n" + lines(n, "  a# = 1; b# = a#;\n") + "in b1\n" },
+	"let-unused":   func(n int) string { return "let\n" + lines(n, "  a# = 1;\n") + "in 1\n" },
+	"deep-attrs":   func(n int) string { return lines(n/4, "{a=") + "1" + lines(n/4, ";}") },
+	"deep-parens":  func(n int) string { return lines(n/4, "(") + "a" + lines(n/4, ")") },
+	"deep-let":     func(n int) string { return "let " + lines(n/4, "a# = q; in let\n") + "a = q; in q" },
+	"deep-concat":  func(n int) string { return "[]" + lines(n/4, "\n++ [ ./x.nix ]") },
+	"deep-apply":   func(n int) string { return "f" + lines(n/4, " 1") },
+	"unclosed":     func(n int) string { return "{ config, ... }: {\n" + lines(n, "  a# = #;\n") },
+	"deep-open":    func(n int) string { return lines(n, "{a=") },
+	"wide-error":   func(n int) string { return "{ a =\n" + lines(n, " ) ;\n") + "}\n" },
+	"bad-equals":   func(n int) string { return "{\n" + lines(n, "  x = = 1;\n") + "}\n" },
+	"inherit-from": func(n int) string { return "let cfg = config.a; in {\n" + lines(n, "  inherit (cfg) a#;\n") + "}\n" },
+	"open-inherit": func(n int) string {
+		return "let cfg = config.a; in {\n" + lines(n/2, "  inherit (cfg) a#;\n") + "  inherit (cfg)\n" + lines(n/2, "  b# = { c = 1; };\n")
+	},
 	"no-semicolon": func(n int) string {
 		return "{ config, ... }: {\n" + lines(n/10, "  services.openssh.a# = 1\n"+strings.Repeat("  b# = 1;\n", 9)) + "}\n"
 	},
@@ -151,9 +155,14 @@ var stages = map[string]func(in *input){
 	"enrichment": func(in *input) {
 		datadiag.EnrichSyntaxDiagnostics(in.tree, scopes.SyntaxErrors(in.repair), in.options, in.syntax)
 	},
-	"option path":          func(in *input) { scopes.OptionPathAt(in.tree, in.middle) },
-	"package path":         func(in *input) { scopes.WithPkgsAttrAt(in.scopes, in.tree, in.middle) },
-	"completion context":   func(in *input) { scopes.CompletionContextAt(in.scopes, in.tree, in.middle) },
+	"option path":        func(in *input) { scopes.OptionPathAt(in.tree, in.middle) },
+	"package path":       func(in *input) { scopes.WithPkgsAttrAt(in.scopes, in.tree, in.middle) },
+	"completion context": func(in *input) { scopes.CompletionContextAt(in.scopes, in.tree, in.middle) },
+	"completion module": func(in *input) {
+		for tree := range scopes.CompletionTrees(in.tree, in.middle) {
+			datadiag.IsModule(tree, in.options)
+		}
+	},
 	"request/symbols":      request(lsp.MethodTextDocumentDocumentSymbol),
 	"request/definition":   request(lsp.MethodTextDocumentDefinition),
 	"request/hover":        request(lsp.MethodTextDocumentHover),

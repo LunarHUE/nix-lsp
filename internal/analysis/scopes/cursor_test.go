@@ -43,7 +43,7 @@ func TestCursorPath(t *testing.T) {
 		{"list element", "{ a = [ { b.| } ]; }", "OptionPath b"},
 		{"after a name without value", "{ foo\n b.| }", "OptionPath b"},
 		{"inside a binding whose neighbour lacks ;", "{ x = 1\n a = { b.| }; }", "OptionPath a.b"},
-		{"path literal", "{ x = ./foo.| }", "none"},
+		{"path literal", "{ x = ./foo.| }", "PathEntry ./"},
 		{"uri", "{ x = https://foo.|", "none"},
 		{"number", "{ x = 1.| }", "none"},
 		{"open block comment", "{ a = 1; /* networking.|", "none"},

@@ -174,9 +174,9 @@ func TestCompletionContextAt(t *testing.T) {
 		{"empty attrset bare config binding", `{ config = {  }; }`,
 			func(t *testing.T, s string) syntax.Position { return posAtEnd(t, s, "= { ", 0) },
 			false, CompletionNone, nil, "", "", false},
-		{"non-empty attrset body declines", `{ networking = { a = 1; }; }`,
+		{"non-empty attrset body", `{ networking = { a = 1; }; }`,
 			func(t *testing.T, s string) syntax.Position { return posAtEnd(t, s, "a = 1; ", 0) },
-			false, CompletionNone, nil, "", "", false},
+			true, OptionPath, []string{"networking"}, "", "", true},
 
 		// Bails.
 		{"inside comment", `# networking.foo`,

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
@@ -48,17 +49,23 @@ func (h *Handler) contextCompletion(ctx context.Context, uri string, pos syntax.
 	}
 	switch cctx.Kind {
 	case scopes.OptionPath:
-		return h.optionPathCompletion(cctx)
+		return h.optionPathCompletion(tree, pos, cctx)
 	case scopes.PkgAttr:
-		return h.pkgAttrCompletion(cctx)
+		return dropTaken(h.pkgAttrCompletion(cctx), cctx)
 	case scopes.WithPkgsName:
 		return h.withPkgsCompletion(cctx)
 	case scopes.LocalName:
-		return h.localNameCompletion(file, pos, cctx)
+		return h.localNameCompletion(scopes.VisibleBindings(file, pos), cctx)
+	case scopes.ScopeName:
+		return h.localNameCompletion(cctx.Bindings, cctx)
+	case scopes.SetName:
+		return setNameCompletion(cctx)
+	case scopes.PathEntry:
+		return pathCompletion(uri, cctx)
 	case scopes.ValueString:
 		return h.valueStringCompletion(cctx)
 	case scopes.BuiltinAttr:
-		return h.builtinCompletion(file.Dialect, cctx)
+		return dropTaken(h.builtinCompletion(file.Dialect, cctx), cctx)
 	}
 	return nil
 }
@@ -109,9 +116,11 @@ func (h *Handler) valueStringCompletion(cctx scopes.CompletionContext) *Completi
 // group, filtered by the typed fragment. A child that is itself a documented
 // option is a leaf (Field kind, its type as detail, its rendered doc as
 // markdown); an interior-only child is a group (Module kind). Leaves sort before
-// groups so a concrete option is offered ahead of a deeper path. It returns nil
-// when the options dataset is unloaded or nothing matches.
-func (h *Handler) optionPathCompletion(cctx scopes.CompletionContext) *CompletionList {
+// groups so a concrete option is offered ahead of a deeper path. An option the set
+// already defines is left out, but a group is not, since more can go below it. It
+// returns nil when the options dataset is unloaded, nothing matches, or the
+// position needs a module and the file is none.
+func (h *Handler) optionPathCompletion(tree *syntax.Tree, pos syntax.Position, cctx scopes.CompletionContext) *CompletionList {
 	data := h.options.Snapshot()
 	if data == nil {
 		return nil
@@ -119,7 +128,7 @@ func (h *Handler) optionPathCompletion(cctx scopes.CompletionContext) *Completio
 	edit := toProtocolRange(cctx.Replace)
 	items := make([]CompletionItem, 0)
 	for _, child := range data.Index.Children(cctx.Prefix) {
-		if !strings.HasPrefix(child.Name, cctx.Partial) {
+		if !strings.HasPrefix(child.Name, cctx.Partial) || child.IsOption && cctx.Taken[child.Name] {
 			continue
 		}
 		item := CompletionItem{
@@ -141,10 +150,57 @@ func (h *Handler) optionPathCompletion(cctx scopes.CompletionContext) *Completio
 		}
 		items = append(items, item)
 	}
-	if len(items) == 0 {
+	if len(items) == 0 || cctx.NeedsModule && !isModule(tree, pos, data.Index) {
 		return nil
 	}
 	return &CompletionList{Items: items}
+}
+
+// isModule reports whether the file is a module by the rule the option diagnostics
+// use. Half-typed code can hide the shape they look for, so a tree with the word at
+// pos taken out counts as well.
+func isModule(tree *syntax.Tree, pos syntax.Position, index *options.Index) bool {
+	for candidate := range scopes.CompletionTrees(tree, pos) {
+		if datadiag.IsModule(candidate, index) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropTaken removes the names that the set around an inherit already has.
+func dropTaken(list *CompletionList, cctx scopes.CompletionContext) *CompletionList {
+	if list == nil || len(cctx.Taken) == 0 {
+		return list
+	}
+	list.Items = slices.DeleteFunc(list.Items, func(item CompletionItem) bool { return cctx.Taken[item.Label] })
+	if len(list.Items) == 0 && !list.IsIncomplete {
+		return nil
+	}
+	return list
+}
+
+// setNameCompletion offers the attributes of a set written in the same file.
+func setNameCompletion(cctx scopes.CompletionContext) *CompletionList {
+	list := &CompletionList{}
+	for _, name := range cctx.Names {
+		if !strings.HasPrefix(name, cctx.Partial) || cctx.Taken[name] {
+			continue
+		}
+		if len(list.Items) == completionItemCap {
+			list.IsIncomplete = true
+			break
+		}
+		list.Items = append(list.Items, CompletionItem{
+			Label:    name,
+			Kind:     completionItemKindField,
+			TextEdit: &TextEditItem{Range: toProtocolRange(cctx.Replace), NewText: syntax.QuoteAttr(name)},
+		})
+	}
+	if len(list.Items) == 0 {
+		return nil
+	}
+	return list
 }
 
 // pkgAttrCompletion offers nixpkgs attribute segments under a `pkgs.<path>`
@@ -242,16 +298,15 @@ func pkgSegmentCompletion(index *packages.Index, ns []string, partial string, re
 	return &CompletionList{IsIncomplete: more, Items: items}
 }
 
-// localNameCompletion offers the lexically visible binding names carrying the
-// typed fragment, innermost scope first so a shadowing binding wins the dedupe.
-// Builtins are already excluded by VisibleBindings. It returns nil when nothing
-// visible matches.
-func (h *Handler) localNameCompletion(file *scopes.File, pos syntax.Position, cctx scopes.CompletionContext) *CompletionList {
+// localNameCompletion offers the names of bindings that start with the typed
+// fragment. They come innermost scope first, so a shadowing binding wins. It
+// returns nil when nothing matches.
+func (h *Handler) localNameCompletion(bindings []*scopes.Binding, cctx scopes.CompletionContext) *CompletionList {
 	edit := toProtocolRange(cctx.Replace)
 	seen := make(map[string]bool)
 	items := make([]CompletionItem, 0)
-	for _, b := range scopes.VisibleBindings(file, pos) {
-		if !strings.HasPrefix(b.Name, cctx.Partial) || seen[b.Name] || !syntax.IsPlainAttr(b.Name) {
+	for _, b := range bindings {
+		if !strings.HasPrefix(b.Name, cctx.Partial) || seen[b.Name] || cctx.Taken[b.Name] || !syntax.IsPlainAttr(b.Name) {
 			continue
 		}
 		if len(items) >= completionItemCap {
