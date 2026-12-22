@@ -188,7 +188,7 @@ func (u *updater) touch(path string) bool {
 			return false
 		}
 		regular = info.Mode().IsRegular()
-		skipped = skipped || !isLast && shouldSkipDir(name)
+		skipped = skipped || !isLast && (shouldSkipDir(name) || isWorktree(at))
 	}
 	switch {
 	case skipped || filepath.Ext(at) != ".nix" || !regular:

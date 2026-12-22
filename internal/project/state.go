@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
@@ -98,7 +99,7 @@ func readLock(root string) []byte {
 
 // crawl lists the Nix files and the symlinks below realRoot, spelled with root in
 // its place. Entries it cannot read, and names that do not lead to a regular file,
-// are left out of files.
+// are left out of files. So is all of a linked worktree.
 func crawl(ctx context.Context, root, realRoot string) (files, links []string, err error) {
 	files = []string{}
 	err = filepath.WalkDir(realRoot, func(path string, entry os.DirEntry, err error) error {
@@ -116,6 +117,13 @@ func crawl(ctx context.Context, root, realRoot string) (files, links []string, e
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if dir := filepath.Dir(path); entry.Name() == ".git" && dir != realRoot && isWorktree(dir) {
+			// The names before .git have been visited already.
+			below := filepath.Join(root, strings.TrimPrefix(dir, realRoot)) + string(filepath.Separator)
+			inside := func(file string) bool { return strings.HasPrefix(file, below) }
+			files, links = slices.DeleteFunc(files, inside), slices.DeleteFunc(links, inside)
+			return filepath.SkipDir // the rest of dir
 		}
 		isLink := entry.Type()&os.ModeSymlink != 0
 		if !isLink && filepath.Ext(path) != ".nix" {

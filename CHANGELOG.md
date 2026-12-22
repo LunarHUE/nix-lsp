@@ -65,6 +65,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ### Fixed (2026-12-22)
 
+- **Git worktrees inside the workspace.** nixls no longer reads linked worktrees, such as
+  those in `.worktrees`. With hundreds of them it was busy for minutes before it answered
+  anything, and it reported problems in every copy.
 - **Symbolic links to directories** no longer cause false "missing import" and "not
   git-tracked" warnings.
 - **Answers fit the text you asked about.** A rename, quick fix or hover that is still

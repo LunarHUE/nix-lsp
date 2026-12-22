@@ -4,6 +4,7 @@ package project
 import (
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -61,10 +62,22 @@ func nearest(dir string, names ...string) string {
 
 func shouldSkipDir(name string) bool {
 	switch name {
-	case ".git", ".hg", ".svn", ".direnv", ".cache", "node_modules", "result":
+	case ".git", ".hg", ".svn", ".direnv", ".cache", "node_modules", ".worktrees", "result":
 		return true
 	}
 	return strings.HasPrefix(name, "result-")
+}
+
+// isWorktree reports whether dir is a linked worktree, which is one more checkout of
+// a repository. Its files are copies, and some tools keep hundreds of worktrees
+// inside the main one. A submodule has a .git file too, but it leads elsewhere.
+func isWorktree(dir string) bool {
+	content, err := vfs.ReadRegular(filepath.Join(dir, ".git"))
+	if err != nil {
+		return false
+	}
+	gitDir, ok := strings.CutPrefix(strings.TrimSpace(string(content)), "gitdir: ")
+	return ok && path.Base(path.Dir(filepath.ToSlash(gitDir))) == "worktrees"
 }
 
 func fileExists(path string) bool {

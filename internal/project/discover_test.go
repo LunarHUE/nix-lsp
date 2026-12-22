@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
@@ -122,4 +123,47 @@ func TestCrawlOnlyRegularFiles(t *testing.T) {
 		t.Fatalf("discover() = %v, want a.nix d/default.nix link.nix", got)
 	}
 	_ = os.Remove(filepath.Join(root, "pipe.nix"))
+}
+
+// Some tools keep hundreds of worktrees inside the main checkout.
+func TestWorktreesAreLeftOut(t *testing.T) {
+	root := repoFixture(t, "flake.nix", "{}", "a.nix", "{}")
+	tree(t, root,
+		"wt/.git", "gitdir: "+filepath.Join(root, ".git", "worktrees", "wt")+"\n", "wt/a.nix", "{}", "wt/.a/b.nix", "{}", "wt/deep/c.nix", "{}",
+		"wt-2/a.nix", "{}", ".worktrees/export/a.nix", "{}",
+		"module/.git", "gitdir: ../.git/modules/module\n", "module/a.nix", "{}",
+		"clone/.git/HEAD", "", "clone/a.nix", "{}",
+	)
+	symlink(t, "b.nix", filepath.Join(root, "wt", ".a", "link.nix"))
+	keeper := startKeeper(t, root, nil)
+	want := []string{"a.nix", "clone/a.nix", "flake.nix", "module/a.nix", "wt-2/a.nix"}
+	check := func(when string) {
+		t.Helper()
+		if got := relativePaths(t, root, keeper.State().Files); !slices.Equal(got, want) {
+			t.Errorf("%s: files %v, want %v", when, got, want)
+		}
+		if links := keeper.State().links; len(links) != 0 {
+			t.Errorf("%s: links %v", when, links)
+		}
+	}
+	check("at the start")
+
+	tree(t, root, "wt/new.nix", "{}", "wt/new/d.nix", "{}")
+	keeper.Touch(filepath.Join(root, "wt", "new.nix"), filepath.Join(root, "wt", "new", "d.nix"))
+	waitIdle(t, keeper)
+	check("after new files in it")
+
+	remove(t, filepath.Join(root, "wt", ".git"))
+	keeper.Touch(filepath.Join(root, "wt", ".git"))
+	waitIdle(t, keeper)
+	want = []string{"a.nix", "clone/a.nix", "flake.nix", "module/a.nix", "wt-2/a.nix", "wt/.a/b.nix", "wt/.a/link.nix", "wt/a.nix", "wt/deep/c.nix", "wt/new.nix", "wt/new/d.nix"}
+	if got := relativePaths(t, root, keeper.State().Files); !slices.Equal(got, want) {
+		t.Errorf("no worktree any more: files %v, want %v", got, want)
+	}
+
+	// A worktree that is opened itself is an ordinary workspace.
+	tree(t, root, "wt/.git", "gitdir: "+filepath.Join(root, ".git", "worktrees", "wt")+"\n")
+	if files := discoverForTest(t, filepath.Join(root, "wt")).Files; len(files) != 6 {
+		t.Errorf("opened by itself: files %v, want 6", files)
+	}
 }
