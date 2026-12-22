@@ -226,6 +226,8 @@ func TestHandlerIndexingContinuesWhenCreateFails(t *testing.T) {
 		t.Fatalf("diagnostics = %+v, want 1 despite failed create", got)
 	}
 
+	// The request runs next to the indexing, so it can come later.
+	eventually(t, "the create request", func() bool { return len(caller.createTokens()) > 0 })
 	if tokens := caller.createTokens(); len(tokens) != 1 {
 		t.Fatalf("create requests = %v, want exactly 1 attempt", tokens)
 	}
