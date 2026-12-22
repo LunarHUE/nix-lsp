@@ -40,6 +40,9 @@ var steps *atomic.Int64
 const (
 	size     = 400
 	maxRatio = 2.2
+	// fewSteps is a count so low that a few steps of other goroutines change the
+	// ratio. Lower counts are taken as this one.
+	fewSteps = 100
 )
 
 func lines(n int, format string) string {
@@ -286,7 +289,7 @@ func TestGrowth(t *testing.T) {
 		return
 	}
 	check := func(name string, small, large int64) {
-		ratio := float64(large) / float64(max(small, 1))
+		ratio := float64(large) / float64(max(small, fewSteps))
 		step, isKnown := known[name]
 		switch {
 		case ratio > maxRatio && !isKnown:
