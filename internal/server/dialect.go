@@ -55,6 +55,11 @@ type dialectState struct {
 	// the questions, so that a late answer to an old one is dropped.
 	canPull bool
 	pulls   int
+
+	// applying is held from the check that an answer is not late until its settings
+	// are in use, so that an older answer cannot follow a newer one. It is taken
+	// before mu.
+	applying sync.Mutex
 }
 
 // nixSettings are the settings of this file. A nil NixVersion was not sent.
@@ -165,6 +170,8 @@ func (h *Handler) pullSettings() {
 		if !h.callClient(ctx, "workspace/configuration", params, &sections) || len(sections) == 0 {
 			return
 		}
+		s.applying.Lock()
+		defer s.applying.Unlock()
 		s.mu.Lock()
 		late := pull != s.pulls
 		s.mu.Unlock()

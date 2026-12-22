@@ -35,6 +35,11 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   output and copies of other repositories no longer take time and memory. You can still
   open a file in one.
 
+### Fixed (2026-12-22)
+
+- **A changed setting always takes effect.** When you changed `nixls.nixVersion` or
+  `nixls.formatter` twice in a short time, the older value could win.
+
 ## 0.0.8 - 2026-12-22
 
 ### Added (2026-12-22)

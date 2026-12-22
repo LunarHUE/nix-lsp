@@ -272,6 +272,40 @@ func TestDialectPulledFromClient(t *testing.T) {
 	}
 }
 
+// slowClient answers each question for the settings with the next of answers.
+type slowClient struct {
+	recorder
+	answers chan string
+}
+
+func (c *slowClient) Call(_ context.Context, _ string, _, result any) error {
+	return json.Unmarshal([]byte(<-c.answers), result)
+}
+
+// TestOldSettingsStayOld stops the use of an answer halfway, while the editor
+// answers the next question. The later answer has to win.
+func TestOldSettingsStayOld(t *testing.T) {
+	client := &slowClient{answers: make(chan string)}
+	handler := newTestHandler()
+	defer handler.Close()
+	handler.SetCaller(client)
+	handler.dialect.canPull = true
+
+	handler.formatter.mu.Lock() // the first answer waits here
+	handler.pullSettings()
+	client.answers <- `[{"nixVersion": "2.18", "formatter": "x"}]`
+	time.Sleep(20 * time.Millisecond)
+	handler.pullSettings()
+	client.answers <- `[{"nixVersion": "2.24"}]`
+	time.Sleep(20 * time.Millisecond)
+	handler.formatter.mu.Unlock()
+
+	handler.Close() // waits for both
+	if got := handler.session.Snapshot().Dialect.Name(); !strings.Contains(got, "2.24") {
+		t.Errorf("the settings are for %q, want the last answer, 2.24", got)
+	}
+}
+
 func TestBuiltinHover(t *testing.T) {
 	handler := newTestHandler()
 	defer handler.Close()
