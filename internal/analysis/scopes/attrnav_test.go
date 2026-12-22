@@ -82,7 +82,7 @@ func TestResolveAttrPath(t *testing.T) {
 	}
 }
 
-func TestBindingValueRange(t *testing.T) {
+func TestBindingValue(t *testing.T) {
 	tests := []struct {
 		name    string
 		src     string
@@ -104,24 +104,18 @@ func TestBindingValueRange(t *testing.T) {
 			if b == nil {
 				t.Fatalf("binding %q kind %v not found", tc.binding, tc.kind)
 			}
-			r, ok := BindingValueRange(tree, b)
-			if tc.want == "" {
-				if ok {
-					t.Fatalf("BindingValueRange ok = true (range %q), want not found", textAt(tc.src, r))
-				}
-				return
+			got := ""
+			if !b.Value.IsZero() {
+				got = b.Value.Text()
 			}
-			if !ok {
-				t.Fatalf("BindingValueRange ok = false, want %q", tc.want)
-			}
-			if got := textAt(tc.src, r); got != tc.want {
-				t.Fatalf("BindingValueRange text = %q, want %q", got, tc.want)
+			if got != tc.want {
+				t.Fatalf("Value = %q, want %q", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestAttrsetValueResolve(t *testing.T) {
+func TestResolveInValue(t *testing.T) {
 	src := `let cfg = { port = 80; }; in cfg.port`
 	tree := parse(t, src)
 	file := Analyze(tree)
@@ -129,20 +123,16 @@ func TestAttrsetValueResolve(t *testing.T) {
 	if b == nil {
 		t.Fatal("cfg binding not found")
 	}
-	valueRange, ok := BindingValueRange(tree, b)
+	r, ok := ResolveInValue(b.Value, []string{"port"})
 	if !ok {
-		t.Fatal("BindingValueRange(cfg) not found")
-	}
-	r, ok := AttrsetValueResolve(tree, valueRange, []string{"port"})
-	if !ok {
-		t.Fatal("AttrsetValueResolve ok = false")
+		t.Fatal("ResolveInValue ok = false")
 	}
 	if got := textAt(src, r); got != "port" {
-		t.Fatalf("AttrsetValueResolve text = %q, want %q", got, "port")
+		t.Fatalf("ResolveInValue text = %q, want %q", got, "port")
 	}
 
 	// Missing attr under a valid attrset value yields not found.
-	if _, ok := AttrsetValueResolve(tree, valueRange, []string{"nope"}); ok {
-		t.Fatal("AttrsetValueResolve for missing attr ok = true, want false")
+	if _, ok := ResolveInValue(b.Value, []string{"nope"}); ok {
+		t.Fatal("ResolveInValue for missing attr ok = true, want false")
 	}
 }

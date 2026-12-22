@@ -233,8 +233,8 @@ func TestNestedLetShadowingPicksInnermost(t *testing.T) {
 	if !positionLess(outer.NameRange.Start, inner.NameRange.Start) {
 		t.Fatalf("resolved to outer binding, want innermost")
 	}
-	if len(outer.refs) != 0 {
-		t.Fatalf("outer binding refs = %d, want 0", len(outer.refs))
+	if len(outer.Var.Refs) != 0 {
+		t.Fatalf("outer binding refs = %d, want 0", len(outer.Var.Refs))
 	}
 }
 
@@ -261,8 +261,8 @@ func TestInherit(t *testing.T) {
 		}
 		// The inherit itself produces a reference to the outer a.
 		outer := bindingByName(f, "a") // first defined = outer let
-		if len(outer.refs) != 1 {
-			t.Fatalf("outer a refs = %d, want 1 (the inherit)", len(outer.refs))
+		if len(outer.Var.Refs) != 1 {
+			t.Fatalf("outer a refs = %d, want 1 (the inherit)", len(outer.Var.Refs))
 		}
 	})
 
@@ -276,8 +276,8 @@ func TestInherit(t *testing.T) {
 		// The source `src` is referenced exactly once, and no reference is created
 		// for the inherited names a/b themselves (only the body use of a).
 		src := bindingByName(f, "src")
-		if len(src.refs) != 1 {
-			t.Fatalf("src refs = %d, want 1", len(src.refs))
+		if len(src.Var.Refs) != 1 {
+			t.Fatalf("src refs = %d, want 1", len(src.Var.Refs))
 		}
 		aRefs := 0
 		for _, r := range f.References {
@@ -304,8 +304,8 @@ func TestInherit(t *testing.T) {
 		}
 		// The outer a is still referenced by the inherit.
 		outer := bindingByName(f, "a")
-		if len(outer.refs) != 1 {
-			t.Fatalf("outer a refs = %d, want 1", len(outer.refs))
+		if len(outer.Var.Refs) != 1 {
+			t.Fatalf("outer a refs = %d, want 1", len(outer.Var.Refs))
 		}
 	})
 }
@@ -416,11 +416,8 @@ func TestReferencesToAndBackpointers(t *testing.T) {
 	if x == nil {
 		t.Fatalf("no binding x")
 	}
-	if got := len(f.ReferencesTo(x)); got != 3 {
-		t.Fatalf("ReferencesTo = %d, want 3", got)
-	}
-	if got := len(x.References()); got != 3 {
-		t.Fatalf("References() = %d, want 3", got)
+	if got := len(x.Var.Refs); got != 3 {
+		t.Fatalf("Var.Refs = %d, want 3", got)
 	}
 	if x.Unused() {
 		t.Fatalf("x reported unused, want used")
@@ -556,13 +553,13 @@ func TestRealisticFlake(t *testing.T) {
 	if pkgs == nil || pkgs.Kind != LetBinding {
 		t.Fatalf("pkgs = %+v, want LetBinding", pkgs)
 	}
-	if len(pkgs.refs) < 2 {
-		t.Fatalf("pkgs refs = %d, want >= 2", len(pkgs.refs))
+	if len(pkgs.Var.Refs) < 2 {
+		t.Fatalf("pkgs refs = %d, want >= 2", len(pkgs.Var.Refs))
 	}
 
 	// `nixpkgs` (the formal) is referenced by `import nixpkgs`.
 	nixpkgs := bindingByKind(f, "nixpkgs", FormalParam)
-	if nixpkgs == nil || len(nixpkgs.refs) == 0 {
+	if nixpkgs == nil || len(nixpkgs.Var.Refs) == 0 {
 		t.Fatalf("nixpkgs formal is never referenced, expected an import use")
 	}
 
@@ -574,13 +571,13 @@ func TestRealisticFlake(t *testing.T) {
 
 	// `deps` is referenced by buildInputs and by the devShell packages.
 	deps := bindingByName(f, "deps")
-	if deps == nil || len(deps.refs) != 2 {
+	if deps == nil || len(deps.Var.Refs) != 2 {
 		t.Fatalf("deps refs = %+v, want 2", deps)
 	}
 
 	// `version` is used via `inherit version;` and via ${version} interpolation.
 	version := bindingByName(f, "version")
-	if version == nil || len(version.refs) < 2 {
+	if version == nil || len(version.Var.Refs) < 2 {
 		t.Fatalf("version refs = %+v, want >= 2", version)
 	}
 

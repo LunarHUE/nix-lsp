@@ -46,33 +46,22 @@ func (h *Handler) valueHover(ctx context.Context, uri string, pos syntax.Positio
 	if err != nil || file == nil {
 		return nil
 	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil
-	}
-	return valueHoverAt(file, tree, pos)
+	return valueHoverAt(file, pos)
 }
 
 // valueHoverAt renders the binding-value hover for the identifier under pos, or
-// nil. It mirrors definitionAt's resolution: a reference resolves to its target
-// binding; a position on a binding name resolves to that binding itself. Only a
-// locally introduced name renders — a nil or builtin target yields nil. The
-// hover range is always the hovered identifier's own range.
-func valueHoverAt(file *scopes.File, tree *syntax.Tree, pos syntax.Position) *Hover {
-	if ref := file.ReferenceAt(pos); ref != nil {
-		target := ref.Target
-		if target == nil || target.Kind == scopes.Builtin {
-			return nil
-		}
-		return wrapValueHover(renderBindingHover(tree, target), ref.Range)
+// nil. It shows what definition jumps to, so only a locally introduced name
+// renders. The hover range is always the hovered identifier's own range.
+func valueHoverAt(file *scopes.File, pos syntax.Position) *Hover {
+	symbol, ok := file.SymbolAt(pos)
+	if !ok {
+		return nil
 	}
-	if b := file.BindingAt(pos); b != nil {
-		if b.Kind == scopes.Builtin {
-			return nil
-		}
-		return wrapValueHover(renderBindingHover(tree, b), b.NameRange)
+	b := symbol.Definition()
+	if b == nil {
+		return nil
 	}
-	return nil
+	return wrapValueHover(renderBindingHover(b), symbol.Range())
 }
 
 // wrapValueHover wraps rendered markdown in a *Hover anchored on r, or nil when the
@@ -87,26 +76,39 @@ func wrapValueHover(markdown string, r syntax.Range) *Hover {
 	}
 }
 
-// renderBindingHover renders the markdown for a resolved binding by its kind: a
-// let/attribute binding fences its value expression, a function parameter fences
-// its default when it has one, and an inherited name shows only its label.
-func renderBindingHover(tree *syntax.Tree, b *scopes.Binding) string {
-	switch b.Kind {
-	case scopes.LetBinding, scopes.RecAttr, scopes.AttrBinding:
-		return renderBindingValue(b.Name, bindingKindLabel(b.Kind), tree, b)
-	case scopes.Param, scopes.AtPattern:
-		return valueHoverHeader(b.Name, bindingKindLabel(b.Kind))
-	case scopes.FormalParam:
-		header := valueHoverHeader(b.Name, bindingKindLabel(b.Kind))
-		if def, ok := scopes.FormalDefaultSource(tree, b); ok {
-			return header + "\n\n" + nixFence(def)
-		}
+// renderBindingHover renders the markdown for a resolved binding: its label, and
+// the bound expression or a parameter's default when it has one.
+func renderBindingHover(b *scopes.Binding) string {
+	header := valueHoverHeader(b.Name, bindingKindLabel(b.Kind))
+	if paths := dottedDefinitions(b); paths != "" {
+		return header + "\n\n" + nixFence(paths)
+	}
+	if b.Value.IsZero() {
 		return header
-	case scopes.InheritEntry:
-		return valueHoverHeader(b.Name, bindingKindLabel(b.Kind))
-	default:
+	}
+	return header + "\n\n" + valueFence(b.Name, b.Value)
+}
+
+// dottedDefinitions returns the source of every definition of b's variable when
+// one of them is a dotted path, or "". The value of `cfg.port = 80;` is the value
+// of `cfg.port`, so showing it under `cfg` alone would be wrong.
+func dottedDefinitions(b *scopes.Binding) string {
+	defs := []*scopes.Binding{b}
+	if b.Var != nil {
+		defs = b.Var.Defs
+	}
+	dotted := false
+	var lines []string
+	for _, def := range defs {
+		dotted = dotted || def.Dotted
+		if !def.Value.IsZero() {
+			lines = append(lines, def.AttrPath+" = "+def.Value.Text()+";")
+		}
+	}
+	if !dotted {
 		return ""
 	}
+	return strings.Join(lines, "\n")
 }
 
 // bindingKindLabel returns the human label a value hover and a local-name
@@ -125,40 +127,6 @@ func bindingKindLabel(k scopes.BindingKind) string {
 	default:
 		return ""
 	}
-}
-
-// renderBindingValue renders a labelled header followed by the binding's value
-// expression in a fence. When the value cannot be located it degrades to the
-// header alone.
-func renderBindingValue(name, label string, tree *syntax.Tree, b *scopes.Binding) string {
-	header := valueHoverHeader(name, label)
-	node, ok := bindingValueNode(tree, b)
-	if !ok {
-		return header
-	}
-	return header + "\n\n" + valueFence(name, node)
-}
-
-// bindingValueNode returns the CST node of the value expression of the binding
-// that introduced b, located via BindingValueRange. Having the node (not just
-// its text) lets the fence renderer key on the value's kind.
-func bindingValueNode(tree *syntax.Tree, b *scopes.Binding) (syntax.Node, bool) {
-	r, ok := scopes.BindingValueRange(tree, b)
-	if !ok {
-		return syntax.Node{}, false
-	}
-	var found syntax.Node
-	tree.Walk(func(node syntax.Node) bool {
-		if !found.IsZero() {
-			return false
-		}
-		if node.Range() == r {
-			found = node
-			return false
-		}
-		return true
-	})
-	return found, !found.IsZero()
 }
 
 // valueFence renders a bound value expression as a fenced code block. An

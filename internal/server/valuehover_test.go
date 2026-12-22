@@ -270,7 +270,7 @@ func renderFor(t *testing.T, src, name string) string {
 	file := scopes.Analyze(tree)
 	for _, b := range file.Bindings {
 		if b.Name == name {
-			return renderBindingHover(tree, b)
+			return renderBindingHover(b)
 		}
 	}
 	t.Fatalf("binding %q not found in %q", name, src)

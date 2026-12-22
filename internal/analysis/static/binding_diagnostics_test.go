@@ -32,6 +32,26 @@ func TestBindingDiagnostics(t *testing.T) {
 			want: []wantDiagnostic{{`unused binding "x"`, syntax.SeverityWarning}},
 		},
 		{
+			name: "legacy let names resolve in inherit",
+			src:  "let { x = 1; body = { inherit x; }; }",
+			want: nil,
+		},
+		{
+			name: "legacy let body counts as used",
+			src:  "let { body = 1; }",
+			want: nil,
+		},
+		{
+			name: "prefixed builtins are globals",
+			src:  "{ inherit __currentSystem __add; }",
+			want: nil,
+		},
+		{
+			name: "fetchurl is not a global",
+			src:  "{ inherit fetchurl; }",
+			want: []wantDiagnostic{{`inherit of undefined variable "fetchurl"`, syntax.SeverityError}},
+		},
+		{
 			name: "used let binding not flagged",
 			src:  "let x = 1; in x",
 			want: nil,

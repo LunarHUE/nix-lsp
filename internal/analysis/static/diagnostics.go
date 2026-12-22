@@ -102,9 +102,8 @@ func unusedBindingDiagnostics(file *scopes.File) []syntax.Diagnostic {
 			continue
 		}
 		// A name defined more than once in the same let is a duplicate, reported
-		// by the duplicate check. Only the first definition resolves references,
-		// so the later ones look unused; suppress the redundant unused warning.
-		if countInScope(b.DefScope, b.Name) > 1 {
+		// by the duplicate check.
+		if len(b.Var.Defs) > 1 {
 			continue
 		}
 		diagnostics = append(diagnostics, syntax.Diagnostic{
@@ -115,20 +114,6 @@ func unusedBindingDiagnostics(file *scopes.File) []syntax.Diagnostic {
 		})
 	}
 	return diagnostics
-}
-
-// countInScope returns how many of a scope's variable bindings share name.
-func countInScope(scope *scopes.Scope, name string) int {
-	if scope == nil {
-		return 0
-	}
-	count := 0
-	for _, b := range scope.Bindings {
-		if b.Name == name {
-			count++
-		}
-	}
-	return count
 }
 
 // badInheritDiagnostics flags bare `inherit name;` entries whose implied outer
@@ -201,30 +186,25 @@ func introducedNames(entry syntax.Node) []introducedName {
 	switch entry.Kind() {
 	case "binding":
 		attrpath := entry.ChildByFieldName("attrpath")
-		segments := attrpath.NamedChildren()
-		if len(segments) == 0 {
+		// Skip any path containing a dynamic segment (`a.${x} = ...`).
+		path, ok := syntax.StaticPath(attrpath)
+		if !ok {
 			return nil
 		}
-		// Skip any path containing a dynamic segment (`a.${x} = ...`).
-		for _, seg := range segments {
-			if seg.Kind() != "identifier" {
-				return nil
-			}
-		}
-		// Key is the raw path text so a single-segment binding (`a`) collides
-		// with an inherit of the same name, while a multi-segment path (`a.b`,
-		// which always contains a dot) never collides with a bare name.
-		path := attrpath.Text()
-		return []introducedName{{key: path, display: path, rng: attrpath.Range()}}
+		// A single-segment binding (`a`) collides with an inherit of the same name.
+		// The separator is not valid in Nix, so a longer path never does.
+		return []introducedName{{
+			key:     strings.Join(path, "\x00"),
+			display: strings.Join(path, "."),
+			rng:     attrpath.Range(),
+		}}
 	case "inherit", "inherit_from":
 		attrs := entry.ChildByFieldName("attrs")
 		var names []introducedName
 		for _, attr := range attrs.NamedChildren() {
-			if attr.Kind() != "identifier" {
-				continue
+			if name, ok := syntax.StaticName(attr); ok {
+				names = append(names, introducedName{key: name, display: name, rng: attr.Range()})
 			}
-			text := attr.Text()
-			names = append(names, introducedName{key: text, display: text, rng: attr.Range()})
 		}
 		return names
 	default:

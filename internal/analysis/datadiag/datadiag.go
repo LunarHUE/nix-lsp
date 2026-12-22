@@ -127,36 +127,10 @@ func sortByRange(diagnostics []Diagnostic) {
 	})
 }
 
-// unwrap descends through parenthesized expressions and let-in bodies to the
-// wrapped expression, the transparent hops the option walk sees through. A let
-// binding list is opaque (never a value shape), so a let is unwrapped only to its
-// body. It stops at the first non-wrapper node.
-func unwrap(node syntax.Node) syntax.Node {
-	for i := 0; i < maxUnwrap; i++ {
-		switch node.Kind() {
-		case "parenthesized_expression":
-			next := node.ChildByFieldName("expression")
-			if next.IsZero() {
-				return node
-			}
-			node = next
-		case "let_expression":
-			body := node.ChildByFieldName("body")
-			if body.IsZero() {
-				return node
-			}
-			node = body
-		default:
-			return node
-		}
-	}
-	return node
-}
-
 // attrsetBindingSet returns the binding_set of value when value, after
 // unwrapping, is an attribute set (plain or rec), else a zero node.
 func attrsetBindingSet(value syntax.Node) syntax.Node {
-	node := unwrap(value)
+	node := syntax.Unwrap(value)
 	switch node.Kind() {
 	case "attrset_expression", "rec_attrset_expression":
 		for _, child := range node.NamedChildren() {
@@ -168,24 +142,7 @@ func attrsetBindingSet(value syntax.Node) syntax.Node {
 	return syntax.Node{}
 }
 
-// segmentText returns the static text of a single attrpath segment: an identifier
-// yields its text, a non-interpolated string yields its unquoted content, and any
-// dynamic or escaped form yields ok=false. It mirrors scopes.segmentValue so the
-// option walk reads paths exactly as option hover does.
+// segmentText returns the static name of a single attrpath segment.
 func segmentText(seg syntax.Node) (string, bool) {
-	switch seg.Kind() {
-	case "identifier":
-		return seg.Text(), true
-	case "string_expression":
-		value := ""
-		for _, child := range seg.NamedChildren() {
-			if child.Kind() != "string_fragment" {
-				return "", false
-			}
-			value += child.Text()
-		}
-		return value, true
-	default:
-		return "", false
-	}
+	return syntax.StaticName(seg)
 }

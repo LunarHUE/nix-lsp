@@ -229,34 +229,10 @@ func staticSegmentsUpTo(attrpath syntax.Node, idx int) ([]string, bool) {
 // staticAttrpathSegments returns the static text of every attrpath segment, or
 // false if the attrpath is empty or holds any dynamic segment.
 func staticAttrpathSegments(attrpath syntax.Node) ([]string, bool) {
-	if attrpath.IsZero() {
-		return nil, false
-	}
-	children := attrpath.NamedChildren()
-	if len(children) == 0 {
-		return nil, false
-	}
-	return staticSegmentsUpTo(attrpath, len(children)-1)
+	return syntax.StaticPath(attrpath)
 }
 
-// segmentValue returns the static text of a single attrpath segment. An
-// identifier yields its text; a non-interpolated string yields its unquoted
-// content (its string_fragment text). Interpolations, strings with escapes or
-// interpolations, and any other node yield false.
+// segmentValue returns the static text of a single attrpath segment.
 func segmentValue(seg syntax.Node) (string, bool) {
-	switch seg.Kind() {
-	case "identifier":
-		return seg.Text(), true
-	case "string_expression":
-		value := ""
-		for _, child := range seg.NamedChildren() {
-			if child.Kind() != "string_fragment" {
-				return "", false
-			}
-			value += child.Text()
-		}
-		return value, true
-	default:
-		return "", false
-	}
+	return syntax.StaticName(seg)
 }

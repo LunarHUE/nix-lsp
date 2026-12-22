@@ -534,24 +534,19 @@ func (h *Handler) fileInputForURI(uri string) (string, bool) {
 	return facts.FileInputFor(h.memo, file.Path, file.Hash, file.Content), true
 }
 
-// definitionAt resolves the definition location for pos, or nil. A reference
-// with a resolved, non-builtin target jumps to the target's name; a position on
-// a binding name resolves to that binding's own name (double-click friendly).
+// definitionAt resolves the definition location for pos, or nil. A use jumps to
+// the first definition of its variable; a position on a binding name resolves to
+// that binding's own name (double-click friendly).
 func definitionAt(file *scopes.File, uri string, pos syntax.Position) *Location {
-	if ref := file.ReferenceAt(pos); ref != nil {
-		target := ref.Target
-		if target == nil || target.Kind == scopes.Builtin {
-			return nil
-		}
-		return &Location{URI: uri, Range: toProtocolRange(target.NameRange)}
+	symbol, ok := file.SymbolAt(pos)
+	if !ok {
+		return nil
 	}
-	if binding := file.BindingAt(pos); binding != nil {
-		if binding.Kind == scopes.Builtin {
-			return nil
-		}
-		return &Location{URI: uri, Range: toProtocolRange(binding.NameRange)}
+	binding := symbol.Definition()
+	if binding == nil {
+		return nil
 	}
-	return nil
+	return &Location{URI: uri, Range: toProtocolRange(binding.NameRange)}
 }
 
 // importDefinitionAt returns a location at the start of the file targeted by an
@@ -613,16 +608,16 @@ func (h *Handler) selectDefinition(ctx context.Context, fileID, uri string, pos 
 		default:
 			return nil
 		}
-		searchRange, ok := scopes.BindingValueRange(tree, ref.Target)
-		if !ok {
+		value := ref.Target.Value
+		if value.IsZero() {
 			return nil
 		}
-		matched := edgesInRange(edges, searchRange)
+		matched := edgesInRange(edges, value.Range())
 		switch len(matched) {
 		case 1:
 			return h.crossFileAttr(ctx, matched[0], wanted)
 		case 0:
-			if r, ok := scopes.AttrsetValueResolve(tree, searchRange, wanted); ok {
+			if r, ok := scopes.ResolveInValue(value, wanted); ok {
 				return &Location{URI: uri, Range: toProtocolRange(r)}
 			}
 			return nil
@@ -726,10 +721,11 @@ func selectTargetAt(tree *syntax.Tree, pos syntax.Position) (base syntax.Node, w
 		}
 		path := make([]string, 0, idx+1)
 		for i := 0; i <= idx; i++ {
-			if segs[i].Kind() != "identifier" {
+			name, ok := syntax.StaticName(segs[i])
+			if !ok {
 				return true
 			}
-			path = append(path, segs[i].Text())
+			path = append(path, name)
 		}
 		r := node.Range()
 		if !ok || rangeInside(r, bestRange) {
@@ -762,7 +758,8 @@ func inheritFromTargetAt(tree *syntax.Tree, pos syntax.Position) (source syntax.
 			return true
 		}
 		for _, attr := range attrs.NamedChildren() {
-			if attr.Kind() != "identifier" || !rangeContainsPosition(attr.Range(), pos) {
+			name, static := syntax.StaticName(attr)
+			if !static || !rangeContainsPosition(attr.Range(), pos) {
 				continue
 			}
 			expr := node.ChildByFieldName("expression")
@@ -770,7 +767,7 @@ func inheritFromTargetAt(tree *syntax.Tree, pos syntax.Position) (source syntax.
 				return true
 			}
 			source = expr
-			wanted = []string{attr.Text()}
+			wanted = []string{name}
 			ok = true
 			return false
 		}
@@ -807,27 +804,23 @@ func rangeInside(inner, outer syntax.Range) bool {
 	return !positionLess(inner.Start, outer.Start) && !positionLess(outer.End, inner.End)
 }
 
-// referencesAt returns the locations of every reference to the binding under
-// pos, optionally including the binding's own declaration. The cursor may sit on
-// the declaration name or on any use. It returns nil when pos resolves to no
-// binding. Builtins have no real declaration site, so includeDeclaration never
-// adds one for them.
+// referencesAt returns the locations of every use of the variable under pos,
+// optionally including its definitions. The cursor may sit on a definition or on
+// any use. It returns nil when pos names nothing. Builtins have no declaration
+// site, so includeDeclaration never adds one for them.
 func referencesAt(file *scopes.File, uri string, pos syntax.Position, includeDeclaration bool) []Location {
-	binding := file.BindingAt(pos)
-	if binding == nil {
-		if ref := file.ReferenceAt(pos); ref != nil {
-			binding = ref.Target
-		}
-	}
-	if binding == nil {
+	symbol, ok := file.SymbolAt(pos)
+	if !ok {
 		return nil
 	}
-
+	defs, refs := symbol.Occurrences()
 	var locations []Location
-	if includeDeclaration && binding.Kind != scopes.Builtin {
-		locations = append(locations, Location{URI: uri, Range: toProtocolRange(binding.NameRange)})
+	if includeDeclaration {
+		for _, def := range defs {
+			locations = append(locations, Location{URI: uri, Range: toProtocolRange(def.NameRange)})
+		}
 	}
-	for _, ref := range binding.References() {
+	for _, ref := range refs {
 		locations = append(locations, Location{URI: uri, Range: toProtocolRange(ref.Range)})
 	}
 	return locations
@@ -902,29 +895,23 @@ func positionLess(a, b syntax.Position) bool {
 	return a.Character < b.Character
 }
 
-// documentHighlightsAt returns the write highlight for a binding's definition
-// (when it has one) plus a read highlight for every reference to it. The cursor
-// may sit on either the definition name or any use.
+// documentHighlightsAt returns a write highlight for every definition of the
+// variable under pos and a read highlight for every use. The cursor may sit on
+// either.
 func documentHighlightsAt(file *scopes.File, pos syntax.Position) []DocumentHighlight {
-	binding := file.BindingAt(pos)
-	if binding == nil {
-		if ref := file.ReferenceAt(pos); ref != nil {
-			binding = ref.Target
-		}
-	}
-	if binding == nil {
+	symbol, ok := file.SymbolAt(pos)
+	if !ok {
 		return nil
 	}
-
+	defs, refs := symbol.Occurrences()
 	var highlights []DocumentHighlight
-	// Builtins have no definition site, so they get reads only.
-	if binding.Kind != scopes.Builtin {
+	for _, def := range defs {
 		highlights = append(highlights, DocumentHighlight{
-			Range: toProtocolRange(binding.NameRange),
+			Range: toProtocolRange(def.NameRange),
 			Kind:  highlightKindWrite,
 		})
 	}
-	for _, ref := range binding.References() {
+	for _, ref := range refs {
 		highlights = append(highlights, DocumentHighlight{
 			Range: toProtocolRange(ref.Range),
 			Kind:  highlightKindRead,

@@ -8,7 +8,12 @@
 // whatever can be resolved is still resolved.
 package scopes
 
-import "github.com/wesleybaldwin/nix-lsp/internal/syntax"
+import (
+	"sort"
+	"strings"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
+)
 
 // ScopeKind classifies a lexical scope.
 type ScopeKind int
@@ -21,7 +26,8 @@ const (
 	// visible in every binding value and in the body.
 	ScopeLet
 	// ScopeRecAttrs is a `rec { ... }` scope. Attribute names are visible to one
-	// another's values.
+	// another's values. The legacy `let { ... }` is one too: Nix defines it as
+	// `(rec { ... }).body`.
 	ScopeRecAttrs
 	// ScopeFunction is a function parameter scope (`x:` or `{ a, b }@args:`).
 	ScopeFunction
@@ -105,6 +111,17 @@ type Scope struct {
 	// Bindings are the names this scope introduces into lexical scope. Plain
 	// attribute-set keys are not listed here; they are recorded on File only.
 	Bindings []*Binding
+	// Env is the environment expression of a `with` scope, zero for other kinds.
+	Env syntax.Node
+
+	vars map[string]*Variable
+}
+
+// Variable is one name in one scope. It can have several definitions, because
+// `a.b = 1; a.c = 2;` defines a single `a`.
+type Variable struct {
+	Defs []*Binding
+	Refs []*Reference
 }
 
 // Binding is a named definition site.
@@ -125,40 +142,34 @@ type Binding struct {
 	// Dynamic reports a computed key (`${expr} = ...`). Dynamic bindings are
 	// never resolved against.
 	Dynamic bool
+	// Dotted reports an attribute path of several segments: Value is then the
+	// value of the whole path, not of Name.
+	Dotted bool
+	// Value is the bound expression, or the default of a formal parameter. It is
+	// zero when there is none.
+	Value syntax.Node
+	// Var is the variable this binding defines, nil for a plain attribute key and
+	// for a computed one.
+	Var *Variable
 
-	refs []*Reference
-}
-
-// References returns every resolved reference to this binding.
-func (b *Binding) References() []*Reference {
-	if b == nil {
-		return nil
-	}
-	return b.refs
+	// entry is the binding, inherit or inherit_from node of a set entry.
+	entry syntax.Node
 }
 
 // Unused reports whether a variable binding has no references. Attribute
 // bindings and builtins are never considered unused.
 func (b *Binding) Unused() bool {
-	return b != nil && b.isVariable() && len(b.refs) == 0
-}
-
-// isVariable reports whether the binding participates in variable resolution
-// and is therefore a candidate for unused-variable diagnostics.
-func (b *Binding) isVariable() bool {
-	switch b.Kind {
-	case LetBinding, RecAttr, Param, FormalParam, AtPattern, InheritEntry:
-		return true
-	default:
-		return false
-	}
+	return b != nil && b.Var != nil && b.Kind != Builtin && len(b.Var.Refs) == 0
 }
 
 // Reference is a use of an identifier as an expression.
 type Reference struct {
 	Name  string
 	Range syntax.Range
-	// Target is the resolved binding, or nil if the name could not be resolved.
+	// Scope is the innermost scope around the use.
+	Scope *Scope
+	// Target is the first definition of the resolved variable, or nil if the name
+	// could not be resolved.
 	Target *Binding
 	// WithUncertain reports that the name was unresolved lexically but sits
 	// inside one or more `with` scopes, so it may be provided dynamically.
@@ -172,11 +183,13 @@ type Reference struct {
 
 // File is the analysis result for one parsed file.
 type File struct {
-	Root       *Scope
-	Scopes     []*Scope
-	Bindings   []*Binding
+	Root     *Scope
+	Scopes   []*Scope
+	Bindings []*Binding
+	// References are in source order.
 	References []*Reference
 
+	body     syntax.Node
 	builtins map[string]*Binding
 }
 
@@ -195,23 +208,24 @@ func (f *File) BindingAt(pos syntax.Position) *Binding {
 
 // ReferenceAt returns the reference spanning pos, or nil.
 func (f *File) ReferenceAt(pos syntax.Position) *Reference {
-	if f == nil {
-		return nil
-	}
-	for _, r := range f.References {
-		if rangeContains(r.Range, pos) {
-			return r
-		}
+	if r := f.lastReference(pos); r != nil && positionLess(pos, r.Range.End) {
+		return r
 	}
 	return nil
 }
 
-// ReferencesTo returns every reference resolved to b.
-func (f *File) ReferencesTo(b *Binding) []*Reference {
-	if b == nil {
+// lastReference returns the last reference starting at or before pos, or nil.
+func (f *File) lastReference(pos syntax.Position) *Reference {
+	if f == nil {
 		return nil
 	}
-	return b.refs
+	after := sort.Search(len(f.References), func(i int) bool {
+		return positionLess(pos, f.References[i].Range.Start)
+	})
+	if after == 0 {
+		return nil
+	}
+	return f.References[after-1]
 }
 
 // UnusedBindings returns every variable binding that has no references. It is
@@ -248,6 +262,7 @@ func Analyze(tree *syntax.Tree) *File {
 	}
 	rootNode := tree.Root()
 	root.Range = rootNode.Range()
+	file.body = tree.Body()
 
 	a := &analyzer{file: file}
 	// The source_code node wraps a single top-level expression. Walk each of its
@@ -266,12 +281,12 @@ func (a *analyzer) walk(node syntax.Node, scope *Scope) {
 
 	switch node.Kind() {
 	case "variable_expression":
-		a.recordReference(node, scope)
+		a.recordReference(node.Text(), node, scope, false)
 		return
 	case "let_expression":
 		a.walkBindingContainer(node, scope, ScopeLet)
 		return
-	case "rec_attrset_expression":
+	case "rec_attrset_expression", "let_attrset_expression":
 		a.walkBindingContainer(node, scope, ScopeRecAttrs)
 		return
 	case "attrset_expression":
@@ -300,6 +315,7 @@ func (a *analyzer) walkWith(node syntax.Node, scope *Scope) {
 	a.walk(node.ChildByFieldName("environment"), scope)
 
 	withScope := a.newScope(ScopeWith, scope, node.Range())
+	withScope.Env = node.ChildByFieldName("environment")
 	a.walk(node.ChildByFieldName("body"), withScope)
 }
 
@@ -317,20 +333,20 @@ func (a *analyzer) walkFunction(node syntax.Node, scope *Scope) {
 			if formal.Kind() != "formal" {
 				continue
 			}
-			name := formal.ChildByFieldName("name")
-			if !name.IsZero() {
-				a.define(fnScope, FormalParam, name)
+			def := formal.ChildByFieldName("default")
+			if name := formal.ChildByFieldName("name"); !name.IsZero() {
+				a.defineParam(fnScope, FormalParam, name, def)
 			}
-			if def := formal.ChildByFieldName("default"); !def.IsZero() {
+			if !def.IsZero() {
 				defaults = append(defaults, def)
 			}
 		}
 		if !universal.IsZero() {
-			a.define(fnScope, AtPattern, universal)
+			a.defineParam(fnScope, AtPattern, universal, syntax.Node{})
 		}
 	} else if !universal.IsZero() {
 		// A simple parameter (`x:`).
-		a.define(fnScope, Param, universal)
+		a.defineParam(fnScope, Param, universal, syntax.Node{})
 	}
 
 	// Defaults are evaluated in the parameter scope, so they may reference
@@ -341,7 +357,7 @@ func (a *analyzer) walkFunction(node syntax.Node, scope *Scope) {
 	a.walk(node.ChildByFieldName("body"), fnScope)
 }
 
-// walkBindingContainer handles let and rec attribute sets, whose names are
+// walkBindingContainer handles let, legacy let and rec attribute sets, whose names are
 // visible as variables in every value.
 func (a *analyzer) walkBindingContainer(node syntax.Node, scope *Scope, kind ScopeKind) {
 	newScope := a.newScope(kind, scope, node.Range())
@@ -381,34 +397,26 @@ func (a *analyzer) walkBindingSet(set syntax.Node, defScope, valueScope, inherit
 	entries := set.NamedChildren()
 
 	// Pass 1: define every name.
-	type deferred struct {
-		node syntax.Node
-		kind string
-	}
-	var later []deferred
 	for _, entry := range entries {
 		switch entry.Kind() {
 		case "binding":
 			a.definePlainBinding(entry, defScope, kind)
-			later = append(later, deferred{entry, "binding"})
-		case "inherit":
+		case "inherit", "inherit_from":
 			a.defineInherit(entry, defScope, kind)
-			later = append(later, deferred{entry, "inherit"})
-		case "inherit_from":
-			a.defineInherit(entry, defScope, kind)
-			later = append(later, deferred{entry, "inherit_from"})
 		}
 	}
 
 	// Pass 2: walk values and inherit sources now that all names exist.
-	for _, d := range later {
-		switch d.kind {
+	for _, entry := range entries {
+		switch entry.Kind() {
 		case "binding":
-			a.walkPlainBindingValue(d.node, valueScope)
+			a.walkPlainBindingValue(entry, valueScope)
 		case "inherit":
-			a.walkBareInherit(d.node, inheritScope)
+			a.walkBareInherit(entry, inheritScope)
 		case "inherit_from":
-			a.walkInheritFrom(d.node, valueScope)
+			// The inherited names take their values from the source expression, so
+			// they imply no outer references of their own.
+			a.walk(entry.ChildByFieldName("expression"), valueScope)
 		}
 	}
 }
@@ -420,22 +428,21 @@ func (a *analyzer) definePlainBinding(entry syntax.Node, defScope *Scope, kind B
 	if len(attrs) == 0 {
 		return
 	}
-	first := attrs[0]
-	dynamic := first.Kind() != "identifier"
-
-	b := &Binding{
-		Name:      first.Text(),
-		NameRange: first.Range(),
+	name, static := syntax.StaticName(attrs[0])
+	if !static {
+		name = attrs[0].Text()
+	}
+	a.define(&Binding{
+		Name:      name,
+		NameRange: attrs[0].Range(),
 		AttrPath:  attrpath.Text(),
 		Kind:      kind,
 		DefScope:  defScope,
-		Dynamic:   dynamic,
-	}
-	a.file.Bindings = append(a.file.Bindings, b)
-	// Only static names enter variable scope, and only for recursive scopes.
-	if !dynamic && kind != AttrBinding && defScope != nil {
-		defScope.Bindings = append(defScope.Bindings, b)
-	}
+		Dynamic:   !static,
+		Dotted:    len(attrs) > 1,
+		Value:     entry.ChildByFieldName("expression"),
+		entry:     entry,
+	})
 }
 
 // walkPlainBindingValue resolves the value expression and any interpolated key.
@@ -458,20 +465,18 @@ func (a *analyzer) defineInherit(entry syntax.Node, defScope *Scope, kind Bindin
 	}
 	attrs := entry.ChildByFieldName("attrs")
 	for _, attr := range attrs.NamedChildren() {
-		if attr.Kind() != "identifier" {
+		name, ok := syntax.StaticName(attr)
+		if !ok {
 			continue
 		}
-		b := &Binding{
-			Name:      attr.Text(),
+		a.define(&Binding{
+			Name:      name,
 			NameRange: attr.Range(),
-			AttrPath:  attr.Text(),
+			AttrPath:  name,
 			Kind:      bindingKind,
 			DefScope:  defScope,
-		}
-		a.file.Bindings = append(a.file.Bindings, b)
-		if kind != AttrBinding && defScope != nil {
-			defScope.Bindings = append(defScope.Bindings, b)
-		}
+			entry:     entry,
+		})
 	}
 }
 
@@ -481,94 +486,96 @@ func (a *analyzer) defineInherit(entry syntax.Node, defScope *Scope, kind Bindin
 func (a *analyzer) walkBareInherit(entry syntax.Node, inheritScope *Scope) {
 	attrs := entry.ChildByFieldName("attrs")
 	for _, attr := range attrs.NamedChildren() {
-		if attr.Kind() != "identifier" {
-			continue
-		}
-		if ref := a.recordReference(attr, inheritScope); ref != nil {
-			ref.FromInherit = true
+		if name, ok := syntax.StaticName(attr); ok {
+			a.recordReference(name, attr, inheritScope, true)
 		}
 	}
 }
 
-// walkInheritFrom resolves only the source expression of `inherit (e) a b;`.
-// The inherited names take their values from e, so they imply no outer
-// references of their own.
-func (a *analyzer) walkInheritFrom(entry syntax.Node, valueScope *Scope) {
-	a.walk(entry.ChildByFieldName("expression"), valueScope)
-}
-
-// define records a binding for a single identifier node.
-func (a *analyzer) define(scope *Scope, kind BindingKind, ident syntax.Node) {
-	b := &Binding{
-		Name:      ident.Text(),
+// defineParam records a function parameter.
+func (a *analyzer) defineParam(scope *Scope, kind BindingKind, ident, value syntax.Node) {
+	name := ident.Text()
+	a.define(&Binding{
+		Name:      name,
 		NameRange: ident.Range(),
-		AttrPath:  ident.Text(),
+		AttrPath:  name,
 		Kind:      kind,
 		DefScope:  scope,
-	}
-	a.file.Bindings = append(a.file.Bindings, b)
-	if scope != nil {
-		scope.Bindings = append(scope.Bindings, b)
-	}
+		Value:     value,
+	})
 }
 
-// recordReference resolves node as a use of a name and records the reference.
-// node may be a variable_expression or a bare identifier (from an inherit). It
-// returns the recorded reference, or nil when node carries no usable name.
-func (a *analyzer) recordReference(node syntax.Node, scope *Scope) *Reference {
-	name := node.Text()
-	if node.Kind() == "variable_expression" {
-		if inner := node.ChildByFieldName("name"); !inner.IsZero() {
-			name = inner.Text()
-		}
+// define records b on the file and, when it introduces a variable, in its scope.
+func (a *analyzer) define(b *Binding) {
+	a.file.Bindings = append(a.file.Bindings, b)
+	if b.Dynamic || b.Kind == AttrBinding {
+		return
 	}
-	if name == "" {
-		return nil
+	scope := b.DefScope
+	scope.Bindings = append(scope.Bindings, b)
+	if scope.vars == nil {
+		scope.vars = make(map[string]*Variable)
 	}
+	v := scope.vars[b.Name]
+	if v == nil {
+		v = &Variable{}
+		scope.vars[b.Name] = v
+	}
+	v.Defs = append(v.Defs, b)
+	b.Var = v
+}
 
-	ref := &Reference{Name: name, Range: node.Range()}
-	target, uncertain := a.resolve(scope, name)
-	ref.Target = target
-	ref.WithUncertain = uncertain
-	a.file.References = append(a.file.References, ref)
-	if target != nil {
-		target.refs = append(target.refs, ref)
+// recordReference resolves node as a use of name and records the reference.
+func (a *analyzer) recordReference(name string, node syntax.Node, scope *Scope, fromInherit bool) {
+	if name == "" {
+		return
 	}
-	return ref
+	v, uncertain := a.resolve(scope, name)
+	ref := &Reference{
+		Name:          name,
+		Range:         node.Range(),
+		Scope:         scope,
+		WithUncertain: uncertain,
+		FromInherit:   fromInherit,
+	}
+	a.file.References = append(a.file.References, ref)
+	if v != nil {
+		ref.Target = v.Defs[0]
+		v.Refs = append(v.Refs, ref)
+	}
 }
 
 // resolve looks name up lexically from scope outward. A lexical binding always
 // wins (innermost first, so shadowing works). Failing that, a builtin resolves.
 // Otherwise the name is unresolved, and uncertain iff any enclosing scope is a
 // `with`.
-func (a *analyzer) resolve(scope *Scope, name string) (target *Binding, withUncertain bool) {
+func (a *analyzer) resolve(scope *Scope, name string) (v *Variable, withUncertain bool) {
 	sawWith := false
 	for s := scope; s != nil; s = s.Parent {
 		if s.Kind == ScopeWith {
 			sawWith = true
 			continue
 		}
-		for _, b := range s.Bindings {
-			if b.Name == name {
-				return b, false
-			}
+		if v := s.vars[name]; v != nil {
+			return v, false
 		}
 	}
 	if b := a.builtin(name); b != nil {
-		return b, false
+		return b.Var, false
 	}
 	return nil, sawWith
 }
 
 // builtin returns a shared binding for a Nix global, or nil if name is not one.
 func (a *analyzer) builtin(name string) *Binding {
-	if !builtinNames[name] {
+	if !globalNames[name] {
 		return nil
 	}
 	if b, ok := a.file.builtins[name]; ok {
 		return b
 	}
 	b := &Binding{Name: name, AttrPath: name, Kind: Builtin, DefScope: a.file.Root}
+	b.Var = &Variable{Defs: []*Binding{b}}
 	a.file.builtins[name] = b
 	return b
 }
@@ -603,32 +610,37 @@ func positionLess(a, b syntax.Position) bool {
 	return a.Character < b.Character
 }
 
-// builtinNames is the set of Nix global identifiers. These are the names Nix
-// exposes without a `builtins.` prefix; keeping them here means real uses of
-// `import`, `map`, `true`, and friends resolve instead of appearing unresolved.
-var builtinNames = map[string]bool{
-	"abort":            true,
-	"baseNameOf":       true,
-	"break":            true,
-	"builtins":         true,
-	"derivation":       true,
-	"derivationStrict": true,
-	"dirOf":            true,
-	"false":            true,
-	"fetchGit":         true,
-	"fetchMercurial":   true,
-	"fetchTarball":     true,
-	"fetchTree":        true,
-	"fetchurl":         true,
-	"fromTOML":         true,
-	"import":           true,
-	"isNull":           true,
-	"map":              true,
-	"null":             true,
-	"placeholder":      true,
-	"removeAttrs":      true,
-	"scopedImport":     true,
-	"throw":            true,
-	"toString":         true,
-	"true":             true,
+// globalNames holds the names Nix defines without a `builtins.` prefix, as
+// TestGlobalsMatchNix checks against nix-instantiate. Every builtin that is not a
+// plain global is one under a `__` prefix. `__curPos` is missing on purpose: it is
+// syntax, and `inherit __curPos;` is an error.
+var globalNames = globalSet(`
+	abort baseNameOf break builtins derivation derivationStrict dirOf false
+	fetchGit fetchMercurial fetchTarball fetchTree fromTOML import isNull map null
+	placeholder removeAttrs scopedImport throw toString true
+`, `
+	add addDrvOutputDependencies addErrorContext all any appendContext attrNames
+	attrValues bitAnd bitOr bitXor catAttrs ceil compareVersions concatLists
+	concatMap concatStringsSep convertHash currentSystem currentTime deepSeq div
+	elem elemAt fetchClosure fetchurl filter filterSource findFile flakeRefToString
+	floor foldl' fromJSON functionArgs genList genericClosure getAttr getContext
+	getEnv getFlake groupBy hasAttr hasContext hashFile hashString head
+	intersectAttrs isAttrs isBool isFloat isFunction isInt isList isPath isString
+	langVersion length lessThan listToAttrs mapAttrs match mul nixPath nixVersion
+	outputOf parseDrvName parseFlakeRef partition path pathExists readDir readFile
+	readFileType replaceStrings seq sort split splitVersion storeDir storePath
+	stringLength sub substring tail toFile toJSON toPath toXML trace traceVerbose
+	tryEval typeOf unsafeDiscardOutputDependency unsafeDiscardStringContext
+	unsafeGetAttrPos warn zipAttrsWith
+`)
+
+func globalSet(plain, prefixed string) map[string]bool {
+	names := make(map[string]bool)
+	for _, name := range strings.Fields(plain) {
+		names[name] = true
+	}
+	for _, name := range strings.Fields(prefixed) {
+		names["__"+name] = true
+	}
+	return names
 }

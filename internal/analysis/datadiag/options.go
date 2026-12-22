@@ -215,35 +215,19 @@ func buildOptionDiagnostic(pathSoFar []string, r syntax.Range, suggestions []str
 	}
 }
 
-// moduleShape unwraps the file's single top-level expression through parens, let
-// bodies, and function bodies to the attribute set it defines, reporting whether a
-// function whose formals include `config` was passed through (the strong module
-// signal). A top level that is not ultimately an attribute set yields a zero node.
+// moduleShape looks through wrappers and function bodies to the attribute set the
+// file defines, reporting whether a function whose formals include `config` was
+// passed through (the strong module signal). A top level that is not ultimately an
+// attribute set yields a zero node.
 func moduleShape(tree *syntax.Tree) (body syntax.Node, configModule bool) {
-	var node syntax.Node
-	for _, child := range tree.Root().NamedChildren() {
-		node = child
-		break
+	node := syntax.Unwrap(tree.Body())
+	for node.Kind() == "function_expression" {
+		configModule = configModule || functionHasConfigFormal(node)
+		node = syntax.Unwrap(node.ChildByFieldName("body"))
 	}
-	for i := 0; i < maxUnwrap; i++ {
-		if node.IsZero() {
-			return syntax.Node{}, configModule
-		}
-		switch node.Kind() {
-		case "attrset_expression", "rec_attrset_expression":
-			return node, configModule
-		case "parenthesized_expression":
-			node = node.ChildByFieldName("expression")
-		case "let_expression":
-			node = node.ChildByFieldName("body")
-		case "function_expression":
-			if functionHasConfigFormal(node) {
-				configModule = true
-			}
-			node = node.ChildByFieldName("body")
-		default:
-			return syntax.Node{}, configModule
-		}
+	switch node.Kind() {
+	case "attrset_expression", "rec_attrset_expression":
+		return node, configModule
 	}
 	return syntax.Node{}, configModule
 }

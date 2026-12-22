@@ -224,31 +224,16 @@ func ensureInput(byName map[string]*Input, file *File, name string, nameRange sy
 	return input
 }
 
-// topLevelAttrset unwraps the file's single top-level expression through
-// function, let, and parenthesized wrappers until it reaches an attribute set.
+// topLevelAttrset returns the attribute set the file amounts to, looking through
+// wrappers and function bodies, or a zero node.
 func topLevelAttrset(tree *syntax.Tree) syntax.Node {
-	if tree == nil {
-		return syntax.Node{}
+	node := syntax.Unwrap(tree.Body())
+	for node.Kind() == "function_expression" {
+		node = syntax.Unwrap(node.ChildByFieldName("body"))
 	}
-	var node syntax.Node
-	for _, child := range tree.Root().NamedChildren() {
-		node = child
-		break
-	}
-	for i := 0; i < maxUnwrap; i++ {
-		if node.IsZero() {
-			return syntax.Node{}
-		}
-		switch node.Kind() {
-		case "attrset_expression", "rec_attrset_expression":
-			return node
-		case "parenthesized_expression":
-			node = node.ChildByFieldName("expression")
-		case "function_expression", "let_expression":
-			node = node.ChildByFieldName("body")
-		default:
-			return syntax.Node{}
-		}
+	switch node.Kind() {
+	case "attrset_expression", "rec_attrset_expression":
+		return node
 	}
 	return syntax.Node{}
 }
