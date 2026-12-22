@@ -76,11 +76,3 @@ func TestReparseUsesNewContent(t *testing.T) {
 		t.Fatalf("root text = %q, want updated content", got)
 	}
 }
-
-func TestPositionAtUsesUTF16Characters(t *testing.T) {
-	content := []byte("a😀b")
-	position := PositionAt(content, len("a😀"))
-	if position.Line != 0 || position.Character != 3 {
-		t.Fatalf("position = %+v, want line 0 character 3", position)
-	}
-}

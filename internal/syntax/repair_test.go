@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/textpos"
 )
 
 // sexp returns the tree-sitter S-expression of src, used to pin the raw recovery
@@ -165,9 +167,9 @@ func TestRepairParseMultipleSemicolonsAndMapping(t *testing.T) {
 	}
 	// The mapped position round-trips through the repaired content and lands on
 	// the same character it named in the original.
-	origPos := PositionAt([]byte(src), origEndOfThree)
+	origPos := textpos.NewIndex([]byte(src)).PositionAt(origEndOfThree)
 	mapped := res.MapPosition(origPos)
-	if got := byteOffsetAt(res.Tree.content, mapped); got != origEndOfThree+2 {
+	if got := res.Tree.OffsetAt(mapped); got != origEndOfThree+2 {
 		t.Errorf("MapPosition round-trip byte = %d, want %d", got, origEndOfThree+2)
 	}
 }

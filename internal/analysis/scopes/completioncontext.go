@@ -2,8 +2,6 @@ package scopes
 
 import (
 	"sort"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -99,7 +97,7 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 		return CompletionContext{}, false
 	}
 	content := tree.Content()
-	off := offsetAt(content, pos)
+	off := tree.OffsetAt(pos)
 
 	// A cursor inside the string value of an option binding completes that
 	// option's legal values. This is checked before the string/comment bail
@@ -119,7 +117,7 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 		segStart--
 	}
 	partial := string(content[segStart:off])
-	replace := syntax.Range{Start: syntax.PositionAt(content, segStart), End: pos}
+	replace := syntax.Range{Start: tree.PositionAt(segStart), End: pos}
 
 	// A `.` immediately before the segment means an attribute-path continuation.
 	if segStart > 0 && content[segStart-1] == '.' {
@@ -132,7 +130,7 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 // byte offset dotByte. It reconstructs the chain to the left of the dot from the
 // CST and classifies it as a package or option path.
 func dotCompletion(tree *syntax.Tree, content []byte, dotByte int, partial string, replace syntax.Range) (CompletionContext, bool) {
-	dotPos := syntax.PositionAt(content, dotByte)
+	dotPos := tree.PositionAt(dotByte)
 	chain := chainBeforeDot(tree, dotPos)
 	if chain.IsZero() {
 		return CompletionContext{}, false
@@ -395,7 +393,7 @@ func valueStringContext(tree *syntax.Tree, content []byte, off int) (CompletionC
 	// The attrpath ends just past the last non-space byte before the `=`. Anchor
 	// back onto the CST to read its segments and assemble the full option path,
 	// crossing the same binding hops the empty-body completion does.
-	attrpath := attrpathEndingAt(tree, syntax.PositionAt(content, j+1))
+	attrpath := attrpathEndingAt(tree, tree.PositionAt(j+1))
 	if attrpath.IsZero() {
 		return CompletionContext{}, false
 	}
@@ -431,8 +429,8 @@ func valueStringContext(tree *syntax.Tree, content []byte, off int) (CompletionC
 		Prefix:  full,
 		Partial: string(content[qOpen+1 : off]),
 		Replace: syntax.Range{
-			Start: syntax.PositionAt(content, qOpen+1),
-			End:   syntax.PositionAt(content, contentEnd),
+			Start: tree.PositionAt(qOpen + 1),
+			End:   tree.PositionAt(contentEnd),
 		},
 	}, true
 }
@@ -667,8 +665,7 @@ func gatherFlatSegments(errNode, chain syntax.Node, content []byte) ([]string, b
 		return nil, false
 	}
 	for i := end; i > 0; i-- {
-		prevEnd := children[i-1].Range().End
-		curStart := children[i].Range().Start
+		prevEnd, curStart := children[i-1].EndByte(), children[i].StartByte()
 		if !onlyDotBetween(content, prevEnd, curStart) &&
 			!bindingOpenBetween(content, prevEnd, curStart) {
 			break
@@ -697,10 +694,9 @@ func flatChildSegments(child syntax.Node) ([]string, bool) {
 	return []string{v}, true
 }
 
-// onlyDotBetween reports whether the source between two positions is exactly one
+// onlyDotBetween reports whether the source between two byte offsets is exactly one
 // `.` surrounded only by whitespace.
-func onlyDotBetween(content []byte, from, to syntax.Position) bool {
-	a, b := offsetAt(content, from), offsetAt(content, to)
+func onlyDotBetween(content []byte, a, b int) bool {
 	if a < 0 || b > len(content) || a > b {
 		return false
 	}
@@ -717,12 +713,11 @@ func onlyDotBetween(content []byte, from, to syntax.Position) bool {
 	return dots == 1
 }
 
-// bindingOpenBetween reports whether the source between two positions is exactly
+// bindingOpenBetween reports whether the source between two byte offsets is exactly
 // `= {` or `= rec {` (with arbitrary whitespace): the separator a flattened
 // enclosing binding leaves between its attrpath and its nested set's first
 // segment inside a shared ERROR node.
-func bindingOpenBetween(content []byte, from, to syntax.Position) bool {
-	a, b := offsetAt(content, from), offsetAt(content, to)
+func bindingOpenBetween(content []byte, a, b int) bool {
 	if a < 0 || b > len(content) || a > b {
 		return false
 	}
@@ -782,30 +777,4 @@ func isIdentContinue(b byte) bool {
 	default:
 		return false
 	}
-}
-
-// offsetAt converts an LSP position into a UTF-8 byte offset into content, the
-// inverse of syntax.PositionAt.
-func offsetAt(content []byte, pos syntax.Position) int {
-	cur := syntax.Position{}
-	for i := 0; i < len(content); {
-		if cur == pos {
-			return i
-		}
-		if cur.Line > pos.Line || (cur.Line == pos.Line && cur.Character > pos.Character) {
-			return i
-		}
-		r, size := utf8.DecodeRune(content[i:])
-		if r == utf8.RuneError && size == 0 {
-			break
-		}
-		if r == '\n' {
-			cur.Line++
-			cur.Character = 0
-		} else {
-			cur.Character += len(utf16.Encode([]rune{r}))
-		}
-		i += size
-	}
-	return len(content)
 }

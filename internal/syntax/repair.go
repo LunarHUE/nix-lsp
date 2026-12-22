@@ -2,8 +2,8 @@ package syntax
 
 import (
 	"context"
-	"unicode/utf16"
-	"unicode/utf8"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/textpos"
 )
 
 // repair.go implements a bounded source-repair loop, the fixSrc half of gopls's
@@ -56,6 +56,8 @@ type RepairResult struct {
 	Repaired bool
 	Original []byte
 	Edits    []RepairEdit
+	// lines indexes Original. It is set on every repaired result.
+	lines *textpos.Index
 }
 
 // UnrepairedResult wraps an already-clean (or deliberately un-repaired) tree as a
@@ -110,7 +112,7 @@ func RepairParse(ctx context.Context, content []byte) (*RepairResult, error) {
 		// consumers can still walk it, and report no repair.
 		return &RepairResult{Tree: tree, Repaired: false, Original: original}, nil
 	}
-	return &RepairResult{Tree: current, Repaired: true, Original: original, Edits: edits}, nil
+	return &RepairResult{Tree: current, Repaired: true, Original: original, Edits: edits, lines: tree.lines}, nil
 }
 
 // firstMissingSemicolonOffset returns the earliest byte offset in tree's content
@@ -122,13 +124,12 @@ func RepairParse(ctx context.Context, content []byte) (*RepairResult, error) {
 // ';' belongs at. Picking the smallest offset makes the loop fix errors front to
 // back deterministically.
 func firstMissingSemicolonOffset(tree *Tree) (int, bool) {
-	content := tree.content
 	best := -1
 	for _, d := range tree.Diagnostics() {
 		if !isMissingSemicolonDiagnostic(d) {
 			continue
 		}
-		off := byteOffsetAt(content, d.Range.Start)
+		off := tree.OffsetAt(d.Range.Start)
 		if best == -1 || off < best {
 			best = off
 		}
@@ -248,36 +249,7 @@ func (r *RepairResult) MapPosition(orig Position) Position {
 	if r == nil || !r.Repaired {
 		return orig
 	}
-	origOff := byteOffsetAt(r.Original, orig)
+	origOff := r.lines.OffsetAt(orig)
 	repairedOff := r.MapOffset(origOff)
-	return PositionAt(r.Tree.content, repairedOff)
-}
-
-// byteOffsetAt converts an LSP position (line, UTF-16 column) into a UTF-8 byte
-// offset in content, the inverse of PositionAt. A position past the end of its
-// line clamps to the line's newline; a position past the end of content clamps to
-// len(content). It counts columns in UTF-16 code units to match PositionAt.
-func byteOffsetAt(content []byte, pos Position) int {
-	line, col := 0, 0
-	for i := 0; i < len(content); {
-		if line == pos.Line && col >= pos.Character {
-			return i
-		}
-		r, size := utf8.DecodeRune(content[i:])
-		if r == utf8.RuneError && size == 0 {
-			break
-		}
-		if r == '\n' {
-			if line == pos.Line {
-				return i
-			}
-			line++
-			col = 0
-			i += size
-			continue
-		}
-		col += len(utf16.Encode([]rune{r}))
-		i += size
-	}
-	return len(content)
+	return r.Tree.PositionAt(repairedOff)
 }

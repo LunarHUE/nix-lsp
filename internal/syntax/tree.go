@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	sitter "github.com/smacker/go-tree-sitter"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/textpos"
 )
 
 // Severity classifies how serious a diagnostic is. Its zero value is
@@ -54,17 +56,24 @@ type Edit struct {
 // that can touch the cache is serialized through nav. Pure reads of a node's own
 // data (kind, text, range) do not touch the cache and need no locking.
 type Tree struct {
-	tree    *sitter.Tree
-	content []byte
-	nav     *sync.Mutex
+	tree *sitter.Tree
+	*source
 }
 
-// Node is a lightweight syntax node wrapper. It carries the owning tree's nav
-// mutex so navigation from any node stays serialized with the rest of the tree.
-type Node struct {
-	node    *sitter.Node
+// source is the state shared by a tree and all of its nodes: the parsed bytes,
+// their line index and the navigation lock.
+type source struct {
 	content []byte
-	nav     *sync.Mutex
+	lines   *textpos.Index
+	nav     sync.Mutex
+}
+
+// Node is a lightweight syntax node wrapper. It carries the owning tree's source
+// so navigation from any node stays serialized with the rest of the tree. source
+// is nil only in the zero Node.
+type Node struct {
+	node *sitter.Node
+	*source
 }
 
 // Parse parses Nix source into a syntax tree with a background context, so the
@@ -90,7 +99,7 @@ func ParseCtx(ctx context.Context, content []byte) (*Tree, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse nix: %w", err)
 	}
-	return &Tree{tree: tree, content: copied, nav: &sync.Mutex{}}, nil
+	return &Tree{tree: tree, source: &source{content: copied, lines: textpos.NewIndex(copied)}}, nil
 }
 
 // Reparse reparses content. Edits are accepted for API stability; this session
@@ -107,7 +116,7 @@ func (t *Tree) Root() Node {
 	t.nav.Lock()
 	root := t.tree.RootNode()
 	t.nav.Unlock()
-	return wrapNode(root, t.content, t.nav)
+	return wrapNode(root, t.source)
 }
 
 // Content returns a copy of the parsed content.
@@ -210,7 +219,7 @@ func rawChildren(node Node) []Node {
 	count := int(node.node.ChildCount())
 	children := make([]Node, 0, count)
 	for i := 0; i < count; i++ {
-		children = append(children, wrapNode(node.node.Child(i), node.content, node.nav))
+		children = append(children, wrapNode(node.node.Child(i), node.source))
 	}
 	node.nav.Unlock()
 	return children
@@ -478,7 +487,7 @@ func (t *Tree) Walk(fn func(Node) bool) {
 	t.nav.Lock()
 	root := t.tree.RootNode()
 	t.nav.Unlock()
-	walkNode(wrapNode(root, t.content, t.nav), fn)
+	walkNode(wrapNode(root, t.source), fn)
 }
 
 // Kind returns the tree-sitter node type.
@@ -502,7 +511,23 @@ func (n Node) Range() Range {
 	if n.node == nil {
 		return Range{}
 	}
-	return rangeForBytes(n.content, n.node.StartByte(), n.node.EndByte())
+	return n.lines.RangeAt(int(n.node.StartByte()), int(n.node.EndByte()))
+}
+
+// StartByte returns the byte offset where this node starts.
+func (n Node) StartByte() int {
+	if n.node == nil {
+		return 0
+	}
+	return int(n.node.StartByte())
+}
+
+// EndByte returns the byte offset just past this node.
+func (n Node) EndByte() int {
+	if n.node == nil {
+		return 0
+	}
+	return int(n.node.EndByte())
 }
 
 // ChildByFieldName returns a named field child.
@@ -513,7 +538,7 @@ func (n Node) ChildByFieldName(name string) Node {
 	n.nav.Lock()
 	child := n.node.ChildByFieldName(name)
 	n.nav.Unlock()
-	return wrapNode(child, n.content, n.nav)
+	return wrapNode(child, n.source)
 }
 
 // NamedChildren returns this node's named children.
@@ -527,7 +552,7 @@ func (n Node) NamedChildren() []Node {
 	count := int(n.node.NamedChildCount())
 	children := make([]Node, 0, count)
 	for i := 0; i < count; i++ {
-		children = append(children, wrapNode(n.node.NamedChild(i), n.content, n.nav))
+		children = append(children, wrapNode(n.node.NamedChild(i), n.source))
 	}
 	return children
 }
@@ -540,7 +565,7 @@ func (n Node) Parent() Node {
 	n.nav.Lock()
 	parent := n.node.Parent()
 	n.nav.Unlock()
-	return wrapNode(parent, n.content, n.nav)
+	return wrapNode(parent, n.source)
 }
 
 // IsZero reports whether this wrapper has no underlying node.
@@ -627,11 +652,11 @@ func walkNode(node Node, fn func(Node) bool) {
 	}
 }
 
-func wrapNode(node *sitter.Node, content []byte, nav *sync.Mutex) Node {
+func wrapNode(node *sitter.Node, src *source) Node {
 	if node == nil || node.IsNull() {
-		return Node{content: content, nav: nav}
+		return Node{source: src}
 	}
-	return Node{node: node, content: content, nav: nav}
+	return Node{node: node, source: src}
 }
 
 func cloneBytes(content []byte) []byte {

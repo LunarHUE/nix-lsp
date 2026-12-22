@@ -1,53 +1,26 @@
 package syntax
 
-import (
-	"unicode/utf16"
-	"unicode/utf8"
-)
+import "github.com/wesleybaldwin/nix-lsp/internal/textpos"
 
-// Position is a zero-based LSP position. Character is counted in UTF-16 code
-// units, as required by the LSP specification.
-type Position struct {
-	Line      int
-	Character int
-}
+// Position is a zero-based LSP position, counted in UTF-16 code units.
+type Position = textpos.Position
 
 // Range identifies a half-open LSP range.
-type Range struct {
-	Start Position
-	End   Position
+type Range = textpos.Range
+
+// PositionAt converts a byte offset in the tree's content into an LSP position.
+func (t *Tree) PositionAt(offset int) Position {
+	if t == nil || t.source == nil {
+		return Position{}
+	}
+	return t.lines.PositionAt(offset)
 }
 
-// PositionAt converts a UTF-8 byte offset into an LSP UTF-16 position.
-func PositionAt(content []byte, offset int) Position {
-	if offset < 0 {
-		offset = 0
+// OffsetAt converts an LSP position into a byte offset in the tree's content,
+// clamping a position past the end of its line to the end of that line.
+func (t *Tree) OffsetAt(pos Position) int {
+	if t == nil || t.source == nil {
+		return 0
 	}
-	if offset > len(content) {
-		offset = len(content)
-	}
-
-	position := Position{}
-	for i := 0; i < offset; {
-		r, size := utf8.DecodeRune(content[i:])
-		if r == utf8.RuneError && size == 0 {
-			break
-		}
-		if r == '\n' {
-			position.Line++
-			position.Character = 0
-			i += size
-			continue
-		}
-		position.Character += len(utf16.Encode([]rune{r}))
-		i += size
-	}
-	return position
-}
-
-func rangeForBytes(content []byte, start, end uint32) Range {
-	return Range{
-		Start: PositionAt(content, int(start)),
-		End:   PositionAt(content, int(end)),
-	}
+	return t.lines.OffsetAt(pos)
 }
