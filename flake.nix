@@ -234,8 +234,37 @@
             runHook postInstall
           '';
         };
+
+        test-editor = pkgs.writeShellApplication {
+          name = "test-editor";
+          runtimeInputs = [
+            pkgs.git
+            pkgs.nixfmt
+            pkgs.nodejs_22
+            pkgs.xvfb-run
+          ];
+          text = ''
+            exec xvfb-run -a node ${vsixSrc}/editors/vscode/test/editor/run.js \
+              ${pkgs.vscodium}/lib/vscode/codium ${unpackedVsix}/extension "$@"
+          '';
+        };
+
+        # What an editor has after it installed the VSIX.
+        unpackedVsix = pkgs.runCommand "nixls-vsix-unpacked" { nativeBuildInputs = [ pkgs.unzip ]; } ''
+          unzip -q ${vsix}/nixls-${vsceTarget}.vsix 'extension/*' -d $out
+        '';
       in
       {
+        # `nix run .#test-editor` tries the VSIX in a real editor. It is not a check,
+        # because it needs the editor and a display. nightly.yml runs it.
+        apps = nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          test-editor = {
+            type = "app";
+            program = nixpkgs.lib.getExe test-editor;
+            meta.description = "Test the extension in a real editor";
+          };
+        };
+
         # `nix fmt` formats Nix files with nixfmt (RFC 166 style). The
         # `checks.format` gate below enforces this for flake.nix only.
         formatter = pkgs.nixfmt;

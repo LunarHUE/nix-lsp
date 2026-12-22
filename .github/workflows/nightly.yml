@@ -1,8 +1,10 @@
 # Checks that take too long for a push: the corpus tests on real repositories,
-# many random sessions and broken files, and the cost of indexing nixpkgs.
+# many random sessions and broken files, the cost of indexing nixpkgs, and the
+# extension in a real editor.
 #
 # The repositories are untrusted. They are only read, never built or evaluated:
-# this job installs no Nix, has no secrets and can only read this repository.
+# their job installs no Nix, has no secrets and can only read this repository. The
+# editor has a job of its own, which needs Nix and does not fetch them.
 name: nightly
 
 on:
@@ -86,3 +88,16 @@ jobs:
           part "random sessions" go test -count=1 -timeout 30m -run '^TestRandomSessions$' ./internal/server
           part "broken files" go test -count=1 -timeout 60m -run '^TestMutations$' ./internal/growth
           exit "$failed"
+
+  editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@v22
+        with:
+          determinate: true
+      - name: Test the extension in the editor
+        run: nix run .#test-editor
