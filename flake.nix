@@ -203,7 +203,7 @@
           pname = "nixls-vsix";
           inherit version;
           src = "${vsixSrc}/editors/vscode";
-          npmDepsHash = "sha256-+GNCcK8sNKbtrD2ooOxm0R32hMIXEzi327/tUq4XvKc=";
+          npmDepsHash = "sha256-0wlUU8v7SgpYjZGfVJIM/H+f9GYi/nsvMol2oYFxHUc=";
           npmBuildScript = "compile";
           dontNpmInstall = true;
           nativeBuildInputs = [
