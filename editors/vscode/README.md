@@ -7,9 +7,11 @@ there is nothing else to install.
 
 - **Checks** the whole workspace: unused and duplicate names, missing files, misspelled
   options and packages, wrong option types, and common mistakes in modules and flakes.
-- **Completion** for options, packages, builtins, names in scope and file paths.
-- **Hover** with the documentation of NixOS options and builtins, package versions, and
-  the locked revision of flake inputs.
+- **Completion** for options, packages, builtins, `lib` functions, function arguments,
+  names in scope and file paths.
+- **Hover** with the documentation of NixOS options, builtins and `lib` functions, package
+  versions, and the locked revision of flake inputs.
+- **Signature help** with the arguments of the function you are calling.
 - **Go to definition**, references and symbol search across files.
 - **Rename** for variables and arguments, including the callers of a file.
 - **Quick fixes** that remove unused code, add a missing argument, update a hash or add

@@ -93,6 +93,9 @@ func AllRefs(tree *syntax.Tree) []Ref {
 	return refs
 }
 
+// RefOf returns the static relative path that node is, as in AllRefs.
+func RefOf(node syntax.Node) (Ref, bool) { return refFor(unwrapParenthesized(node)) }
+
 func walk(tree *syntax.Tree, visit func(syntax.Node)) {
 	if tree == nil {
 		return

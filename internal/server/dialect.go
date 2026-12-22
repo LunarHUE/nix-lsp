@@ -391,11 +391,11 @@ func (h *Handler) builtinCompletion(d dialect.Dialect, cctx scopes.CompletionCon
 }
 
 // resolveBuiltinDoc fills in the documentation of a builtin item.
-func (h *Handler) resolveBuiltinDoc(item *CompletionItem) {
+func (h *Handler) resolveBuiltinDoc(ctx context.Context, item *CompletionItem) {
 	b, ok := dialect.LookupBuiltin(item.Data.Attr)
 	if !ok {
 		return
 	}
-	d := h.session.Snapshot().Dialect
+	d := h.snapshot(ctx).Dialect
 	item.Documentation = &MarkupContent{Kind: "markdown", Value: builtinMarkdown(d, b, "builtins."+b.Name)}
 }

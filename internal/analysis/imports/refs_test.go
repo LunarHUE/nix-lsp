@@ -120,3 +120,12 @@ func TestRefsThroughPipes(t *testing.T) {
 		t.Fatalf("Refs() = %q, want %q", got, want)
 	}
 }
+
+func TestRefOf(t *testing.T) {
+	for src, want := range map[string]string{"./a.nix": "./a.nix", "(../b.nix)": "../b.nix", "/a.nix": "", "./${x}.nix": "", "a": ""} {
+		ref, ok := imports.RefOf(parse(t, src).Body())
+		if ref.Literal != want || ok != (want != "") {
+			t.Errorf("RefOf(%s) = %q, %v, want %q", src, ref.Literal, ok, want)
+		}
+	}
+}

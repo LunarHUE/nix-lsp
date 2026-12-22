@@ -102,6 +102,15 @@ var shapes = map[string]func(n int) string{
 	},
 	"used":  func(n int) string { return "let x = 1; in [\n" + lines(n, "  x { inherit x; }\n") + "]\n" },
 	"calls": func(n int) string { return "{\n" + lines(n, "  a# = import ./x.nix { q = #; };\n") + "}\n" },
+	"lib": func(n int) string {
+		return "{ lib }: {\n" + lines(n, "  a# = lib.concatStringsSep \",\" [ ];\n") + "}\n"
+	},
+	"open-call": func(n int) string {
+		return "{\n" + lines(n/2, "  a# = import ./x.nix { q = #; };\n") + "  b = import ./x.nix { \n" + lines(n/2, "  c# = import ./x.nix { q = #; };\n") + "}\n"
+	},
+	"open-lib": func(n int) string {
+		return "{ lib }: {\n" + lines(n/2, "  a# = lib.id #;\n") + "  b = lib.\n" + lines(n/2, "  c# = lib.id #;\n") + "}\n"
+	},
 	"fetchers": func(n int) string {
 		return "{ fetchurl }: rec {\n  v = \"1\";\n" + lines(n, "  s# = fetchurl { url = \"https://e.org/${v}\"; hash = \""+hash+"\"; };\n") + "}\n"
 	},
@@ -134,6 +143,10 @@ func newInput(t testing.TB, source string) *input {
 	t.Helper()
 	in := &input{source: []byte(source), path: filepath.Join(t.TempDir(), "a.nix")}
 	if err := os.WriteFile(in.path, in.source, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The file that most shapes import.
+	if err := os.WriteFile(filepath.Join(filepath.Dir(in.path), "x.nix"), []byte("{ q, r ? 1 }: q"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var err error
@@ -236,6 +249,13 @@ var stages = map[string]func(in *input){
 	"request/folding":      request(lsp.MethodTextDocumentFoldingRange),
 	"request/code actions": request(lsp.MethodTextDocumentCodeAction),
 	"request/links":        request(lsp.MethodTextDocumentDocumentLink),
+
+	"request/signature help":      requestAt(lsp.MethodTextDocumentSignatureHelp, " { "),
+	"request/argument completion": requestAt(lsp.MethodTextDocumentCompletion, " { "),
+	"request/argument hover":      requestAt(lsp.MethodTextDocumentHover, " { "),
+	"request/lib completion":      requestAt(lsp.MethodTextDocumentCompletion, "lib."),
+	"request/lib hover":           requestAt(lsp.MethodTextDocumentHover, "lib."),
+
 	"request/remove unused": func(in *input) {
 		var params map[string]any
 		json.Unmarshal(in.position, &params)
@@ -276,6 +296,49 @@ func request(method string) func(in *input) {
 	return func(in *input) { in.handler.Handle(context.Background(), method, in.position) }
 }
 
+// requestAt asks about the end of the first mark from the middle on.
+func requestAt(method, mark string) func(in *input) {
+	return func(in *input) { in.ask(method, mark) }
+}
+
+func (in *input) ask(method, mark string) (any, error) {
+	pos := in.middle
+	from := in.tree.OffsetAt(pos)
+	if i := bytes.Index(in.source[from:], []byte(mark)); i >= 0 {
+		pos = in.tree.PositionAt(from + i + len(mark))
+	}
+	uri, err := vfs.PathToURI(in.path)
+	if err != nil {
+		return nil, err
+	}
+	params, err := json.Marshal(map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"position":     map[string]int{"line": pos.Line, "character": pos.Character},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return in.handler.Handle(context.Background(), method, params)
+}
+
+// TestCallStages checks that the stages for calls measure an answer.
+func TestCallStages(t *testing.T) {
+	for _, tc := range []struct{ shape, method, mark string }{
+		{"calls", lsp.MethodTextDocumentSignatureHelp, " { "},
+		{"calls", lsp.MethodTextDocumentCompletion, " { "},
+		{"calls", lsp.MethodTextDocumentHover, " { "},
+		{"open-call", lsp.MethodTextDocumentSignatureHelp, " { "},
+		{"open-call", lsp.MethodTextDocumentCompletion, " { "},
+		{"lib", lsp.MethodTextDocumentCompletion, "lib."},
+		{"lib", lsp.MethodTextDocumentHover, "lib."},
+		{"open-lib", lsp.MethodTextDocumentCompletion, "lib."},
+	} {
+		if answer, err := newInput(t, shapes[tc.shape](20)).ask(tc.method, tc.mark); answer == nil || err != nil {
+			t.Errorf("%s: %s after %q: got %v, %v", tc.shape, tc.method, tc.mark, answer, err)
+		}
+	}
+}
+
 // known lists the cases that still grow too fast, by "shape: stage", with the
 // change that fixes each. Delete an entry once its case passes.
 var known = map[string]string{
@@ -283,6 +346,9 @@ var known = map[string]string{
 	"deep-concat: all paths":          "step 4, stop the walk at strings",
 	"deep-concat: request/definition": "step 4, stop the walk at strings",
 	"deep-concat: request/hover":      "step 4, stop the walk at strings",
+	// These ask for hover too.
+	"deep-concat: request/argument hover": "step 4, stop the walk at strings",
+	"deep-concat: request/lib hover":      "step 4, stop the walk at strings",
 }
 
 // TestGrowth runs every stage on every shape at two sizes and compares the steps

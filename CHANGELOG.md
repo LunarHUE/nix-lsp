@@ -10,6 +10,10 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **An Install Nix button.** When Nix is missing on Linux or macOS, the editor offers to
   install it instead of only showing an error. It shows the command first and runs it in
   a terminal after you agree. "nixls: Install Nix" in the command palette does the same.
+- **Help while you write a call.** The editor shows the arguments of the function you are
+  calling, and completes their names. This works for functions in the file, files you
+  `import` or `callPackage`, nixpkgs `lib` and common builders. Hover explains `lib`
+  functions and arguments, and `lib.` completes with documentation.
 
 ### Changed (2026-12-22)
 

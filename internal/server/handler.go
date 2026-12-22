@@ -156,6 +156,7 @@ var handledMethods = []string{
 	lsp.MethodTextDocumentDefinition,
 	lsp.MethodTextDocumentHover,
 	lsp.MethodTextDocumentCompletion,
+	lsp.MethodTextDocumentSignatureHelp,
 	lsp.MethodCompletionItemResolve,
 	lsp.MethodTextDocumentDocumentHighlight,
 	lsp.MethodTextDocumentReferences,
@@ -239,8 +240,10 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		return h.hover(ctx, params)
 	case lsp.MethodTextDocumentCompletion:
 		return h.completion(ctx, params)
+	case lsp.MethodTextDocumentSignatureHelp:
+		return h.signatureHelp(ctx, params)
 	case lsp.MethodCompletionItemResolve:
-		return h.completionResolve(params)
+		return h.completionResolve(ctx, params)
 	case lsp.MethodTextDocumentDocumentHighlight:
 		return h.documentHighlight(ctx, params)
 	case lsp.MethodTextDocumentReferences:
@@ -307,6 +310,7 @@ func (h *Handler) initialize(params json.RawMessage) (any, error) {
 			WorkspaceSymbolProvider:   true,
 			CodeActionProvider:        true,
 			CompletionProvider:        &lsp.CompletionOptions{TriggerCharacters: []string{"\"", ".", "/"}, ResolveProvider: true},
+			SignatureHelpProvider:     &lsp.SignatureHelpOptions{TriggerCharacters: []string{" ", "{"}, RetriggerCharacters: []string{"=", ";"}},
 
 			DocumentFormattingProvider: true,
 			DocumentLinkProvider:       &lsp.DocumentLinkOptions{},

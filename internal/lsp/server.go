@@ -530,6 +530,7 @@ type ServerCapabilities struct {
 	InlayHintProvider         bool                   `json:"inlayHintProvider,omitempty"`
 	ExecuteCommandProvider    *ExecuteCommandOptions `json:"executeCommandProvider,omitempty"`
 	CompletionProvider        *CompletionOptions     `json:"completionProvider,omitempty"`
+	SignatureHelpProvider     *SignatureHelpOptions  `json:"signatureHelpProvider,omitempty"`
 
 	DocumentFormattingProvider bool                 `json:"documentFormattingProvider,omitempty"`
 	DocumentLinkProvider       *DocumentLinkOptions `json:"documentLinkProvider,omitempty"`
@@ -562,6 +563,13 @@ type ExecuteCommandOptions struct {
 type CompletionOptions struct {
 	TriggerCharacters []string `json:"triggerCharacters,omitempty"`
 	ResolveProvider   bool     `json:"resolveProvider,omitempty"`
+}
+
+// SignatureHelpOptions advertises textDocument/signatureHelp. The first characters
+// open the help, and the others only update one that is open.
+type SignatureHelpOptions struct {
+	TriggerCharacters   []string `json:"triggerCharacters,omitempty"`
+	RetriggerCharacters []string `json:"retriggerCharacters,omitempty"`
 }
 
 type ServerInfo struct {

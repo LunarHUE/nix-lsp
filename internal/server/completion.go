@@ -48,6 +48,8 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 		return h.valueStringCompletion(cctx)
 	case scopes.BuiltinAttr:
 		return dropTaken(h.builtinCompletion(file.Dialect, cctx), cctx)
+	case scopes.LibAttr:
+		return dropTaken(libCompletion(cctx), cctx)
 	}
 	return nil
 }

@@ -25,8 +25,9 @@ type MarkupContent struct {
 }
 
 // hover answers textDocument/hover. The first of these that applies wins: a flake
-// input, a path literal, a nixpkgs package, a NixOS option, and what a local name
-// is bound to. Every other position returns null.
+// input, a path literal, a name in lib or an argument of a known function, a nixpkgs
+// package, a NixOS option, and what a local name is bound to. Every other position
+// returns null.
 func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error) {
 	decoded, err := decode[textDocumentPositionParams]("hover", params)
 	if err != nil {
@@ -54,6 +55,9 @@ func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error
 		return nil, err
 	}
 	if hover := h.pathHover(doc, pos); hover != nil {
+		return hover, nil
+	}
+	if hover := h.callHover(ctx, doc, file, pos); hover != nil {
 		return hover, nil
 	}
 	if hover := h.packageHover(doc, file, pos); hover != nil {

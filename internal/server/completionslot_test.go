@@ -159,7 +159,7 @@ func TestCompletionInherit(t *testing.T) {
 		{"set in this file, listed", "let ports = { http = 80; https = 443; }; in { inherit (ports) http h▮; }", []string{"https"}},
 		{"set with quoted names", "let s = { \"a b\" = 1; ac = 2; }; in { inherit (s) a▮; }", []string{"a b", "ac"}},
 		{"unknown source", "{ foo }: { inherit (foo) a▮; }", nil},
-		{"lib is left to others", "{ lib, ... }: { inherit (lib) mk▮; }", nil},
+		{"lib", "{ lib, ... }: { inherit (lib) mapAttrsT▮; }", []string{"mapAttrsToList", "mapAttrsToListRecursive", "mapAttrsToListRecursiveCond"}},
 		{"in the source", "{ config, ... }: { inherit (config.networking.▮) a; }", []string{"firewall", "hostId", "wireguard"}},
 
 		{"plain, blank", "{ alpha, beta }: { inherit ▮ }", []string{"alpha", "beta"}},

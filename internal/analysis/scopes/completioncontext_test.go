@@ -329,3 +329,33 @@ func TestCompletionContextValueString(t *testing.T) {
 		})
 	}
 }
+
+func TestCompletionContextLib(t *testing.T) {
+	tests := []struct{ src, want string }{
+		{"{ lib }: { a = lib.¦ }", "LibAttr  "},
+		{"{ lib }: { a = lib.types.li¦st }", "LibAttr types li"},
+		{"{ lib }: {\n a = lib.¦\n b = 1; }", "LibAttr  "},
+		{"{ lib }: { a = f { b = lib.mk¦", "LibAttr  mk"},
+		{"{ pkgs }: pkgs.lib.mk¦", "LibAttr  mk"},
+		{"{ pkgs }: pkgs.li¦", "PkgAttr  li"},
+		{"{ lib }: { inherit (lib.types) s¦; }", "LibAttr types s"},
+		{"{ lib }: lib.${x}.¦", "None  "},
+		{"let lib = { }; in lib.¦", "None  "},
+		{"{ lib }: builtins.a.¦", "None  "},
+	}
+	for _, tc := range tests {
+		before, after, _ := strings.Cut(tc.src, "¦")
+		src := before + after
+		tree, err := syntax.Parse([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := CompletionContextAt(Analyze(tree), tree, posAtByte(src, len(before)))
+		if !ok {
+			got = CompletionContext{}
+		}
+		if text := got.Kind.String() + " " + strings.Join(got.Prefix, ".") + " " + got.Partial; text != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.src, text, tc.want)
+		}
+	}
+}

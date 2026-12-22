@@ -42,6 +42,8 @@ const (
 	// PathEntry completes a file or directory name in a path literal. Prefix holds
 	// one element, the directory as typed, such as "./modules/".
 	PathEntry
+	// LibAttr completes an attribute of nixpkgs' lib. Prefix is the path below it.
+	LibAttr
 )
 
 // String returns a stable label for a completion kind, used in tests.
@@ -65,6 +67,8 @@ func (k CompletionKind) String() string {
 		return "SetName"
 	case PathEntry:
 		return "PathEntry"
+	case LibAttr:
+		return "LibAttr"
 	default:
 		return "None"
 	}
@@ -137,11 +141,17 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 			cctx.Taken = takenBelow(c.frame.attr, c.frame.taken, after)
 			return cctx, ok
 		}
+		var cctx CompletionContext
 		chain, ok := c.chain(len(c.tokens) - 2)
-		if !ok {
-			return CompletionContext{}, false
+		if ok {
+			cctx, ok = classifyBase(chain[0], chain[1:], partial, replace)
 		}
-		return classifyBase(chain[0], chain[1:], partial, replace)
+		if !ok || cctx.Kind == PkgAttr && len(cctx.Prefix) > 0 && cctx.Prefix[0] == "lib" {
+			if path, ok := libPrefix(file, tree, content, start, end, c.frame); ok {
+				return CompletionContext{Kind: LibAttr, Prefix: path, Partial: partial, Replace: replace}, true
+			}
+		}
+		return cctx, ok
 
 	case c.frame.kind == frameSet && c.frame.naming() && (c.after("{") || c.after(";")):
 		return attrNameContext(content[end:], partial, replace, c.frame)
@@ -206,12 +216,59 @@ func inheritContext(file *File, tree *syntax.Tree, content []byte, start, end in
 		cctx.Bindings = inheritable(file, tree.PositionAt(start), c.frame)
 		return cctx, true
 	}
-	return sourceContext(cctx, file.Origin(inheritSource(tree, start)))
+	source := inheritSource(tree, start)
+	if path, ok := file.LibPath(source); ok {
+		cctx.Kind, cctx.Prefix = LibAttr, path
+		return cctx, true
+	}
+	return sourceContext(cctx, file.Origin(source))
+}
+
+// libPrefix returns the path below nixpkgs' lib that the word from start to end is
+// selected from. f is the frame around the word.
+func libPrefix(file *File, tree *syntax.Tree, content []byte, start, end int, f *frame) ([]string, bool) {
+	if file == nil {
+		return nil, false
+	}
+	// Without a word, the select would take the next name in the file.
+	word := string(content[start:end])
+	best, fewest := tree, tree.ErrorCount()
+	if word == "" {
+		word, best = "x", nil
+	}
+	content = syntax.Around(content, start)
+	ending := ""
+	if f.kind == frameSet || f.kind == frameLet {
+		ending = ";"
+	}
+	c := scanCursor(content[:start])
+	for _, rest := range []string{string(content[end:]), ";" + string(content[end:]), ending + c.closers()} {
+		if best != nil && fewest == 0 {
+			break
+		}
+		candidate, err := syntax.Parse([]byte(string(content[:start]) + word + rest))
+		if err != nil {
+			continue
+		}
+		if n := candidate.ErrorCount(); best == nil || n < fewest {
+			best, fewest = candidate, n
+		}
+	}
+	if best == nil {
+		return nil, false
+	}
+	if best != tree {
+		file = AnalyzeIn(file.Dialect, best)
+	}
+	name, ok := file.LibraryNameAt(best, best.PositionAt(start))
+	if !ok || !name.Lib {
+		return nil, false
+	}
+	return name.Path[:len(name.Path)-1], true
 }
 
 // sourceContext completes the attributes of o, the source of an inherit. A source
-// this package does not know, such as `lib`, offers nothing. Library functions
-// belong here once an Origin can name them.
+// this package does not know offers nothing.
 func sourceContext(cctx CompletionContext, o Origin) (CompletionContext, bool) {
 	cctx.Prefix = o.Rest
 	switch {

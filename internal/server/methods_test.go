@@ -46,6 +46,7 @@ func capabilityMappings(caps lsp.ServerCapabilities) []capabilityMapping {
 			lsp.MethodTextDocumentCompletion,
 			lsp.MethodCompletionItemResolve,
 		}},
+		{"signatureHelpProvider", caps.SignatureHelpProvider != nil, []string{lsp.MethodTextDocumentSignatureHelp}},
 		{"renameProvider", caps.RenameProvider != nil, []string{
 			lsp.MethodTextDocumentRename,
 			lsp.MethodTextDocumentPrepareRename,

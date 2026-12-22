@@ -45,8 +45,8 @@ type CompletionItem struct {
 // completionItem/resolve can fill in its Documentation on demand rather than
 // rendering full markdown for every item in the list. LSP round-trips the data
 // field verbatim, so it stays minimal and versionless: Source selects the
-// dataset ("option", "package", or "wellknown") and Path/Attr identify the entry
-// to look up. Items with nothing to resolve (groups, locals) carry no Data.
+// dataset ("option", "package", "wellknown", "builtin" or "lib") and Path/Attr
+// identify the entry to look up. Items with nothing to resolve (groups, locals) carry no Data.
 type CompletionData struct {
 	Source string   `json:"source"`
 	Path   []string `json:"path,omitempty"`
@@ -70,9 +70,10 @@ type CompletionList struct {
 // completion answers textDocument/completion. In the workspace root flake.nix it
 // first offers declared input names inside a follows target string or the outputs
 // formals, exactly as before. When that does not apply, any workspace .nix file
-// falls through to dataset- and scope-aware contextual completion (option paths,
-// nixpkgs attributes, with-pkgs names, and lexically visible local names). Every
-// position that matches nothing returns null.
+// falls through to the arguments of the function being called, and then to dataset-
+// and scope-aware contextual completion (option paths, nixpkgs attributes, with-pkgs
+// names, and lexically visible local names). Every position that matches nothing
+// returns null.
 func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, error) {
 	decoded, err := decode[textDocumentPositionParams]("completion", params)
 	if err != nil {
@@ -96,6 +97,9 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 	file, err := doc.file.Scopes(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if list := h.argumentCompletion(ctx, doc, file, pos); list != nil {
+		return list, nil
 	}
 	if list := h.contextCompletion(doc, file, pos); list != nil {
 		return list, nil

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
@@ -12,7 +13,7 @@ import (
 // Data payload — back here when one is selected, and this fills the deferred
 // Documentation. It is a purely cosmetic enrichment, so a missing
 // Data, an unloaded index, or an unknown entry all round-trip the item unchanged.
-func (h *Handler) completionResolve(params json.RawMessage) (any, error) {
+func (h *Handler) completionResolve(ctx context.Context, params json.RawMessage) (any, error) {
 	item, err := decode[CompletionItem]("completionItem/resolve", params)
 	if err != nil {
 		return nil, err
@@ -28,7 +29,11 @@ func (h *Handler) completionResolve(params json.RawMessage) (any, error) {
 	case "wellknown":
 		h.resolveWellknownDoc(&item)
 	case "builtin":
-		h.resolveBuiltinDoc(&item)
+		h.resolveBuiltinDoc(ctx, &item)
+	case "lib":
+		if text := markdown(libMarkdown(h.snapshot(ctx).Dialect, item.Data.Path)); text != nil {
+			item.Documentation = text
+		}
 	}
 	return item, nil
 }

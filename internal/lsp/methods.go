@@ -28,6 +28,7 @@ const (
 	MethodTextDocumentDefinition        = "textDocument/definition"
 	MethodTextDocumentHover             = "textDocument/hover"
 	MethodTextDocumentCompletion        = "textDocument/completion"
+	MethodTextDocumentSignatureHelp     = "textDocument/signatureHelp"
 	MethodCompletionItemResolve         = "completionItem/resolve"
 	MethodTextDocumentDocumentHighlight = "textDocument/documentHighlight"
 	MethodTextDocumentReferences        = "textDocument/references"

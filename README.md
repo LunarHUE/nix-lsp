@@ -24,10 +24,11 @@ go run ./cmd/nixls
 The server speaks LSP/JSON-RPC over stdio. It publishes diagnostics and answers
 within-file document symbols (outline), go-to-definition (which also follows
 import paths and attribute selection into other files), find-all-references,
-folding ranges, document highlights, workspace-wide symbol search, four kinds
-of hover (flake inputs, NixOS options with full documentation, package
-versions, and locally bound values), and dot-triggered completion for option
-paths, package attributes, `with pkgs;` names, and local bindings.
+folding ranges, document highlights, workspace-wide symbol search, signature
+help, five kinds of hover (flake inputs, NixOS options with full documentation,
+package versions, functions and their arguments, and locally bound values), and
+dot-triggered completion for option paths, package attributes, `lib` functions,
+`with pkgs;` names, and local bindings.
 You can try it end-to-end
 in VS Code with the bundled development client under
 [editors/vscode](editors/vscode).
@@ -186,6 +187,11 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - Binding-value hover: any locally bound identifier (including inside
   `${...}`) shows the source expression it is bound to; script-carrying
   attributes like `shellHook` render their content as highlighted bash.
+- Signature help, hover and completion for calls. Inside a call the editor shows the
+  arguments of the function, for functions in the file, files called with `import` or
+  `callPackage`, `lib` functions and common builders such as `mkDerivation`. Argument
+  names complete inside the braces of the call. `lib.` completes the functions of
+  nixpkgs `lib` with their documentation.
 - Completion for lexically visible local names everywhere else.
 - Without Nix, the VS Code extension offers to install it on Linux and macOS. It shows
   the command of the official installer and runs it in a terminal after you agree.
