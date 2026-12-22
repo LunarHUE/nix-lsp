@@ -3,6 +3,7 @@
 # its own.
 .vscode/**
 src/**
+test/**
 tsconfig.json
 .gitignore
 **/*.map

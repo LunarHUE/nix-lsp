@@ -9,9 +9,6 @@
     },
     {
       "include": "#call-shell"
-    },
-    {
-      "include": "#shebang-shell"
     }
   ],
   "repository": {
@@ -37,6 +34,9 @@
       },
       "contentName": "meta.embedded.block.shellscript",
       "patterns": [
+        {
+          "include": "#shell-last-line"
+        },
         {
           "include": "#shell-lines"
         }
@@ -65,35 +65,36 @@
       "contentName": "meta.embedded.block.shellscript",
       "patterns": [
         {
+          "include": "#shell-last-line"
+        },
+        {
           "include": "#shell-lines"
         }
       ]
     },
-    "shebang-shell": {
-      "comment": "Trigger A: inside an already-open Nix indented string, a content line beginning with #! turns the rest of the string into shell. begin/while so the region force-terminates at the '' line (the main grammar then closes the string).",
-      "begin": "^\\s+(#!)",
-      "beginCaptures": {
-        "1": {
-          "name": "comment.line.number-sign.shebang.shell"
-        }
-      },
-      "while": "^(?!\\s*''(?!['$\\\\]))",
-      "contentName": "meta.embedded.block.shellscript",
+    "shell-lines": {
+      "comment": "Per-line shell wrapper used inside attr-shell and call-shell. Its while condition fails on the line that holds the closing '' and force-pops any shell rule the shell grammar left open across the line boundary, so control returns to the outer rule whose end consumes the ''. The begin is anchored at line-start (^) so source.shell sees ^ on the region's first content line (its ^-anchored statement rules consume the indent themselves). Both use the same guard: it reads the line as Nix string text, skipping the escapes ''$ ''' ''\\x and one-line ${...}, and fails if an unescaped '' follows. #shell-last-line handles the text before that ''.",
+      "begin": "^(?!(?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*''(?!['$\\\\]))",
+      "while": "^(?!(?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*''(?!['$\\\\]))",
       "patterns": [
         {
           "include": "#shell-body"
         }
       ]
     },
-    "shell-lines": {
-      "comment": "Per-line shell wrapper used inside attr-shell and call-shell. Its while condition fails on the closing '' line and force-pops any shell rule the shell grammar left open across the line boundary, so control returns to the outer rule whose end consumes the ''. The begin is anchored at line-start (^) so source.shell sees ^ on the region's first content line (its ^-anchored statement rules consume the indent themselves). The (?!...'') guard mirrors the while so this rule does NOT re-enter on the terminator line (where ^ would otherwise re-match at column 0, before the closing '', and swallow it).",
-      "begin": "^(?!\\s*''(?!['$\\\\]))",
-      "while": "^(?!\\s*''(?!['$\\\\]))",
-      "patterns": [
-        {
-          "include": "#shell-body"
+    "shell-last-line": {
+      "comment": "The last content line when the closing '' is on the same line, as in `cp a b'';`. #shell-lines refuses that line, so this match gives the text before the '' to the shell grammar. A capture cannot leave a shell rule open past its text, so the outer rule always sees the ''.",
+      "match": "^((?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*)(?=''(?!['$\\\\]))",
+      "captures": {
+        "1": {
+          "name": "meta.embedded.block.shellscript",
+          "patterns": [
+            {
+              "include": "#shell-body"
+            }
+          ]
         }
-      ]
+      }
     },
     "shell-body": {
       "patterns": [

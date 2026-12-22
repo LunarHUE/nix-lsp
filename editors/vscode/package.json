@@ -74,6 +74,17 @@
         "embeddedLanguages": {
           "meta.embedded.expression.nix": "nix"
         }
+      },
+      {
+        "scopeName": "source.nix.embedded-shebang",
+        "path": "./syntaxes/nix-embedded-shebang.tmLanguage.json",
+        "injectTo": [
+          "source.nix"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.shellscript": "shellscript",
+          "meta.embedded.expression.nix": "nix"
+        }
       }
     ],
     "configuration": {
@@ -101,7 +112,8 @@
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

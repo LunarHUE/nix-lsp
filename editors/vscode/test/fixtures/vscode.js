@@ -1,0 +1,107 @@
+// A stand-in for the vscode module, which only exists inside the editor. It has
+// what the extension and vscode-languageclient use to start and stop a server.
+// Any other name is an empty class, so the client's feature modules load.
+const Module = require("module");
+
+const disposable = () => ({ dispose() {} });
+const event = () => disposable();
+
+class EventEmitter {
+  constructor() {
+    this.listeners = new Set();
+    this.event = (listener, self) => {
+      const bound = self ? listener.bind(self) : listener;
+      this.listeners.add(bound);
+      return { dispose: () => this.listeners.delete(bound) };
+    };
+  }
+  fire(value) {
+    for (const listener of [...this.listeners]) {
+      listener(value);
+    }
+  }
+  dispose() {
+    this.listeners.clear();
+  }
+}
+
+class Uri {
+  constructor(path) {
+    this.scheme = "file";
+    this.path = path;
+    this.fsPath = path;
+  }
+  toString() {
+    return `file://${this.path}`;
+  }
+  static file(path) {
+    return new Uri(path);
+  }
+  static joinPath(uri, ...parts) {
+    return new Uri([uri.path, ...parts].join("/"));
+  }
+}
+
+// withDefaults answers unknown names: onX is an event, anything else a function
+// that returns a disposable.
+function withDefaults(known) {
+  return new Proxy(known, {
+    get: (target, name) =>
+      name in target ? target[name] : String(name).startsWith("on") ? event : disposable,
+  });
+}
+
+// install makes require("vscode") return the stand-in. It returns the commands
+// that the extension registered and the error messages that it showed.
+function install({ config, folder }) {
+  const commands = {};
+  const errors = [];
+  const channel = { append() {}, appendLine() {}, show() {}, clear() {}, dispose() {} };
+  const collection = { set() {}, delete() {}, clear() {}, dispose() {} };
+  const api = {
+    EventEmitter,
+    Uri,
+    version: "1.90.0",
+    env: { appName: "test", language: "en" },
+    extensions: { all: [] },
+    commands: {
+      registerCommand(name, run) {
+        commands[name] = run;
+        return disposable();
+      },
+    },
+    languages: withDefaults({ createDiagnosticCollection: () => collection, match: () => 1 }),
+    window: withDefaults({
+      createOutputChannel: () => channel,
+      visibleTextEditors: [],
+      tabGroups: { all: [], onDidChangeTabs: event },
+      showErrorMessage: async (message) => void errors.push(message),
+    }),
+    workspace: withDefaults({
+      workspaceFolders: [{ uri: Uri.file(folder), name: "test", index: 0 }],
+      textDocuments: [],
+      notebookDocuments: [],
+      getConfiguration: () => ({ get: (name) => config[name] }),
+      createFileSystemWatcher: () =>
+        withDefaults({ onDidCreate: event, onDidChange: event, onDidDelete: event, dispose() {} }),
+    }),
+  };
+  const vscode = new Proxy(api, {
+    get(target, name) {
+      if (!(name in target)) {
+        // Enum members read as numbers.
+        target[name] = new Proxy(class {}, {
+          get: (cls, member) => (member in cls || typeof member !== "string" ? cls[member] : 1),
+        });
+      }
+      return target[name];
+    },
+  });
+  const load = Module._load;
+  Module._load = function (request, ...rest) {
+    return request === "vscode" ? vscode : load.call(this, request, ...rest);
+  };
+  return { commands, errors, Uri };
+}
+
+module.exports = { install };

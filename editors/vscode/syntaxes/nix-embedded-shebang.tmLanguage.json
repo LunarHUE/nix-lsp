@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Nix Embedded Shebang",
+  "scopeName": "source.nix.embedded-shebang",
+  "injectionSelector": "L:string.quoted.other.nix",
+  "patterns": [
+    {
+      "include": "#shebang-shell"
+    }
+  ],
+  "repository": {
+    "shebang-shell": {
+      "comment": "Trigger A: inside a Nix indented string, a content line beginning with #! turns the rest of the string into shell. begin/while so the region ends before the line that holds the closing '' (the main grammar then closes the string). The injection selector limits this to indented strings, so a #! comment in Nix code is left alone. The other embedded-shell grammar cannot hold this rule, because it is injected everywhere in source.nix.",
+      "begin": "^(?!(?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*''(?!['$\\\\]))\\s+(#!)",
+      "beginCaptures": {
+        "1": {
+          "name": "comment.line.number-sign.shebang.shell"
+        }
+      },
+      "while": "^(?!(?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*''(?!['$\\\\]))",
+      "contentName": "meta.embedded.block.shellscript",
+      "patterns": [
+        {
+          "include": "#shell-body"
+        }
+      ]
+    },
+    "shell-body": {
+      "patterns": [
+        {
+          "include": "#nix-string-escape"
+        },
+        {
+          "include": "#nix-interpolation"
+        },
+        {
+          "include": "source.shell"
+        }
+      ]
+    },
+    "nix-string-escape": {
+      "comment": "Nix indented-string escapes: ''$ , ''' , ''\\n etc. These are Nix, not shell, and must not be seen as interpolation.",
+      "match": "''(\\$|'|\\\\.)",
+      "name": "constant.character.escape.nix"
+    },
+    "nix-interpolation": {
+      "comment": "Nix antiquotation ${ ... } embedded in the shell body renders as Nix, not shell.",
+      "name": "meta.embedded.expression.nix",
+      "begin": "\\$\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.nix"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.nix"
+        }
+      },
+      "patterns": [
+        {
+          "include": "source.nix"
+        }
+      ]
+    }
+  }
+}

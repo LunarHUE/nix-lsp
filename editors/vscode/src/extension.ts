@@ -1,22 +1,14 @@
 import * as fs from "fs";
 import * as vscode from "vscode";
-import {
-  LanguageClient,
-  LanguageClientOptions,
-  ServerOptions,
-} from "vscode-languageclient/node";
+import { LanguageClientOptions } from "vscode-languageclient/node";
+import { Session } from "./session";
 
-let client: LanguageClient | undefined;
-// restarting guards against overlapping restarts: a second invocation while one
-// is already in flight just returns.
-let restarting = false;
+let session: Session | undefined;
+// stopping guards against overlapping restarts: a second invocation while the
+// old server is still stopping just returns. It does not cover the start of the
+// new server, so a server that hangs there can be restarted too.
+let stopping = false;
 
-// createClient builds a fresh LanguageClient, reading nixls.serverPath anew on
-// every call so a rebuilt ./nixls or a changed serverPath is picked up on
-// restart without a window reload. watchers are created once in activate and
-// passed in so they survive client.stop(): the client hooks fresh change
-// listeners onto them on each start and disposes only those listeners on stop,
-// never the watchers themselves.
 // bundledServerPath returns the platform binary shipped inside the extension
 // (bin/nixls[.exe] in platform-specific VSIX packages), or undefined in a dev
 // checkout where no binary is bundled.
@@ -26,10 +18,16 @@ function bundledServerPath(context: vscode.ExtensionContext): string | undefined
   return fs.existsSync(p) ? p : undefined;
 }
 
-function createClient(
+// createSession starts a fresh server, reading nixls.serverPath anew on every
+// call so a rebuilt ./nixls or a changed serverPath is picked up on restart
+// without a window reload. watchers are created once in activate and passed in
+// so they survive a stop: the client hooks fresh change listeners onto them on
+// each start and disposes only those listeners on stop, never the watchers
+// themselves.
+function createSession(
   context: vscode.ExtensionContext,
   watchers: vscode.FileSystemWatcher[]
-): LanguageClient {
+): Session {
   const nixlsConfig = vscode.workspace.getConfiguration("nixls");
   const configured = nixlsConfig.get<string>("serverPath");
   // Resolution order: an explicit nixls.serverPath (anything but the default
@@ -48,15 +46,6 @@ function createClient(
   const optionsPath = nixlsConfig.get<string>("optionsPath") ?? "";
   const packagesPath = nixlsConfig.get<string>("packagesPath") ?? "";
 
-  // The server speaks LSP/JSON-RPC over stdio; no arguments are required to
-  // start it. Point nixls.serverPath at your built ./nixls binary.
-  // Omit `transport`: stdio is the default for executables, and naming it
-  // explicitly makes the client append a --stdio argument to the command.
-  const serverOptions: ServerOptions = {
-    run: { command },
-    debug: { command },
-  };
-
   const clientOptions: LanguageClientOptions = {
     documentSelector: [
       { scheme: "file", language: "nix" },
@@ -68,7 +57,9 @@ function createClient(
     initializationOptions: { optionsPath, packagesPath },
   };
 
-  return new LanguageClient("nixls", "nixls", serverOptions, clientOptions);
+  // The server speaks LSP/JSON-RPC over stdio; no arguments are required to
+  // start it. Point nixls.serverPath at your built ./nixls binary.
+  return new Session(command, clientOptions);
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -90,54 +81,41 @@ export function activate(context: vscode.ExtensionContext): void {
   ];
   context.subscriptions.push(...watchers);
 
-  // start() returns a promise; failures (e.g. binary not found) surface in the
-  // "nixls" output channel.
-  client = createClient(context, watchers);
-  void client.start();
-  context.subscriptions.push({
-    dispose: () => {
-      void client?.stop();
-    },
-  });
+  // A failed start (e.g. binary not found) surfaces in the "nixls" output
+  // channel. deactivate stops the server.
+  session = createSession(context, watchers);
 
-  // nixls.restart re-reads configuration and swaps in a fresh client, so a
+  // nixls.restart re-reads configuration and swaps in a fresh server, so a
   // rebuilt binary or a changed nixls.serverPath takes effect without reloading
   // the window.
   context.subscriptions.push(
     vscode.commands.registerCommand("nixls.restart", async () => {
-      if (restarting) {
+      if (stopping) {
         return;
       }
-      restarting = true;
+      stopping = true;
       try {
-        if (client) {
-          // A dead server must not block the restart, so swallow stop errors.
-          try {
-            await client.stop();
-          } catch {
-            // ignore
-          }
-          client = undefined;
-        }
-        client = createClient(context, watchers);
-        try {
-          await client.start();
-          vscode.window.setStatusBarMessage("nixls: server restarted", 3000);
-        } catch (err) {
+        await session?.stop();
+      } finally {
+        stopping = false;
+      }
+      const next = createSession(context, watchers);
+      session = next;
+      try {
+        await next.started;
+        vscode.window.setStatusBarMessage("nixls: server restarted", 3000);
+      } catch (err) {
+        // A later restart replaced this one, which is not a failure.
+        if (session === next) {
           vscode.window.showErrorMessage(
             `nixls: failed to restart server: ${err}`
           );
         }
-      } finally {
-        restarting = false;
       }
     })
   );
 }
 
 export function deactivate(): Thenable<void> | undefined {
-  if (!client) {
-    return undefined;
-  }
-  return client.stop();
+  return session?.stop();
 }
