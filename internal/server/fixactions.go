@@ -22,7 +22,6 @@ const kindRemoveUnused = "source.removeUnused"
 // names in the requested range.
 func (h *Handler) fixActions(ctx context.Context, doc *document, file *scopes.File, requested syntax.Range) []CodeAction {
 	tree := doc.tree
-	diagnostics := ignore.Parse(tree).Filter(static.BindingDiagnostics(file, tree))
 	found := fixes.Unused(file, tree, requested)
 	names := packageNames{index: sync.OnceValue(func() *packages.Index {
 		if data := h.packagesFor(doc.snap.flakeOf(doc.path)); data != nil {
@@ -31,6 +30,14 @@ func (h *Handler) fixActions(ctx context.Context, doc *document, file *scopes.Fi
 		return nil
 	})}
 	found = append(found, fixes.Undefined(file, tree, requested, names)...)
+	// An editor asks each time the cursor moves, and the diagnostics take a pass over
+	// the file.
+	if len(found) == 0 && !slices.ContainsFunc(file.Bindings, func(b *scopes.Binding) bool {
+		return b.Unused() && static.ReportsUnused(b) && rangesOverlap(b.NameRange, requested)
+	}) {
+		return nil
+	}
+	diagnostics := ignore.Parse(tree).Filter(static.BindingDiagnostics(file, tree))
 
 	var actions []CodeAction
 	add := func(fix fixes.Fix, diagnostic *syntax.Diagnostic) {

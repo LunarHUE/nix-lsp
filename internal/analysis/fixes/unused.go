@@ -58,9 +58,12 @@ func Unused(file *scopes.File, tree *syntax.Tree, at syntax.Range) []Fix {
 		case "function_expression":
 			s.unusedParameters(n, try)
 		case "let_expression":
-			keyword := s.tokens[s.tokenAt(n.StartByte())]
+			if len(n.Entries()) > 0 {
+				return true
+			}
+			keyword := s.tokens()[s.tokenAt(n.StartByte())]
 			r := syntax.Range{Start: tree.PositionAt(keyword.Start), End: tree.PositionAt(keyword.End)}
-			if len(n.Entries()) == 0 && s.touches(r) {
+			if s.touches(r) {
 				try("Remove empty let", "", r, func(r *removal) bool { return r.dropLet(n, nil) })
 			}
 		case "inherit", "inherit_from":
@@ -295,7 +298,7 @@ func (r *removal) dropLet(let syntax.Node, entries []syntax.Node) bool {
 	in := r.nextCode(r.tokenAt(body.StartByte())-1, -1)
 	for _, entry := range entries {
 		sp := r.withComments(nodeSpan(entry))
-		for ; at < in && r.tokens[at].Start < sp.start; at++ {
+		for ; at < in && r.tokens()[at].Start < sp.start; at++ {
 			if r.isComment(at) {
 				return false
 			}
@@ -307,7 +310,7 @@ func (r *removal) dropLet(let syntax.Node, entries []syntax.Node) bool {
 			return false
 		}
 	}
-	r.done = append(r.done, edit.Edit{Start: let.StartByte(), End: r.tokens[in+1].Start})
+	r.done = append(r.done, edit.Edit{Start: let.StartByte(), End: r.tokens()[in+1].Start})
 	return true
 }
 

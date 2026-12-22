@@ -118,7 +118,7 @@ func (r *removal) atName(formals, name syntax.Node) bool {
 	if name.StartByte() < formals.StartByte() {
 		e = edit.Edit{Start: name.StartByte(), End: formals.StartByte()}
 	}
-	for i := r.tokenAt(e.Start); i < len(r.tokens) && r.tokens[i].Start < e.End; i++ {
+	for i := r.tokenAt(e.Start); i < len(r.tokens()) && r.tokens()[i].Start < e.End; i++ {
 		if r.isComment(i) {
 			return false
 		}
@@ -134,27 +134,27 @@ func (r *removal) formal(n syntax.Node) bool {
 	behind := r.tokenAt(n.EndByte())
 	next := r.nextCode(behind, 1)
 	prev := r.nextCode(r.tokenAt(own.start)-1, -1)
-	if prev != r.tokenAt(own.start)-1 && r.lineBreaks(r.tokens[prev].End, r.tokens[prev+1].Start) > 0 {
+	if prev != r.tokenAt(own.start)-1 && r.lineBreaks(r.tokens()[prev].End, r.tokens()[prev+1].Start) > 0 {
 		return false
 	}
-	if r.isPunct(prev, ",") && r.startsLine(r.tokens[prev].Start) && r.isComment(prev-1) && r.startsLine(r.tokens[prev-1].Start) {
+	if r.isPunct(prev, ",") && r.startsLine(r.tokens()[prev].Start) && r.isComment(prev-1) && r.startsLine(r.tokens()[prev-1].Start) {
 		return false // `# about n` above `, n`
 	}
-	if next != behind && !r.endsLine(r.tokens[behind].End) ||
-		next > behind+1 || next != behind && r.lineBreaks(n.EndByte(), r.tokens[behind].Start) > 0 {
+	if next != behind && !r.endsLine(r.tokens()[behind].End) ||
+		next > behind+1 || next != behind && r.lineBreaks(n.EndByte(), r.tokens()[behind].Start) > 0 {
 		return false
 	}
 
 	if !r.isPunct(next, ",") {
 		// The last one. Its comma is the one before it.
 		if next != behind {
-			own.end = r.tokens[behind].End
+			own.end = r.tokens()[behind].End
 		}
 		if r.isPunct(prev, ",") {
 			if prev+1 != r.tokenAt(own.start) {
 				return false
 			}
-			own.start = r.tokens[prev-1].End
+			own.start = r.tokens()[prev-1].End
 			r.done = append(r.done, edit.Edit{Start: own.start, End: own.end})
 			return true
 		}
@@ -163,7 +163,7 @@ func (r *removal) formal(n syntax.Node) bool {
 		return true
 	}
 
-	own.end = r.tokens[next].End
+	own.end = r.tokens()[next].End
 	if r.isPunct(next+1, "}") {
 		own = r.withBlanks(own, false, true)
 		r.done = append(r.done, edit.Edit{Start: own.start, End: own.end})
@@ -171,10 +171,10 @@ func (r *removal) formal(n syntax.Node) bool {
 	}
 	own = r.withCommentBehind(own)
 	follow := r.tokenAt(own.end)
-	if r.isComment(follow) && r.lineBreaks(own.end, r.tokens[follow].Start) == 0 {
+	if r.isComment(follow) && r.lineBreaks(own.end, r.tokens()[follow].Start) == 0 {
 		return false
 	}
-	r.done = append(r.done, edit.Edit{Start: own.start, End: r.tokens[follow].Start})
+	r.done = append(r.done, edit.Edit{Start: own.start, End: r.tokens()[follow].Start})
 	return true
 }
 

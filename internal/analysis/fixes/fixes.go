@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"slices"
 	"sort"
+	"sync"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/edit"
@@ -41,7 +42,7 @@ type source struct {
 	file   *scopes.File
 	tree   *syntax.Tree
 	text   []byte
-	tokens []syntax.Token
+	tokens func() []syntax.Token // most requests need none
 	lo, hi int
 
 	// bindings and calls are built when first asked for.
@@ -51,7 +52,7 @@ type source struct {
 
 func newSource(file *scopes.File, tree *syntax.Tree, at syntax.Range) *source {
 	text := tree.Content()
-	return &source{file: file, tree: tree, text: text, tokens: syntax.Lex(text),
+	return &source{file: file, tree: tree, text: text, tokens: sync.OnceValue(func() []syntax.Token { return syntax.Lex(text) }),
 		lo: tree.OffsetAt(at.Start), hi: tree.OffsetAt(at.End)}
 }
 
@@ -88,16 +89,16 @@ func (s *source) callAt(off int) syntax.Node {
 
 // tokenAt returns the index of the first token that ends after off.
 func (s *source) tokenAt(off int) int {
-	return sort.Search(len(s.tokens), func(i int) bool { return s.tokens[i].End > off })
+	return sort.Search(len(s.tokens()), func(i int) bool { return s.tokens()[i].End > off })
 }
 
 func (s *source) isComment(i int) bool {
-	return i >= 0 && i < len(s.tokens) && s.tokens[i].Kind == syntax.TokenComment
+	return i >= 0 && i < len(s.tokens()) && s.tokens()[i].Kind == syntax.TokenComment
 }
 
 func (s *source) isPunct(i int, text string) bool {
-	return i >= 0 && i < len(s.tokens) && s.tokens[i].Kind == syntax.TokenPunct &&
-		string(s.text[s.tokens[i].Start:s.tokens[i].End]) == text
+	return i >= 0 && i < len(s.tokens()) && s.tokens()[i].Kind == syntax.TokenPunct &&
+		string(s.text[s.tokens()[i].Start:s.tokens()[i].End]) == text
 }
 
 // nextCode returns the index of the first token from i on that is no comment,
@@ -137,7 +138,7 @@ func (s *source) withComments(sp span) span {
 
 func (s *source) withCommentsAbove(sp span) span {
 	for i := s.tokenAt(sp.start) - 1; s.isComment(i); i-- {
-		c := s.tokens[i]
+		c := s.tokens()[i]
 		if s.lineBreaks(c.End, sp.start) > 1 || !s.startsLine(c.Start) {
 			break
 		}
@@ -148,8 +149,8 @@ func (s *source) withCommentsAbove(sp span) span {
 
 func (s *source) withCommentBehind(sp span) span {
 	i := s.tokenAt(sp.end)
-	if s.startsLine(sp.start) && s.isComment(i) && s.lineBreaks(sp.end, s.tokens[i].Start) == 0 && s.endsLine(s.tokens[i].End) {
-		sp.end = s.tokens[i].End
+	if s.startsLine(sp.start) && s.isComment(i) && s.lineBreaks(sp.end, s.tokens()[i].Start) == 0 && s.endsLine(s.tokens()[i].End) {
+		sp.end = s.tokens()[i].End
 	}
 	return sp
 }
@@ -225,22 +226,22 @@ func (s *source) safe(edits []edit.Edit) bool {
 	var want [][]byte
 	at := 0
 	for _, e := range edits {
-		for ; at < len(s.tokens) && s.tokens[at].Start < e.Start; at++ {
-			if s.tokens[at].End > e.Start {
+		for ; at < len(s.tokens()) && s.tokens()[at].Start < e.Start; at++ {
+			if s.tokens()[at].End > e.Start {
 				return false
 			}
-			want = append(want, s.text[s.tokens[at].Start:s.tokens[at].End])
+			want = append(want, s.text[s.tokens()[at].Start:s.tokens()[at].End])
 		}
 		for _, t := range syntax.Lex([]byte(e.Text)) {
 			want = append(want, []byte(e.Text[t.Start:t.End]))
 		}
-		for ; at < len(s.tokens) && s.tokens[at].Start < e.End; at++ {
-			if s.tokens[at].End > e.End {
+		for ; at < len(s.tokens()) && s.tokens()[at].Start < e.End; at++ {
+			if s.tokens()[at].End > e.End {
 				return false
 			}
 		}
 	}
-	for _, t := range s.tokens[at:] {
+	for _, t := range s.tokens()[at:] {
 		want = append(want, s.text[t.Start:t.End])
 	}
 	got := syntax.Lex(out)

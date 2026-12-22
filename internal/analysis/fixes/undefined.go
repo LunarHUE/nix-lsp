@@ -226,10 +226,10 @@ func (u *undefined) slot(ref *scopes.Reference) (slot, bool) {
 	prev := u.tokenAt(last.StartByte()) - 1
 	next := u.tokenAt(last.EndByte())
 	switch {
-	case !u.startsLine(last.StartByte()) && u.isPunct(prev, ",") && u.startsLine(u.tokens[prev].Start):
-		out.before = u.indent(u.tokens[prev].Start) + ", "
+	case !u.startsLine(last.StartByte()) && u.isPunct(prev, ",") && u.startsLine(u.tokens()[prev].Start):
+		out.before = u.indent(u.tokens()[prev].Start) + ", "
 	case u.startsLine(last.StartByte()) && u.isPunct(next, ","):
-		out.at, out.before, out.after = u.tokens[next].End, u.indent(last.StartByte()), ","
+		out.at, out.before, out.after = u.tokens()[next].End, u.indent(last.StartByte()), ","
 	}
 	return out, true
 }
