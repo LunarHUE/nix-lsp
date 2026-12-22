@@ -75,6 +75,7 @@ type evalState struct {
 	current   *evaluation // nil when off
 	closed    bool
 	hinting   bool // the hint about this feature has been looked up or shown
+	announcer evalAnnouncer
 }
 
 // EnableEvaluation lets the client turn on evaluation. Call it before initialize.
@@ -96,7 +97,8 @@ func (h *Handler) enableEvaluation(cache string) {
 func (h *Handler) startEval(params json.RawMessage) {
 	var decoded struct {
 		Options struct {
-			Eval json.RawMessage `json:"eval"`
+			Eval      json.RawMessage `json:"eval"`
+			EvalState json.RawMessage `json:"evalState"`
 		} `json:"initializationOptions"`
 	}
 	_ = json.Unmarshal(params, &decoded)
@@ -104,6 +106,8 @@ func (h *Handler) startEval(params json.RawMessage) {
 	if json.Unmarshal(decoded.Options.Eval, &settings) != nil {
 		settings = evalSettings{}
 	}
+	h.eval.announcer.wanted = string(decoded.Options.EvalState) == "true"
+	h.eval.announcer.sent = evalOff
 	h.configureEval(settings)
 }
 
@@ -123,10 +127,11 @@ func (h *Handler) configureEval(settings evalSettings) {
 		return
 	}
 	if settings.allowed() {
-		s.current = &evaluation{h: h, cache: s.cache, settings: settings, ready: make(chan struct{}), changed: make(chan struct{})}
+		s.current = &evaluation{h: h, cache: s.cache, settings: settings, ready: make(chan struct{}), changed: make(chan struct{}), running: true}
 		s.current.ctx, s.current.cancel = context.WithCancel(h.session.ctx)
 	}
 	next := s.current
+	h.evalStateChanged()
 	h.session.Go(func(context.Context) {
 		if old != nil {
 			old.close()
@@ -190,6 +195,8 @@ type evaluation struct {
 	lastOptions *dataset.Snapshot[*options.Index]
 	// homeFiles are the files that turned out to set options of home-manager.
 	homeFiles map[string]bool
+	running   bool   // from the start, as open leads to the first update
+	failure   string // how the last evaluation failed, or ""
 }
 
 // open waits for the workspace, then makes the engine and lists the
@@ -199,6 +206,7 @@ func (ev *evaluation) open() {
 	workspace := ev.h.keeper.State()
 	if workspace == nil || !workspace.HasFlake {
 		close(ev.ready)
+		ev.opened(nil)
 		return
 	}
 	nix, err := nixcmd.Find()
@@ -215,6 +223,7 @@ func (ev *evaluation) open() {
 			ev.h.notifyClient("window/showMessage", messageWarning, message)
 		}
 		close(ev.ready)
+		ev.opened(err)
 		return
 	}
 	ev.mu.Lock()
@@ -276,8 +285,18 @@ func (ev *evaluation) startUpdate(check bool) {
 	}
 	ctx, cancel := context.WithCancel(ev.ctx)
 	ev.cancelU = cancel
+	ev.running = true
+	ev.h.evalStateChanged()
 	ev.h.session.Go(func(context.Context) {
 		defer cancel()
+		defer func() {
+			ev.mu.Lock()
+			if ctx.Err() == nil { // else a newer update runs
+				ev.running = false
+			}
+			ev.mu.Unlock()
+			ev.h.evalStateChanged()
+		}()
 		ev.update(ctx, check)
 		returnMemory()
 	})
@@ -309,6 +328,7 @@ func (ev *evaluation) update(ctx context.Context, check bool) {
 		return
 	}
 	host := ev.choose(hosts)
+	ev.h.evalStateChanged()
 	if host.Name == "" {
 		ev.report(ctx, host, nil)
 		return
@@ -409,6 +429,11 @@ func (ev *evaluation) selection(ctx context.Context) (*eval.Engine, eval.Host, e
 // report shows how an evaluation ended. A mistake in the configuration becomes a
 // diagnostic. A limit becomes one message.
 func (ev *evaluation) report(ctx context.Context, host eval.Host, err error) {
+	ev.mu.Lock()
+	if ctx.Err() == nil {
+		ev.setFailure(err)
+	}
+	ev.mu.Unlock()
 	if err == nil {
 		ev.mu.Lock()
 		ev.warned = ""

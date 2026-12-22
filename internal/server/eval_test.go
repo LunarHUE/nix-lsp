@@ -141,9 +141,15 @@ type evalClient struct {
 	handler *Handler
 	sentMu  sync.Mutex
 	sent    []string
+	states  []string // the content of each nixls/evalState
 }
 
 func (c *evalClient) Notify(ctx context.Context, method string, params any) error {
+	if method == "nixls/evalState" {
+		c.sentMu.Lock()
+		c.states = append(c.states, string(mustJSON(c.t, params)))
+		c.sentMu.Unlock()
+	}
 	switch message := params.(type) {
 	case map[string]any:
 		c.record(method, message["message"])
@@ -164,6 +170,16 @@ func (c *evalClient) messages(part string) []string {
 	c.sentMu.Lock()
 	defer c.sentMu.Unlock()
 	return slices.DeleteFunc(slices.Clone(c.sent), func(s string) bool { return !strings.Contains(s, part) })
+}
+
+// state returns the last state that the server announced.
+func (c *evalClient) state() string {
+	c.sentMu.Lock()
+	defer c.sentMu.Unlock()
+	if len(c.states) == 0 {
+		return ""
+	}
+	return c.states[len(c.states)-1]
 }
 
 func newEvalClient(t *testing.T, files map[string]string) *evalClient {
@@ -202,8 +218,8 @@ func (c *evalClient) remove(name string) {
 	}
 }
 
-// start opens the workspace with these evaluation settings. more is the name and the
-// value of another option.
+// start opens the workspace with these evaluation settings. more holds the names and
+// the values of other options.
 func (c *evalClient) start(settings map[string]any, more ...any) {
 	c.t.Helper()
 	c.handler = NewHandler()
@@ -211,8 +227,8 @@ func (c *evalClient) start(settings map[string]any, more ...any) {
 	c.handler.SetNotifier(c)
 	c.handler.enableEvaluation(c.cache)
 	options := map[string]any{"eval": settings}
-	if len(more) == 2 {
-		options[more[0].(string)] = more[1]
+	for pair := range slices.Chunk(more, 2) {
+		options[pair[0].(string)] = pair[1]
 	}
 	if _, err := c.handler.Handle(c.t.Context(), "initialize", mustJSON(c.t, map[string]any{
 		"rootUri": mustURI(c.t, c.root), "initializationOptions": options,
@@ -759,12 +775,82 @@ func TestEvalWithoutNix(t *testing.T) {
 	for _, offer := range []bool{true, false} {
 		c := newEvalClient(t, nil)
 		t.Setenv("PATH", t.TempDir())
-		c.start(evalOn, "installNix", offer)
+		c.start(evalOn, "installNix", offer, "evalState", true)
 		method := map[bool]string{true: "nixls/nixMissing", false: "window/showMessage"}[offer]
 		eventually(t, method, func() bool { return len(c.messages(method+": nixls cannot evaluate this flake")) == 1 })
 		if _, err := c.command("nix-lsp.evalHosts"); err == nil {
 			t.Error("it lists configurations")
 		}
+		eventually(t, "the state", func() bool {
+			return strings.HasPrefix(c.state(), `{"enabled":true,"selected":null,"running":false,"error":"`)
+		})
+	}
+}
+
+func TestEvalState(t *testing.T) {
+	c := newEvalClient(t, map[string]string{"host.nix": hostNix})
+	c.answer("hosts.json", `{"nixosConfigurations":["box","lap"],"darwinConfigurations":[],"homeConfigurations":[]}`)
+	reaches := func(want string) {
+		t.Helper()
+		eventually(t, "the state "+want+", only "+c.state(), func() bool { return c.state() == want })
+	}
+	const off = `{"enabled":false,"selected":null,"running":false,"error":null}`
+	state := func(name string, running bool, problem string) string {
+		return fmt.Sprintf(`{"enabled":true,"selected":{"kind":"nixosConfigurations","name":%q},"running":%t,"error":%s}`, name, running, problem)
+	}
+	c.answer("hosts.wait", "x")
+	c.start(nil, "evalState", true)
+	configure := func(settings map[string]any) {
+		t.Helper()
+		if _, err := c.command("nix-lsp.evalConfigure", settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configure(evalOn)
+	reaches(`{"enabled":true,"selected":null,"running":true,"error":null}`)
+	c.remove("hosts.wait")
+	reaches(state("box", false, "null"))
+
+	c.answer("check.wait", "x")
+	c.answer("check.err", "error: undefined\n       at "+fakeStore+"/host.nix:2:3:")
+	c.save("host.nix", hostNix+"\n")
+	reaches(state("box", true, "null"))
+	c.remove("check.wait")
+	reaches(state("box", false, `"undefined"`))
+
+	c.answer("check.wait", "x")
+	c.remove("check.err")
+	if _, err := c.command("nix-lsp.evalSelectHost", "lap"); err != nil {
+		t.Fatal(err)
+	}
+	reaches(state("lap", true, `"undefined"`))
+	c.remove("check.wait")
+	reaches(state("lap", false, "null"))
+
+	configure(map[string]any{"enable": false, "workspaceTrusted": true})
+	reaches(off)
+	configure(map[string]any{"enable": false, "workspaceTrusted": true, "timeoutSeconds": 5})
+	settle(t, c.handler)
+	c.handler.Close()
+	if c.states[0] == off {
+		t.Error("it announced that nothing changed")
+	}
+	if once := slices.Compact(slices.Clone(c.states)); len(once) != len(c.states) {
+		t.Errorf("the same state came twice in a row: %q", c.states)
+	}
+}
+
+// Other editors do not know the notification.
+func TestEvalStateNeedsAClientThatAsks(t *testing.T) {
+	c := newEvalClient(t, map[string]string{"host.nix": hostNix})
+	c.answer("check.err", "error: undefined\n       at "+fakeStore+"/host.nix:2:3:")
+	c.start(evalOn)
+	eventually(t, "the hosts", func() bool { return len(c.log("ask hosts")) == 1 })
+	c.save("host.nix", hostNix+"\n")
+	eventually(t, "the diagnostic", func() bool { return len(evalProblems(c, "host.nix")) == 1 })
+	c.handler.Close()
+	if len(c.states) > 0 {
+		t.Errorf("it sent %q", c.states)
 	}
 }
 
