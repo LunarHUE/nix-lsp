@@ -1,7 +1,7 @@
 # PR/push gate. The jobs run side by side, so the slowest one sets the time:
 #   test     the full Go test suite and the other flake checks, in Nix
 #   package  the release binary and VSIX, which then run without Nix
-#   race     the Go tests with the race detector
+#   race     the Go tests with the race detector and a linked temporary folder
 #   windows  the Go tests on Windows, which Nix does not support
 # The Nix jobs also run on macos-15, so the darwin build (cgo + vendored
 # tree-sitter) is proven on every push/PR, not first at release time.
@@ -80,6 +80,13 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      # The temporary folder of macOS and Windows has another name than its real
+      # path. With a link Linux has that too, and finds the tests that mix them up.
+      - name: Put the temporary folder behind a link
+        run: |
+          mkdir "$RUNNER_TEMP/real"
+          ln -s real "$RUNNER_TEMP/link"
+          echo "TMPDIR=$RUNNER_TEMP/link" >> "$GITHUB_ENV"
       - run: go test -race ./...
 
   # nix does not run on Windows, and the release builds there with plain Go, so
