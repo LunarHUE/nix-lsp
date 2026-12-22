@@ -16,7 +16,7 @@ import (
 )
 
 // ScopeKind classifies a lexical scope.
-type ScopeKind int
+type ScopeKind uint8
 
 const (
 	// ScopeRoot is the synthetic file-level scope. It never holds bindings; it
@@ -56,7 +56,7 @@ func (k ScopeKind) String() string {
 }
 
 // BindingKind classifies how a name was introduced.
-type BindingKind int
+type BindingKind uint8
 
 const (
 	// LetBinding is a `let name = value;` binding.
@@ -105,16 +105,14 @@ func (k BindingKind) String() string {
 
 // Scope is one node of the lexical scope tree.
 type Scope struct {
-	Kind   ScopeKind
 	Parent *Scope
 	Range  syntax.Range
 	// Bindings are the names this scope introduces into lexical scope. Plain
 	// attribute-set keys are not listed here; they are recorded on File only.
 	Bindings []*Binding
 	// Env is the environment expression of a `with` scope, zero for other kinds.
-	Env syntax.Node
-
-	vars map[string]*Variable
+	Env  syntax.Node
+	Kind ScopeKind
 }
 
 // Variable is one name in one scope. It can have several definitions, because
@@ -124,36 +122,36 @@ type Variable struct {
 	Refs []*Reference
 }
 
-// Binding is a named definition site.
+// Binding is a named definition site. A large file has tens of thousands, so the
+// small fields sit together at the end, where they share one word.
 type Binding struct {
 	// Name is the identifier introduced into scope. For an attribute path it is
 	// the first path segment (`a` for `a.b.c = ...`).
 	Name string
-	// NameRange is the range of Name in the source.
-	NameRange syntax.Range
 	// AttrPath is the full attribute-path text for attribute bindings
 	// (`a.b.c`); it equals Name for plain identifiers.
 	AttrPath string
-	// Kind classifies how the name was introduced.
-	Kind BindingKind
+	// NameRange is the range of Name in the source.
+	NameRange syntax.Range
+	// Value is the bound expression, or the default of a formal parameter. It is
+	// zero when there is none.
+	Value syntax.Node
+	// entry is the binding, inherit or inherit_from node of a set entry.
+	entry syntax.Node
 	// DefScope is the scope the binding belongs to (nil for builtins' callers
 	// need not care). For attribute bindings it is the enclosing lexical scope.
 	DefScope *Scope
+	// Var is the variable this binding defines, nil for a plain attribute key and
+	// for a computed one.
+	Var *Variable
+	// Kind classifies how the name was introduced.
+	Kind BindingKind
 	// Dynamic reports a computed key (`${expr} = ...`). Dynamic bindings are
 	// never resolved against.
 	Dynamic bool
 	// Dotted reports an attribute path of several segments: Value is then the
 	// value of the whole path, not of Name.
 	Dotted bool
-	// Value is the bound expression, or the default of a formal parameter. It is
-	// zero when there is none.
-	Value syntax.Node
-	// Var is the variable this binding defines, nil for a plain attribute key and
-	// for a computed one.
-	Var *Variable
-
-	// entry is the binding, inherit or inherit_from node of a set entry.
-	entry syntax.Node
 }
 
 // Unused reports whether a variable binding has no references. Attribute
@@ -195,8 +193,7 @@ type File struct {
 	// References are in source order.
 	References []*Reference
 
-	body     syntax.Node
-	builtins map[string]*Binding
+	body syntax.Node
 }
 
 // BindingAt returns the binding whose name spans pos, or nil.
@@ -248,354 +245,6 @@ func (f *File) UnusedBindings() []*Binding {
 		}
 	}
 	return unused
-}
-
-// analyzer carries mutable state during a single Analyze call.
-type analyzer struct {
-	file *File
-}
-
-// Analyze builds the scope tree and symbol table for a parsed file. It returns
-// a non-nil *File even for a nil or empty tree.
-func Analyze(tree *syntax.Tree) *File {
-	return AnalyzeIn(dialect.Dialect{}, tree)
-}
-
-// AnalyzeIn is Analyze with the globals of dialect d.
-func AnalyzeIn(d dialect.Dialect, tree *syntax.Tree) *File {
-	file := &File{Dialect: d, builtins: make(map[string]*Binding)}
-	root := &Scope{Kind: ScopeRoot}
-	file.Root = root
-	file.Scopes = append(file.Scopes, root)
-
-	if tree == nil {
-		return file
-	}
-	rootNode := tree.Root()
-	root.Range = rootNode.Range()
-	file.body = tree.Body()
-
-	a := &analyzer{file: file}
-	// The source_code node wraps a single top-level expression. Walk each of its
-	// named children so ERROR wrappers at the top level degrade gracefully.
-	for _, child := range rootNode.NamedChildren() {
-		a.walk(child, root)
-	}
-	return file
-}
-
-// walk analyzes an expression node under the lexical environment scope.
-func (a *analyzer) walk(node syntax.Node, scope *Scope) {
-	if node.IsZero() {
-		return
-	}
-
-	switch node.Kind() {
-	case "variable_expression":
-		a.recordReference(node.View(), node, scope, false)
-		return
-	case "let_expression":
-		a.walkBindingContainer(node, scope, ScopeLet)
-		return
-	case "rec_attrset_expression", "let_attrset_expression":
-		a.walkBindingContainer(node, scope, ScopeRecAttrs)
-		return
-	case "attrset_expression":
-		a.walkAttrset(node, scope)
-		return
-	case "function_expression":
-		a.walkFunction(node, scope)
-		return
-	case "with_expression":
-		a.walkWith(node, scope)
-		return
-	}
-
-	// Default: recurse into children with the same scope. This covers ordinary
-	// expressions as well as ERROR nodes, so malformed input still resolves what
-	// it can.
-	for _, child := range node.NamedChildren() {
-		a.walk(child, scope)
-	}
-}
-
-// walkWith handles `with environment; body`.
-func (a *analyzer) walkWith(node syntax.Node, scope *Scope) {
-	// The environment is evaluated in the outer scope, before the with takes
-	// effect.
-	a.walk(node.ChildByFieldName("environment"), scope)
-
-	withScope := a.newScope(ScopeWith, scope, node.Range())
-	withScope.Env = node.ChildByFieldName("environment")
-	a.walk(node.ChildByFieldName("body"), withScope)
-}
-
-// walkFunction handles `x: body`, `{ a, b ? d }: body`, and `@`-patterns.
-func (a *analyzer) walkFunction(node syntax.Node, scope *Scope) {
-	fnScope := a.newScope(ScopeFunction, scope, node.Range())
-
-	universal := node.ChildByFieldName("universal")
-	formals := node.ChildByFieldName("formals")
-
-	var defaults []syntax.Node
-	if !formals.IsZero() {
-		// A formal set. The `universal` name, if any, is the @-pattern binding.
-		for _, formal := range formals.NamedChildren() {
-			if formal.Kind() != "formal" {
-				continue
-			}
-			def := formal.ChildByFieldName("default")
-			if name := formal.ChildByFieldName("name"); !name.IsZero() {
-				a.defineParam(fnScope, FormalParam, name, def)
-			}
-			if !def.IsZero() {
-				defaults = append(defaults, def)
-			}
-		}
-		if !universal.IsZero() {
-			a.defineParam(fnScope, AtPattern, universal, syntax.Node{})
-		}
-	} else if !universal.IsZero() {
-		// A simple parameter (`x:`).
-		a.defineParam(fnScope, Param, universal, syntax.Node{})
-	}
-
-	// Defaults are evaluated in the parameter scope, so they may reference
-	// sibling formals and the @-pattern name. Bindings are already in place.
-	for _, def := range defaults {
-		a.walk(def, fnScope)
-	}
-	a.walk(node.ChildByFieldName("body"), fnScope)
-}
-
-// walkBindingContainer handles let, legacy let and rec attribute sets, whose names are
-// visible as variables in every value.
-func (a *analyzer) walkBindingContainer(node syntax.Node, scope *Scope, kind ScopeKind) {
-	newScope := a.newScope(kind, scope, node.Range())
-	set := childByKind(node, "binding_set")
-	bindingKind := LetBinding
-	if kind == ScopeRecAttrs {
-		bindingKind = RecAttr
-	}
-	// The value scope and definition scope are the new scope: names are mutually
-	// recursive. Inherit sources refer to the parent scope.
-	a.walkBindingSet(set, newScope, newScope, scope, bindingKind)
-	a.walk(node.ChildByFieldName("body"), newScope)
-}
-
-// walkAttrset handles a plain `{ ... }` set. Keys are attribute bindings, not
-// variables, and values are evaluated in the enclosing scope.
-func (a *analyzer) walkAttrset(node syntax.Node, scope *Scope) {
-	set := childByKind(node, "binding_set")
-	// defScope == valueScope == inheritScope == the enclosing scope: nothing new
-	// enters lexical scope.
-	a.walkBindingSet(set, scope, scope, scope, AttrBinding)
-}
-
-// walkBindingSet processes the entries of a binding_set.
-//
-//	defScope     - scope that receives variable bindings (nil-safe)
-//	valueScope   - scope used to resolve binding values
-//	inheritScope - scope used to resolve bare `inherit name;` sources
-//	kind         - binding kind for plain `name = value;` entries
-//
-// It runs in two passes so that forward references within a recursive scope
-// resolve: every name is defined before any value is walked.
-func (a *analyzer) walkBindingSet(set syntax.Node, defScope, valueScope, inheritScope *Scope, kind BindingKind) {
-	if set.IsZero() {
-		return
-	}
-	entries := set.NamedChildren()
-
-	// Pass 1: define every name.
-	for _, entry := range entries {
-		switch entry.Kind() {
-		case "binding":
-			a.definePlainBinding(entry, defScope, kind)
-		case "inherit", "inherit_from":
-			a.defineInherit(entry, defScope, kind)
-		}
-	}
-
-	// Pass 2: walk values and inherit sources now that all names exist.
-	for _, entry := range entries {
-		switch entry.Kind() {
-		case "binding":
-			a.walkPlainBindingValue(entry, valueScope)
-		case "inherit":
-			a.walkBareInherit(entry, inheritScope)
-		case "inherit_from":
-			// The inherited names take their values from the source expression, so
-			// they imply no outer references of their own.
-			a.walk(entry.ChildByFieldName("expression"), valueScope)
-		}
-	}
-}
-
-// definePlainBinding records a `name = value;` (or `a.b.c = value;`) binding.
-func (a *analyzer) definePlainBinding(entry syntax.Node, defScope *Scope, kind BindingKind) {
-	attrpath := entry.ChildByFieldName("attrpath")
-	attrs := attrpath.NamedChildren()
-	if len(attrs) == 0 {
-		return
-	}
-	name, static := syntax.StaticName(attrs[0])
-	if !static {
-		name = attrs[0].View()
-	}
-	a.define(&Binding{
-		Name:      name,
-		NameRange: attrs[0].Range(),
-		AttrPath:  attrpath.View(),
-		Kind:      kind,
-		DefScope:  defScope,
-		Dynamic:   !static,
-		Dotted:    len(attrs) > 1,
-		Value:     entry.ChildByFieldName("expression"),
-		entry:     entry,
-	})
-}
-
-// walkPlainBindingValue resolves the value expression and any interpolated key.
-func (a *analyzer) walkPlainBindingValue(entry syntax.Node, valueScope *Scope) {
-	// Dynamic keys such as `${x}` contain their own references.
-	attrpath := entry.ChildByFieldName("attrpath")
-	for _, attr := range attrpath.NamedChildren() {
-		if attr.Kind() != "identifier" {
-			a.walk(attr, valueScope)
-		}
-	}
-	a.walk(entry.ChildByFieldName("expression"), valueScope)
-}
-
-// defineInherit records the names of `inherit a b;` or `inherit (e) a b;`.
-func (a *analyzer) defineInherit(entry syntax.Node, defScope *Scope, kind BindingKind) {
-	bindingKind := InheritEntry
-	if kind == AttrBinding {
-		bindingKind = AttrBinding
-	}
-	attrs := entry.ChildByFieldName("attrs")
-	for _, attr := range attrs.NamedChildren() {
-		name, ok := syntax.StaticName(attr)
-		if !ok {
-			continue
-		}
-		a.define(&Binding{
-			Name:      name,
-			NameRange: attr.Range(),
-			AttrPath:  name,
-			Kind:      bindingKind,
-			DefScope:  defScope,
-			entry:     entry,
-		})
-	}
-}
-
-// walkBareInherit records the outer references implied by `inherit a b;`. Each
-// inherited name is shorthand for `a = a;`, whose right-hand side resolves in
-// the scope enclosing this binding set.
-func (a *analyzer) walkBareInherit(entry syntax.Node, inheritScope *Scope) {
-	attrs := entry.ChildByFieldName("attrs")
-	for _, attr := range attrs.NamedChildren() {
-		if name, ok := syntax.StaticName(attr); ok {
-			a.recordReference(name, attr, inheritScope, true)
-		}
-	}
-}
-
-// defineParam records a function parameter.
-func (a *analyzer) defineParam(scope *Scope, kind BindingKind, ident, value syntax.Node) {
-	name := ident.View()
-	a.define(&Binding{
-		Name:      name,
-		NameRange: ident.Range(),
-		AttrPath:  name,
-		Kind:      kind,
-		DefScope:  scope,
-		Value:     value,
-	})
-}
-
-// define records b on the file and, when it introduces a variable, in its scope.
-func (a *analyzer) define(b *Binding) {
-	a.file.Bindings = append(a.file.Bindings, b)
-	if b.Dynamic || b.Kind == AttrBinding {
-		return
-	}
-	scope := b.DefScope
-	scope.Bindings = append(scope.Bindings, b)
-	if scope.vars == nil {
-		scope.vars = make(map[string]*Variable)
-	}
-	v := scope.vars[b.Name]
-	if v == nil {
-		v = &Variable{}
-		scope.vars[b.Name] = v
-	}
-	v.Defs = append(v.Defs, b)
-	b.Var = v
-}
-
-// recordReference resolves node as a use of name and records the reference.
-func (a *analyzer) recordReference(name string, node syntax.Node, scope *Scope, fromInherit bool) {
-	if name == "" {
-		return
-	}
-	v, uncertain := a.resolve(scope, name)
-	ref := &Reference{
-		Name:          name,
-		Range:         node.Range(),
-		Scope:         scope,
-		WithUncertain: uncertain,
-		FromInherit:   fromInherit,
-	}
-	a.file.References = append(a.file.References, ref)
-	if v != nil {
-		ref.Target = v.Defs[0]
-		v.Refs = append(v.Refs, ref)
-	}
-}
-
-// resolve looks name up lexically from scope outward. A lexical binding always
-// wins (innermost first, so shadowing works). Failing that, a builtin resolves.
-// Otherwise the name is unresolved, and uncertain iff any enclosing scope is a
-// `with`.
-func (a *analyzer) resolve(scope *Scope, name string) (v *Variable, withUncertain bool) {
-	sawWith := false
-	for s := scope; s != nil; s = s.Parent {
-		if s.Kind == ScopeWith {
-			sawWith = true
-			continue
-		}
-		if v := s.vars[name]; v != nil {
-			return v, false
-		}
-	}
-	if b := a.builtin(name); b != nil {
-		return b.Var, false
-	}
-	return nil, sawWith
-}
-
-// builtin returns a shared binding for a Nix global, or nil if name is not one.
-func (a *analyzer) builtin(name string) *Binding {
-	if b, ok := a.file.builtins[name]; ok {
-		return b
-	}
-	if _, lacks, ok := a.file.Dialect.Global(name); !ok || !lacks.OK() {
-		return nil
-	}
-	b := &Binding{Name: name, AttrPath: name, Kind: Builtin, DefScope: a.file.Root}
-	b.Var = &Variable{Defs: []*Binding{b}}
-	a.file.builtins[name] = b
-	return b
-}
-
-// newScope creates a scope, links it, and registers it on the file.
-func (a *analyzer) newScope(kind ScopeKind, parent *Scope, r syntax.Range) *Scope {
-	s := &Scope{Kind: kind, Parent: parent, Range: r}
-	a.file.Scopes = append(a.file.Scopes, s)
-	return s
 }
 
 // childByKind returns the first named child of node with the given kind.
