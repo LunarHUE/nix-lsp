@@ -125,7 +125,6 @@ func TestNixpkgsDefinition(t *testing.T) {
 		{"{ lib, ... }: { config = lib.mkIf true { home = { a = 1; }; services.web.ena|ble = true; }; }", ""},
 		{"{ config, ... }: let home = { a = 1; }; in { services.web.ena|ble = true; }", web},
 		{"{ config, ... }: { users.users.me = { home = { }; }; services.web.ena|ble = true; }", web},
-		{"{ config, lib, ... }: { options.services.web.enable = lib.mkOption { }; config.a = config.services.web.ena|ble; }", ""},
 		{"{ lib, ... }: \"${lib.con|cat}\"", concat},
 		{"{ lib, ... }: l|ib", "self:1"},
 	} {
@@ -147,6 +146,11 @@ func TestNixpkgsDefinition(t *testing.T) {
 		if got := jump(t, handler, root, nixpkgs, name, "{ config, ... }: { services.web.ena|ble = true; }"); got != want {
 			t.Errorf("in %s: %q, want %q", name, got, want)
 		}
+	}
+	// Last, because the open file declares the option for every other file.
+	own := "{ config, lib, ... }: { options.services.web.enable = lib.mkOption { }; config.a = config.services.web.ena|ble; }"
+	if got := jump(t, handler, root, root, "own.nix", own); got != "own.nix:1" {
+		t.Errorf("an option that the file declares: %q", got)
 	}
 }
 

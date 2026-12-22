@@ -89,11 +89,24 @@ func namesFlake(content []byte) bool {
 	return (bytes.Contains(content, []byte("self")) || bytes.Contains(content, []byte("outputs"))) && flakeName.Match(content)
 }
 
-// ownOutputDefinitions returns where the flake defines the output at pos.
+// ownOutputDefinitions returns where the flake defines the output at pos. Any other
+// name can be one that a module of the workspace declares as an option, or one
+// inherited from an import.
 func ownOutputDefinitions(ctx context.Context, doc *document, pos syntax.Position) ([]Location, error) {
 	flake, path, ok, err := ownOutputAt(ctx, doc, pos)
-	if err != nil || !ok {
+	if err != nil {
 		return nil, err
+	}
+	if !ok {
+		if !doc.isNix() {
+			return nil, nil
+		}
+		if at, err := inheritedDefinition(ctx, doc, pos); err != nil {
+			return nil, err
+		} else if at != nil {
+			return []Location{*at}, nil
+		}
+		return optionDefinitions(ctx, doc, pos)
 	}
 	if len(path) == 0 {
 		return []Location{{URI: address(doc.snap, flake).URI}}, nil

@@ -102,9 +102,11 @@ point it at the `nixls` binary, use **stdio** transport, and associate it with
 7. Open the Outline view to see the file's attribute/let structure. Put the
    cursor on a `let` binding or attribute name (or a use of it) and try
    **Go to Definition**, **Find All References**, and **Highlight** (highlighting
-   shows the definition as a write and every use as a read). These work within a
-   single file. Use the editor's folding controls to collapse attribute sets,
-   `let` blocks, lists, and functions.
+   shows the definition as a write and every use as a read). Highlight works
+   within the file. **Find All References** also lists the uses in other files:
+   ask on an attribute of a file that others import, an argument of a file, a
+   flake output, an option that your modules declare, or a path. Use the editor's
+   folding controls to collapse attribute sets, `let` blocks, lists, and functions.
 8. Put the cursor on an `import ./foo.nix` path (or a `./x.nix` inside
    `imports = [ ... ]` or after `callPackage`) and **Go to Definition** to jump
    to the top of the target file.
@@ -185,7 +187,8 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   ranges, and document highlights.
 - Go-to-definition on a package, a `lib` function or a NixOS option opens its
   source in the nixpkgs that the root `flake.lock` pins, if Nix has already
-  fetched it. nixls never downloads it.
+  fetched it. nixls never downloads it. An option that a module of the workspace
+  declares opens that declaration.
 - Go-to-definition, find-all-references and completion for the flake's own
   outputs, such as `self.packages.x86_64-linux.foo`. The closest `flake.nix`
   above the file is the one that counts.
@@ -258,8 +261,13 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - Automatic diagnostics refresh on external file changes and branch switches,
   driven by the bundled client's `**/*.nix` file watcher.
 
-References and highlights are **within-file only**, and a bare identifier
-reference that resolves to a binding in another file is not followed yet.
+Highlights are **within-file only**, and a bare identifier reference that
+resolves to a binding in another file is not followed yet. Find-all-references
+crosses files wherever go-to-definition leads back to the same place. It also
+finds the calls that pass an argument to a file with `import` or `callPackage`,
+and the modules that set or read an option of the workspace. It leaves out what it
+cannot be sure of: names from `with`, dynamic names, `.override`, options inside
+submodules, options with a single name, and imports through symbolic links.
 Go-to-definition does cross files in two cases: import paths (on an `import`,
 `imports`, or `callPackage` path it jumps to the top of the target file), and
 attribute selection through an import — `lib.foo`, `(import ./lib.nix).foo`,

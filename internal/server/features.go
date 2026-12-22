@@ -278,12 +278,15 @@ func (h *Handler) references(ctx context.Context, params json.RawMessage) (any, 
 	if err != nil {
 		return nil, err
 	}
-	for _, location := range elsewhere {
-		if !slices.Contains(locations, location) {
-			locations = append(locations, location)
-		}
+	uses, err := h.usesElsewhere(ctx, doc, pos, declaration)
+	if err != nil {
+		return nil, err
 	}
-	return locations, nil
+	seen := map[Location]bool{}
+	return slices.DeleteFunc(append(append(locations, elsewhere...), uses...), func(l Location) bool {
+		defer func() { seen[l] = true }()
+		return seen[l]
+	}), nil
 }
 
 // foldingRange answers textDocument/foldingRange from the parse tree.

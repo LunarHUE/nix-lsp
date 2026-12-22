@@ -55,6 +55,10 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   `homeManagerConfiguration`, and in lists such as `peers = [ { } ]`. After `=`, a
   boolean or enum option offers its values, and `cfg.` completes when `cfg` is part of
   `config`. `lib.` marks the builtins that your Nix lacks and lists them last.
+- **References in other files.** "Find All References" on an attribute lists its uses in
+  the files that import it. It also works on an argument of a file, a flake output where
+  it is defined, an option that your modules declare, and a path. "Go to Definition" on
+  such an option opens its declaration.
 
 ### Changed (2026-12-22)
 
