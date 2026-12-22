@@ -416,13 +416,7 @@ func TestCallStages(t *testing.T) {
 // known lists the cases that still grow too fast, by "shape: stage", with the
 // change that fixes each. Delete an entry once its case passes.
 var known = map[string]string{
-	"deep-let: scopes":                "no step: a lookup visits every enclosing scope",
-	"deep-concat: all paths":          "step 4, stop the walk at strings",
-	"deep-concat: request/definition": "step 4, stop the walk at strings",
-	"deep-concat: request/hover":      "step 4, stop the walk at strings",
-	// These ask for hover too.
-	"deep-concat: request/argument hover": "step 4, stop the walk at strings",
-	"deep-concat: request/lib hover":      "step 4, stop the walk at strings",
+	"deep-let: scopes": "no step: a lookup visits every enclosing scope",
 }
 
 // TestGrowth runs every stage on every shape at two sizes and compares the steps

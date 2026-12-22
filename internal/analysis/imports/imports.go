@@ -97,13 +97,23 @@ func AllRefs(tree *syntax.Tree) []Ref {
 }
 
 // RefOf returns the static relative path that node is, as in AllRefs.
-func RefOf(node syntax.Node) (Ref, bool) { return refFor(unwrapParenthesized(node)) }
+func RefOf(node syntax.Node) (Ref, bool) {
+	if isInsideString(node) {
+		return Ref{}, false
+	}
+	return refFor(unwrapParenthesized(node))
+}
 
+// walk visits the nodes outside strings. Looking for a string around each path
+// instead would climb the whole tree every time.
 func walk(tree *syntax.Tree, visit func(syntax.Node)) {
 	if tree == nil {
 		return
 	}
 	tree.Walk(func(node syntax.Node) bool {
+		if isString(node) {
+			return false
+		}
 		visit(node)
 		return true
 	})
@@ -111,7 +121,7 @@ func walk(tree *syntax.Tree, visit func(syntax.Node)) {
 
 func refFor(node syntax.Node) (Ref, bool) {
 	path, ok := syntax.AsPathLiteral(node)
-	if !ok || !isStaticRelativePath(path) || isInsideString(path.Node) {
+	if !ok || !isStaticRelativePath(path) {
 		return Ref{}, false
 	}
 	return Ref{Literal: path.Text(), Range: path.Range()}, true
@@ -135,10 +145,19 @@ func isCallPackageFunction(node syntax.Node) bool {
 
 func isInsideString(node syntax.Node) bool {
 	for parent := node.Parent(); !parent.IsZero(); parent = parent.Parent() {
-		switch parent.Kind() {
-		case "string_expression", "indented_string_expression", "interpolation":
+		if isString(parent) {
 			return true
 		}
+	}
+	return false
+}
+
+// isString reports whether node is a string or an interpolation, which can also be
+// in an attribute name.
+func isString(node syntax.Node) bool {
+	switch node.Kind() {
+	case "string_expression", "indented_string_expression", "interpolation":
+		return true
 	}
 	return false
 }
