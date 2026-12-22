@@ -20,6 +20,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Symbol search answers while you type, also in nixpkgs.** nixls no longer parses every
   file for each letter. Names that match your text exactly come first, then names that
   start with it, then names that contain it. An idle server also gives back more memory.
+- **Directories that git ignores are left out**, unless they hold a tracked file. Build
+  output and copies of other repositories no longer take time and memory. You can still
+  open a file in one.
 
 ## 0.0.8 - 2026-12-22
 

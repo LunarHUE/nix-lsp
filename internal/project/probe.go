@@ -6,7 +6,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -37,9 +36,14 @@ func newProber(state *State) *prober {
 // probe resolves refs as Nix does when it evaluates source.
 func (p *prober) probe(source string, refs []imports.Ref) []imports.Import {
 	base := sourceBase(source)
+	// Nobody wants git to track what a file in an ignored directory needs.
+	ignored := p.state != nil && p.state.inIgnored(source)
 	found := make([]imports.Import, len(refs))
 	for i, ref := range refs {
 		found[i] = imports.Import{Ref: ref, Target: p.target(filepath.Join(base, filepath.FromSlash(ref.Literal)))}
+		if ignored && found[i].Git == imports.Untracked {
+			found[i].Git = imports.GitUnknown
+		}
 	}
 	return found
 }
@@ -166,7 +170,7 @@ func (p *prober) step(dir, name string, links int) place {
 			at = p.follow(place{dir, imports.Tracked}, filepath.ToSlash(link), links-1)
 		}
 	case info.IsDir():
-		_, submodule := slices.BinarySearch(repo.submodules, rel)
+		submodule := repo.isSubmodule(rel)
 		if _, err := os.Lstat(filepath.Join(full, ".git")); submodule || err == nil {
 			at.git = imports.GitUnknown // another repository
 		}

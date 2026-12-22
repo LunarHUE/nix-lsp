@@ -68,22 +68,29 @@ func update(ctx context.Context, start string, old *State, touched map[string]bo
 	if real, err := filepath.EvalSymlinks(old.Root); err != nil || real != old.realRoot {
 		return nil
 	}
+	if old.patterns.changed() {
+		return nil
+	}
 	next := *old
 	next.Lock = readLock(old.Root)
 	u := updater{
 		ctx: ctx, old: old,
 		moved: moves{near: map[string]bool{}, below: map[string]bool{}, names: map[string]bool{}},
 		added: map[string]bool{}, removed: map[string]bool{},
+		ignored: map[string]bool{}, gones: map[string]bool{},
 	}
 	if old.repo.changed(old.realRoot) {
-		next.repo = readRepo(ctx, old.realRoot, old.Root, old.Files)
+		next.repo = readRepo(ctx, old.realRoot)
+		next.repo.share(old.realRoot, old.Root, old.Files)
 		if !next.repo.sameRepo(old.repo) {
 			return nil
 		}
-		if !u.staged(old.repo, next.repo) || !u.staged(next.repo, old.repo) {
+		if !u.staged(old.repo, next.repo) || !u.staged(next.repo, old.repo) || u.mayIgnore(old.repo, next.repo) {
 			return nil
 		}
 	}
+	u.ignorer = newIgnorer(ctx, next.repo, old.realRoot)
+	defer u.ignorer.close()
 	for path := range touched {
 		if ctx.Err() != nil || !u.touch(path) {
 			return nil
@@ -106,8 +113,18 @@ func update(ctx context.Context, start string, old *State, touched map[string]bo
 		next.flakeDirs = u.flakeDirs()
 	}
 	next.readNested(old.Nested, touched)
-	if len(u.links) > 0 {
-		next.setLinks(slices.Concat(old.links, u.links))
+	if u.ignorer != nil && u.ignorer.cmd != nil {
+		if u.ignorer.err != nil {
+			return nil
+		}
+		next.patterns = old.patterns.with(u.ignorer.patterns)
+	}
+	ignored := u.stillIgnored()
+	if len(u.links) > 0 || !slices.Equal(ignored, old.ignored) {
+		next.setUnsure(slices.Concat(old.links, u.links), ignored)
+		u.moved.ignored = missingFrom(ignored, old.ignored)
+		u.moved.ignored = append(u.moved.ignored, missingFrom(old.ignored, ignored)...)
+		slices.Sort(u.moved.ignored)
 	}
 	return &difference{
 		next:    &next,
@@ -143,18 +160,58 @@ type updater struct {
 	moved          moves
 	added, removed map[string]bool
 	links          []string
+	ignorer        *ignorer
+	ignored        map[string]bool // new ones
+	gones          map[string]bool // paths given to gone
+}
+
+// mayIgnore reports whether a directory lost its last tracked file, but is still
+// there. Git may ignore it now.
+func (u *updater) mayIgnore(before, after repo) bool {
+	for _, name := range missingFrom(after.tracked, before.tracked) {
+		for dir := path.Dir(name); !after.isDir(dir); dir = path.Dir(dir) {
+			full := filepath.Join(before.top, filepath.FromSlash(dir))
+			if _, inside := u.old.Rel(full); !inside {
+				continue
+			}
+			if _, err := os.Lstat(full); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// stillIgnored returns the ignored directories of the next State, sorted.
+func (u *updater) stillIgnored() []string {
+	if len(u.ignored)+len(u.gones) == 0 {
+		return u.old.ignored
+	}
+	all := slices.Concat(u.old.ignored, sortedKeys(u.ignored))
+	gones := sortedKeys(u.gones)
+	all = slices.DeleteFunc(all, func(dir string) bool {
+		if !contains(gones, dir) && !isBelow(gones, dir) {
+			return false
+		}
+		_, err := os.Lstat(dir) // it may be back
+		return err != nil
+	})
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // staged notes the files, and the directories with files, that only one of two
-// readings of the index has. It returns false when a submodule is one of them.
+// readings of the index has. It returns false when a submodule is one of them,
+// or when one is in a directory that was ignored until now.
 func (u *updater) staged(before, after repo) bool {
-	note := func(name string) {
+	note := func(name string) bool {
 		path := filepath.Join(u.old.repo.top, filepath.FromSlash(name))
 		if rel, ok := u.old.Rel(path); ok {
 			path = filepath.Join(u.old.Root, filepath.FromSlash(rel))
 		}
 		u.moved.note(path)
 		u.moved.came = true
+		return !u.old.inIgnored(path)
 	}
 	if !slices.Equal(before.submodules, after.submodules) {
 		return false
@@ -167,7 +224,9 @@ func (u *updater) staged(before, after repo) bool {
 		if len(old) > 0 && old[0] == name {
 			continue
 		}
-		note(name)
+		if !note(name) {
+			return false
+		}
 		for dir := path.Dir(name); !before.isDir(dir); dir = path.Dir(dir) {
 			note(dir)
 		}
@@ -191,7 +250,7 @@ func (u *updater) touch(path string) bool {
 	names := strings.Split(rel, "/")
 	for i, name := range names {
 		at = filepath.Join(at, name)
-		if contains(u.old.links, at) || name == ".git" {
+		if contains(u.old.links, at) || name == ".git" || name == ".gitignore" {
 			return false
 		}
 		info, err := os.Lstat(at)
@@ -204,7 +263,7 @@ func (u *updater) touch(path string) bool {
 			return false
 		}
 		regular = info.Mode().IsRegular()
-		skipped = skipped || !isLast && (shouldSkipDir(name) || isWorktree(at))
+		skipped = skipped || !isLast && (shouldSkipDir(name) || isWorktree(at) || u.ignored[at] || contains(u.old.ignored, at))
 	}
 	switch {
 	case skipped || filepath.Ext(at) != ".nix" || !regular:
@@ -227,6 +286,7 @@ func (u *updater) gone(path string) {
 	}
 	u.moved.add(path, path)
 	u.moved.came = true
+	u.gones[path] = true
 	if u.old.hasFile(path) {
 		u.removed[path] = true
 	}
@@ -251,14 +311,25 @@ func (u *updater) created(path string) bool {
 	if !ok {
 		return false
 	}
-	files, links, err := crawl(u.ctx, top, filepath.Join(u.old.realRoot, filepath.FromSlash(rel)))
+	at, real := u.old.Root, u.old.realRoot
+	for name := range strings.SplitSeq(rel, "/") {
+		at, real = filepath.Join(at, name), filepath.Join(real, name)
+		if u.ignorer.ignored(real) {
+			u.ignored[at] = true
+			return true
+		}
+	}
+	found, err := crawl(u.ctx, top, real, u.ignorer)
 	if err != nil {
 		return false
 	}
-	for _, file := range files {
+	for _, file := range found.files {
 		u.added[file] = true
 	}
-	u.links = append(u.links, links...)
+	for _, dir := range found.ignored {
+		u.ignored[dir] = true
+	}
+	u.links = append(u.links, found.links...)
 	return true
 }
 
@@ -302,6 +373,9 @@ type moves struct {
 	near  map[string]bool // paths that changed themselves
 	below map[string]bool // paths that came or went with everything in them
 	names map[string]bool // the last elements of all these
+	// ignored lists the directories that became ignored or no longer are, spelled
+	// like the workspace and sorted. A file there may lack a git answer, or need one.
+	ignored []string
 }
 
 func fold(path string) string { return strings.ToLower(path) }
@@ -329,7 +403,7 @@ func (m *moves) note(path string) {
 // leads returns which refs of source, a file of state, may lead elsewhere, by their
 // place in r. Those that go through a symlink or leave the workspace always may.
 func (m *moves) leads(state *State, source string, r record) (out []int) {
-	all := m.all || r.base != "" || contains(state.links, source)
+	all := m.all || r.base != "" || contains(state.links, source) || len(m.ignored) > 0 && isBelow(m.ignored, source)
 	depth := 0
 	if !all {
 		depth = strings.Count(source[len(state.Root):], string(filepath.Separator)) - 1
@@ -343,8 +417,8 @@ func (m *moves) leads(state *State, source string, r record) (out []int) {
 }
 
 // mayName is a cheap test that rules out most refs. A literal in a file depth
-// directories below the root leads to a moved path, or through a symlink, only if
-// it has the name of one in it or ends in "..".
+// directories below the root leads to a moved path, through a symlink or into an
+// ignored directory, only if it has the name of one in it or ends in "..".
 func (m *moves) mayName(state *State, literal string, depth int) bool {
 	last := ".."
 	for name := range strings.SplitSeq(literal, "/") {
@@ -356,7 +430,7 @@ func (m *moves) mayName(state *State, literal string, depth int) bool {
 				return true
 			}
 		default:
-			if m.names[fold(name)] || shouldSkipDir(name) || state.linkNames[name] {
+			if m.names[fold(name)] || shouldSkipDir(name) || state.unsure[name] {
 				return true
 			}
 		}
@@ -391,7 +465,7 @@ func (s *State) plain(path string) bool {
 		return false
 	}
 	for at := path; len(at) > len(s.Root); at = filepath.Dir(at) {
-		if shouldSkipDir(filepath.Base(at)) || len(s.links) > 0 && contains(s.links, at) {
+		if shouldSkipDir(filepath.Base(at)) || len(s.links) > 0 && contains(s.links, at) || len(s.ignored) > 0 && contains(s.ignored, at) {
 			return false
 		}
 	}

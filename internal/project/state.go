@@ -28,9 +28,12 @@ type State struct {
 	flakeDirs []string // directories below Root with a flake.nix
 	realRoot  string   // Root with symlinks resolved
 	links     []string // symlinks under Root, spelled like it, sorted; may list some that are gone
-	// linkNames has the last element of each of links.
-	linkNames map[string]bool
-	repo      repo
+	ignored   []string // directories under Root that git ignores, spelled like it, sorted
+	// unsure has the last element of each of links and ignored. What is there can
+	// change without a word.
+	unsure   map[string]bool
+	repo     repo
+	patterns patterns // empty while nothing depends on them
 }
 
 // Rel returns path relative to the root, with forward slashes. It accepts both
@@ -49,12 +52,32 @@ func contains(sorted []string, path string) bool {
 	return found
 }
 
-func (s *State) setLinks(links []string) {
+func (s *State) setUnsure(links, ignored []string) {
 	slices.Sort(links)
-	s.links, s.linkNames = links, make(map[string]bool, len(links))
-	for _, link := range links {
-		s.linkNames[filepath.Base(link)] = true
+	slices.Sort(ignored)
+	s.links, s.ignored, s.unsure = links, ignored, make(map[string]bool, len(links)+len(ignored))
+	for _, path := range slices.Concat(links, ignored) {
+		s.unsure[filepath.Base(path)] = true
 	}
+}
+
+// inIgnored reports whether path is in one of the ignored directories.
+func (s *State) inIgnored(path string) bool {
+	if len(s.ignored) == 0 {
+		return false
+	}
+	rel, ok := s.Rel(path)
+	return ok && isBelow(s.ignored, filepath.Join(s.Root, filepath.FromSlash(rel)))
+}
+
+// isBelow reports whether path is in one of the sorted directories.
+func isBelow(sorted []string, path string) bool {
+	for dir := filepath.Dir(path); len(dir) < len(path); path, dir = dir, filepath.Dir(dir) {
+		if contains(sorted, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // discover reads the workspace that contains start.
@@ -70,27 +93,36 @@ func discover(ctx context.Context, start string) (*State, error) {
 	if s.realRoot, err = filepath.EvalSymlinks(root); err != nil {
 		return nil, err
 	}
-	files, links, err := crawl(ctx, root, s.realRoot)
+	s.repo = readRepo(ctx, s.realRoot)
+	ignorer := newIgnorer(ctx, s.repo, s.realRoot)
+	defer ignorer.close()
+	found, err := crawl(ctx, root, s.realRoot, ignorer)
+	if ignorer != nil {
+		s.patterns = ignorer.patterns
+		if err == nil && ignorer.err != nil {
+			found, err = crawl(ctx, root, s.realRoot, nil)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	s.Files = files
-	s.setLinks(links)
-	s.flakeDirs = s.nestedDirs(files)
+	s.Files = found.files
+	s.setUnsure(found.links, found.ignored)
+	s.flakeDirs = s.nestedDirs(s.Files)
 	s.readNested(nil, nil)
-	s.repo = readRepo(ctx, s.realRoot, root, files)
+	s.repo.share(s.realRoot, root, s.Files)
 	return s, ctx.Err()
 }
 
-// changed reports whether a cheap look at the root and the index finds anything
-// that discover would now read differently.
+// changed reports whether a cheap look at the root, the index and the ignore patterns
+// finds anything that discover would now read differently.
 func (s *State) changed(start string) bool {
 	if start == "" {
 		return s.Root != ""
 	}
 	root, err := DetectRoot(start)
 	return err != nil || root != s.Root || hasFlake(root) != s.HasFlake ||
-		!bytes.Equal(readLock(root), s.Lock) || s.nestedChanged() || s.repo.changed(s.realRoot)
+		!bytes.Equal(readLock(root), s.Lock) || s.nestedChanged() || s.repo.changed(s.realRoot) || s.patterns.racy || s.patterns.changed()
 }
 
 func hasFlake(root string) bool {
@@ -102,12 +134,16 @@ func readLock(root string) []byte {
 	return lock
 }
 
-// crawl lists the Nix files and the symlinks below realRoot, spelled with root in
-// its place. Entries it cannot read, and names that do not lead to a regular file,
-// are left out of files. So is all of a linked worktree.
-func crawl(ctx context.Context, root, realRoot string) (files, links []string, err error) {
-	files = []string{}
-	err = filepath.WalkDir(realRoot, func(path string, entry os.DirEntry, err error) error {
+// found is what crawl lists.
+type found struct{ files, links, ignored []string }
+
+// crawl lists the Nix files, the symlinks and the ignored directories below
+// realRoot, spelled with root in its place. Entries it cannot read, and names that do
+// not lead to a regular file, are left out of files. So is all of a linked worktree.
+func crawl(ctx context.Context, root, realRoot string, ignorer *ignorer) (found, error) {
+	out := found{files: []string{}}
+	spell := func(path string) string { return filepath.Join(root, strings.TrimPrefix(path, realRoot)) }
+	err := filepath.WalkDir(realRoot, func(path string, entry os.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -118,29 +154,34 @@ func crawl(ctx context.Context, root, realRoot string) (files, links []string, e
 			return nil
 		}
 		if entry.IsDir() {
-			if path != realRoot && shouldSkipDir(entry.Name()) {
+			if path == realRoot {
+				return nil
+			}
+			if shouldSkipDir(entry.Name()) {
+				return filepath.SkipDir
+			}
+			if ignorer.ignored(path) {
+				out.ignored = append(out.ignored, spell(path))
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		if dir := filepath.Dir(path); entry.Name() == ".git" && dir != realRoot && isWorktree(dir) {
 			// The names before .git have been visited already.
-			below := filepath.Join(root, strings.TrimPrefix(dir, realRoot)) + string(filepath.Separator)
+			below := spell(dir) + string(filepath.Separator)
 			inside := func(file string) bool { return strings.HasPrefix(file, below) }
-			files, links = slices.DeleteFunc(files, inside), slices.DeleteFunc(links, inside)
+			for _, list := range []*[]string{&out.files, &out.links, &out.ignored} {
+				*list = slices.DeleteFunc(*list, inside)
+			}
 			return filepath.SkipDir // the rest of dir
 		}
 		isLink := entry.Type()&os.ModeSymlink != 0
 		if !isLink && filepath.Ext(path) != ".nix" {
 			return nil
 		}
-		rel, err := filepath.Rel(realRoot, path)
-		if err != nil {
-			return err
-		}
-		spelled := filepath.Join(root, rel)
+		spelled := spell(path)
 		if isLink {
-			links = append(links, spelled)
+			out.links = append(out.links, spelled)
 			if filepath.Ext(path) != ".nix" {
 				return nil
 			}
@@ -150,13 +191,13 @@ func crawl(ctx context.Context, root, realRoot string) (files, links []string, e
 		} else if !entry.Type().IsRegular() {
 			return nil
 		}
-		files = append(files, spelled)
+		out.files = append(out.files, spelled)
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return found{}, err
 	}
-	slices.Sort(files)
-	pack(files)
-	return files, links, nil
+	slices.Sort(out.files)
+	pack(out.files)
+	return out, nil
 }

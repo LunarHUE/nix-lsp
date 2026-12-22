@@ -148,7 +148,7 @@ func runModel(t *testing.T, seed uint64) {
 			run("git "+strings.Join(args, " "), err)
 		}
 		rel, _ := relTo(repoDir, filepath.Join(outer, strings.TrimPrefix(path, filepath.Dir(start))))
-		switch op := random.IntN(20); op {
+		switch op := random.IntN(23); op {
 		case 0, 1, 2, 3:
 			run("mkdir "+filepath.Dir(path), os.MkdirAll(filepath.Dir(path), 0o755))
 			run("write "+path, os.WriteFile(path, []byte("{}"), 0o644))
@@ -217,6 +217,18 @@ func runModel(t *testing.T, seed uint64) {
 				run("write flake", os.WriteFile(flake, []byte("{}"), 0o644))
 			}
 			return []string{flake}
+		case 20, 21:
+			file := filepath.Join(pick([]string{outer, start, filepath.Join(start, "d")}), ".gitignore")
+			if random.IntN(4) == 0 {
+				run("delete "+file, os.Remove(file))
+				return []string{file}
+			}
+			text := pick([]string{"d/\n", "/d\n", "nested\n", "d/*\n!d/d/\n", "ws/\n", "b.nix\n", "\n"})
+			run(fmt.Sprintf("write %s %q", file, text), os.WriteFile(file, []byte(text), 0o644))
+			return []string{file}
+		case 22:
+			text := pick([]string{"d/d/\n", "nested\n", ""})
+			run(fmt.Sprintf("write exclude %q", text), os.WriteFile(filepath.Join(repoDir, ".git", "info", "exclude"), []byte(text), 0o644))
 		}
 		return nil
 	}
