@@ -35,7 +35,9 @@ export class Merger {
       if (server.name) {
         await new Promise((resolve) => setTimeout(resolve, mergeMs));
       }
-      await say(named(message, group.flatMap(({ name }) => name ?? []).sort()));
+      // The server of the only folder has no name, and then the others alone would mislead.
+      const names = group.map(({ name }) => name ?? "");
+      await say(named(message, names.every(Boolean) ? names.sort() : []));
     } finally {
       if (this.open.get(message) === group) {
         this.open.delete(message);

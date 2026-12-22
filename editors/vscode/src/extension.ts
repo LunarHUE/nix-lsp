@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as vscode from "vscode";
 import { evalSettings, registerEvaluation } from "./evaluation";
+import { Root } from "./folders";
 import { NixInstaller, canInstall } from "./install";
 import { Server, Servers } from "./servers";
 import { Status } from "./status";
@@ -32,17 +33,14 @@ function serverCommand(context: vscode.ExtensionContext): { command: string; con
 // initializationOptions gives the server its settings. The paths name a local
 // dataset for options or packages, "off", or nothing to download the one for the
 // locked nixpkgs channel.
-function initializationOptions(
-  context: vscode.ExtensionContext,
-  folder: vscode.WorkspaceFolder | undefined
-): object {
+function initializationOptions(context: vscode.ExtensionContext, root: Root): object {
   const config = vscode.workspace.getConfiguration("nixls");
   return {
     optionsPath: config.get<string>("optionsPath") ?? "",
     packagesPath: config.get<string>("packagesPath") ?? "",
     installNix: canInstall(),
     evalState: true,
-    eval: evalSettings(context, folder),
+    eval: evalSettings(context, root),
   };
 }
 
@@ -99,7 +97,7 @@ export function activate(context: vscode.ExtensionContext): void {
     output,
     blocked,
     program: () => serverCommand(context),
-    initializationOptions: (folder) => initializationOptions(context, folder),
+    initializationOptions: (root) => initializationOptions(context, root),
     nixMissing: (message) => installer.missing(message),
     onReady: (server) => evaluationReady(server),
   });

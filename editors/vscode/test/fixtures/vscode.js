@@ -92,8 +92,8 @@ function withDefaults(known) {
 // status items by id, each with every text it had, and channels the output channels
 // that are open. ui may hold what else the user does: trusted, folders, answer (a
 // button, or a function that gets the message) and pick, and collects what the evaluation shows. ui.folderSettings has the settings
-// of a folder by its path. open, focus, setFolders and fileChanged do what a user or
-// another program does.
+// of a folder by its path. open, edit, close, focus, setFolders, fileCreated,
+// fileChanged and fileDeleted do what a user or another program does.
 function install({ config, folder, ui = {} }) {
   const commands = {};
   const errors = [];
@@ -103,10 +103,18 @@ function install({ config, folder, ui = {} }) {
   const channels = [];
   const terminalClosed = new EventEmitter();
   const opened = new EventEmitter();
+  const closed = new EventEmitter();
+  const edited = new EventEmitter();
   const focused = new EventEmitter();
   const foldersChanged = new EventEmitter();
-  const fileChanges = new EventEmitter();
+  const fileEvents = new EventEmitter();
   const folders = () => ui.folders ?? [{ uri: Uri.file(folder), name: "test", index: 0 }];
+  const folderOf = (uri) =>
+    folders()
+      .filter((one) => one.uri.scheme === uri.scheme && inside(one.uri.path, uri.path))
+      .sort((a, b) => b.uri.path.length - a.uri.path.length)[0];
+  // The settings of the folder that holds a file or directory.
+  const settingsAt = (resource) => resource && (folderOf(resource)?.uri ?? resource).path;
   const user = { answer: () => undefined };
   const show = async (message, ...rest) => {
     const buttons = rest.filter((item) => typeof item === "string");
@@ -139,6 +147,12 @@ function install({ config, folder, ui = {} }) {
     };
     return status[id];
   };
+  const collect = (name) => (selector, provider) => {
+    const all = (ui[name] ??= new Set());
+    const one = { selector, provider };
+    all.add(one);
+    return { dispose: () => all.delete(one) };
+  };
   const collection = { set() {}, delete() {}, clear() {}, dispose() {} };
   const api = {
     EventEmitter,
@@ -164,12 +178,8 @@ function install({ config, folder, ui = {} }) {
       createDiagnosticCollection: () => collection,
       createLanguageStatusItem: statusItem,
       match,
-      registerDocumentFormattingEditProvider: (selector, provider) => {
-        const formatters = (ui.formatters ??= new Set());
-        const formatter = { selector, provider };
-        formatters.add(formatter);
-        return { dispose: () => formatters.delete(formatter) };
-      },
+      registerDocumentFormattingEditProvider: collect("formatters"),
+      registerHoverProvider: collect("hovers"),
     }),
     window: withDefaults({
       createOutputChannel: openChannel,
@@ -204,29 +214,28 @@ function install({ config, folder, ui = {} }) {
       get workspaceFolders() {
         return folders();
       },
-      getWorkspaceFolder: (uri) =>
-        folders()
-          .filter((one) => one.uri.scheme === uri.scheme && inside(one.uri.path, uri.path))
-          .sort((a, b) => b.uri.path.length - a.uri.path.length)[0],
+      getWorkspaceFolder: folderOf,
       onDidChangeWorkspaceFolders: foldersChanged.event,
       get textDocuments() {
         return ui.documents ?? [];
       },
       onDidOpenTextDocument: opened.event,
+      onDidCloseTextDocument: closed.event,
+      onDidChangeTextDocument: edited.event,
       notebookDocuments: [],
       getConfiguration: (_, resource) => ({
-        get: (name) => ui.folderSettings?.[resource?.path]?.[name] ?? config[name],
+        get: (name) => ui.folderSettings?.[settingsAt(resource)]?.[name] ?? config[name],
         inspect: (name) => ({
           globalValue: ui.userSettings?.[name],
           workspaceValue: ui.workspaceSettings?.[name],
-          workspaceFolderValue: ui.folderSettings?.[resource?.path]?.[name],
+          workspaceFolderValue: ui.folderSettings?.[settingsAt(resource)]?.[name],
         }),
         update: async (name, value, target) => {
           if (ui.readOnly) {
             throw new Error("the settings are read-only");
           }
           if (target === 3) {
-            ((ui.folderSettings ??= {})[resource.path] ??= {})[name] = value;
+            ((ui.folderSettings ??= {})[settingsAt(resource)] ??= {})[name] = value;
           } else {
             const settings = target === 1 ? "userSettings" : "workspaceSettings";
             (ui[settings] ??= {})[name] = value;
@@ -252,11 +261,38 @@ function install({ config, folder, ui = {} }) {
         ui.pages = provider;
         return disposable();
       },
-      // The patterns are all **/ and the end of a path.
-      createFileSystemWatcher: (glob) => {
-        const end = glob.replace(/^\*\*\/\*?/, "");
-        const onDidChange = (listener) => fileChanges.event((uri) => uri.path.endsWith(end) && listener(uri));
-        return withDefaults({ onDidCreate: event, onDidChange, onDidDelete: event, dispose() {} });
+      // A pattern is **, or **/ and the end of a path, for files in the folders. Or it
+      // is the name of one file with its directory, which may be anywhere.
+      createFileSystemWatcher: (glob, noCreate, noChange, noDelete) => {
+        const end = typeof glob === "string" && glob.replace(/^\*\*\/?\*?/, glob.includes("*.") ? "" : "/");
+        const matches = (uri) =>
+          glob === "**"
+            ? folderOf(uri) !== undefined
+            : typeof glob === "string"
+              ? folderOf(uri) !== undefined && uri.path.endsWith(end)
+              : uri.path === `${glob.base.path}/${glob.pattern}`;
+        const listeners = [];
+        const on = (type, ignored) => (listener, self) => {
+          const one = fileEvents.event((event) => {
+            if (!ignored && event.type === type && matches(event.uri)) {
+              listener.call(self, event.uri);
+            }
+          });
+          listeners.push(one);
+          return one;
+        };
+        const watcher = {
+          glob,
+          onDidCreate: on("create", noCreate),
+          onDidChange: on("change", noChange),
+          onDidDelete: on("delete", noDelete),
+          dispose() {
+            listeners.forEach((one) => one.dispose());
+            ui.watchers?.delete(watcher);
+          },
+        };
+        (ui.watchers ??= new Set()).add(watcher);
+        return watcher;
       },
     }),
   };
@@ -293,6 +329,17 @@ function install({ config, folder, ui = {} }) {
       this.focus(document);
       return document;
     },
+    edit(document) {
+      document.version++;
+      edited.fire({ document, contentChanges: [{}] });
+    },
+    close(document) {
+      ui.documents = ui.documents.filter((one) => one !== document);
+      closed.fire(document);
+      if (ui.editor?.document === document) {
+        this.focus(undefined);
+      }
+    },
     focus(document) {
       ui.editor = document && { document };
       focused.fire(ui.editor);
@@ -301,7 +348,9 @@ function install({ config, folder, ui = {} }) {
       ui.folders = now;
       foldersChanged.fire({});
     },
-    fileChanged: (uri) => fileChanges.fire(uri),
+    fileCreated: (uri) => fileEvents.fire({ type: "create", uri }),
+    fileChanged: (uri) => fileEvents.fire({ type: "change", uri }),
+    fileDeleted: (uri) => fileEvents.fire({ type: "delete", uri }),
     match,
     Uri,
   };

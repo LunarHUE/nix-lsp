@@ -26,6 +26,12 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Every folder of a VS Code window.** With several folders in one window, nixls now reads
   each of them, not only the first. The server of a folder starts when you first open one
   of its Nix files.
+- **Linked git worktrees inside a folder.** A file in one now gets the answers for its own
+  checkout, with that checkout's `flake.lock`. Before, the main checkout decided. The
+  server of a worktree starts when you open one of its Nix files, and stops 5 minutes
+  after you close the last one. If the workspace's own settings turn evaluation on, nixls
+  asks you for each worktree. A file that changes in a worktree without a server no longer
+  costs the other servers any work.
 - **The evaluation in the status bar.** The `{}` button shows when nixls evaluates, which
   configuration the values come from, and if the evaluation failed, with a link to the error.
 

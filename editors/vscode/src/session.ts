@@ -3,11 +3,17 @@ import * as fs from "fs";
 import * as vscode from "vscode";
 import {
   CloseAction,
+  DidChangeWatchedFilesNotification,
+  DidCloseTextDocumentNotification,
+  DidOpenTextDocumentNotification,
+  DocumentFormattingRequest,
   DocumentSelector,
   DynamicFeature,
   ErrorCodes,
   ErrorHandler,
   ExecuteCommandRequest,
+  FileChangeType,
+  FileEvent,
   LanguageClient,
   LanguageClientOptions,
   MessageSignature,
@@ -19,6 +25,8 @@ import {
 
 // Shorter than the 5 seconds that VS Code gives deactivate.
 const stopTimeoutMs = 4000;
+// Changed files go to the server together, as when git switches branches.
+const collectMs = 250;
 
 // What the owner of a session hears about it.
 export interface SessionEvents {
@@ -28,11 +36,14 @@ export interface SessionEvents {
   onFailure(reason: string): void;
   // The server has these commands.
   onCommands(names: string[]): void;
+  // The server formats documents.
+  onFormatting(): void;
 }
 
 // Client is the library's client, made fit to run next to others of its kind.
 class Client extends LanguageClient {
   onCommands: (names: string[]) => void = () => undefined;
+  onFormatting: () => void = () => undefined;
   // No initializer, because the library calls registerFeature in its constructor.
   private declare features: (StaticFeature | DynamicFeature<unknown>)[] | undefined;
   private readonly added: DocumentSelector[] = [];
@@ -59,6 +70,14 @@ class Client extends LanguageClient {
       // second server because the names are taken.
       feature.register = ({ registerOptions }) =>
         this.onCommands((registerOptions as { commands?: string[] }).commands ?? []);
+    } else if ("registrationType" in feature && feature.registrationType.method === DocumentFormattingRequest.method) {
+      // The editor asks the user to choose between two formatters for one file, even
+      // if one of them does nothing. So there is one for all servers.
+      feature.initialize = ({ documentFormattingProvider }) => {
+        if (documentFormattingProvider) {
+          this.onFormatting();
+        }
+      };
     }
     (this.features ??= []).push(feature);
     super.registerFeature(feature);
@@ -112,6 +131,8 @@ export class Session {
   private process: ChildProcess | undefined;
   private stopping: Promise<void> | undefined;
   private failed = false;
+  private changes: FileEvent[] = [];
+  private sending: NodeJS.Timeout | undefined;
   private abandonStart: (reason: Error) => void = () => undefined;
 
   // folder is the working directory of the server.
@@ -133,6 +154,7 @@ export class Session {
       },
     });
     this.client.onCommands = (names) => events.onCommands(names);
+    this.client.onFormatting = () => events.onFormatting();
     this.client.onDidChangeState(({ newState }) => {
       if (!this.stopping && !this.failed && newState !== State.Stopped) {
         events.onState(newState === State.Running ? "ready" : "starting");
@@ -176,6 +198,64 @@ export class Session {
     this.client.serve(selector);
   }
 
+  // open and close tell a running server about a document that it takes over from another
+  // server, or gives away. A server that starts opens its documents itself.
+  open(document: vscode.TextDocument): void {
+    this.quietly(this.client.getFeature(DidOpenTextDocumentNotification.method), document);
+  }
+
+  close(document: vscode.TextDocument): void {
+    this.quietly(this.client.getFeature(DidCloseTextDocumentNotification.method), document);
+    this.client.diagnostics?.delete(document.uri);
+  }
+
+  private quietly(
+    feature: { getProvider(document: vscode.TextDocument): { send(document: vscode.TextDocument): Promise<void> } | undefined },
+    document: vscode.TextDocument
+  ): void {
+    // The library writes a failure to the output channel.
+    feature.getProvider(document)?.send(document).catch(() => undefined);
+  }
+
+  async format(
+    document: vscode.TextDocument,
+    options: vscode.FormattingOptions,
+    token: vscode.CancellationToken
+  ): Promise<vscode.TextEdit[] | undefined> {
+    await this.started;
+    const { client } = this;
+    const files = vscode.workspace.getConfiguration("files", document);
+    const params = {
+      textDocument: client.code2ProtocolConverter.asTextDocumentIdentifier(document),
+      options: client.code2ProtocolConverter.asFormattingOptions(options, {
+        trimTrailingWhitespace: files.get("trimTrailingWhitespace"),
+        trimFinalNewlines: files.get("trimFinalNewlines"),
+        insertFinalNewline: files.get("insertFinalNewline"),
+      }),
+    };
+    try {
+      const edits = await client.sendRequest(DocumentFormattingRequest.type, params, token);
+      return await client.protocol2CodeConverter.asTextEdits(edits, token);
+    } catch (error) {
+      return client.handleFailedRequest(DocumentFormattingRequest.type, token, error, undefined);
+    }
+  }
+
+  // fileChanged tells a running server that a file changed on disk. A server that starts
+  // reads the files anyway.
+  fileChanged(file: vscode.Uri, type: FileChangeType): void {
+    if (!this.client.isRunning()) {
+      return;
+    }
+    this.changes.push({ uri: this.client.code2ProtocolConverter.asUri(file), type });
+    this.sending ??= setTimeout(() => {
+      const { changes } = this;
+      this.changes = [];
+      this.sending = undefined;
+      this.client.sendNotification(DidChangeWatchedFilesNotification.type, { changes }).catch(() => undefined);
+    }, collectMs);
+  }
+
   // onNotification calls handler for a notification of the server's own.
   onNotification<T>(method: string, handler: (params: T) => unknown): void {
     this.client.onNotification(method, handler);
@@ -189,6 +269,7 @@ export class Session {
   }
 
   private async stopOrKill(): Promise<void> {
+    clearTimeout(this.sending);
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, stopTimeoutMs);

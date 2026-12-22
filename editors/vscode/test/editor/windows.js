@@ -37,6 +37,19 @@ in
 map
 `;
 
+// A flake with one input, and a lock file that has the inputs in names.
+const flake = `{
+  inputs.dep.url = "github:example/dep";
+  outputs = { self, dep }: { inherit dep; };
+}
+`;
+const lock = (...names) => {
+  const source = { type: "github", owner: "example", repo: "dep" };
+  const nodes = Object.fromEntries(names.map((name) => [name, { locked: source, original: source }]));
+  const inputs = Object.fromEntries(names.map((name) => [name, name]));
+  return JSON.stringify({ nodes: { ...nodes, root: { inputs } }, root: "root", version: 7 });
+};
+
 module.exports = {
   one: {
     open: "project",
@@ -63,6 +76,15 @@ module.exports = {
     },
     repositories: ["api", "web {a} [b]"],
     untracked,
+  },
+  worktree: {
+    open: "project",
+    args: ["--disable-workspace-trust"],
+    files: { ...within("project"), "project/flake.nix": flake, "project/flake.lock": lock("dep", "old") },
+    repositories: ["project"],
+    untracked,
+    // What differs from the commit there.
+    worktrees: { ".worktrees/w1": { "flake.lock": lock(), "new.nix": "{ }\n" } },
   },
   untrusted: {
     open: "project",

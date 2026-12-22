@@ -108,6 +108,8 @@ process.stdin.on("data", (chunk) => {
       }
     } else if (message.method === "exit" && answers) {
       process.exit(0);
+    } else if (message.method?.startsWith("textDocument/") && message.id !== undefined) {
+      reply(message.id, null);
     }
   }
 });

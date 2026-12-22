@@ -1,15 +1,21 @@
 import * as path from "path";
 import * as vscode from "vscode";
-import { DocumentSelector, LanguageClientOptions, Middleware } from "vscode-languageclient/node";
-import { Area, Root, areaOf, covers, overlaps, rootFor, roots, several } from "./folders";
+import { DocumentSelector, FileChangeType, LanguageClientOptions, Middleware } from "vscode-languageclient/node";
+import { Area, Root, areaOf, contains, covers, overlaps, rootFor, roots, several } from "./folders";
 import { Merger, named } from "./messages";
 import { Session } from "./session";
 import { EvalState, ServerStatus, Status } from "./status";
+import { forget, forgetAll, forgetAround, gitDirOf } from "./worktrees";
 
 // servers.ts runs one server for each folder of the window. With one folder the
 // server starts with the extension and reads every Nix file. With several, each
 // starts when the first Nix file of its folder opens, to save memory. The server of
 // the first folder also gets the files that are in no folder.
+//
+// A linked worktree inside a folder has a server while a Nix file of it is open.
+
+// How long the server of a worktree stays after its last file closed. The tests change it.
+export const timing = { idleMs: 5 * 60_000 };
 
 export class Server {
   session: Session | undefined;
@@ -19,23 +25,32 @@ export class Server {
   stopping = false;
   // The directories outside of every folder that it reads too.
   readonly areas: Area[] = [];
+  // The documents that the server has open.
+  readonly documents = new Set<vscode.TextDocument>();
+  // Runs while no file of a worktree is open.
+  idle: NodeJS.Timeout | undefined;
+  // Watches the index of a worktree, which is not inside it.
+  index: vscode.Disposable | undefined;
 
   constructor(
     readonly root: Root,
     // Whether it reads every Nix file, as the only server.
     readonly alone: boolean,
     readonly first: boolean,
-    readonly status: ServerStatus
+    readonly status: ServerStatus,
+    // The roots that the user may have to tell apart.
+    private readonly choices: () => Root[]
   ) {}
 
-  // name returns the name of the folder, or nothing if there is no other one.
+  // name returns the name of the folder, or nothing if there is no other one. A worktree
+  // always has one.
   get name(): string | undefined {
-    const { folder } = this.root;
-    if (!folder || !several()) {
+    const { key, folder, worktree } = this.root;
+    if (!folder || (!worktree && !several())) {
       return undefined;
     }
-    const alike = roots().filter((root) => root.folder?.name === folder.name);
-    return alike.length > 1 ? folder.uri.fsPath : folder.name;
+    const alike = this.choices().some((root) => root.key !== key && root.folder?.name === folder.name);
+    return alike ? folder.uri.fsPath : folder.name;
   }
 
   // says adds the name of the folder to a message.
@@ -51,7 +66,7 @@ export interface Setup {
   // blocked says why no server may run in this window, if that is so.
   blocked(): { reason: string; command?: vscode.Command } | undefined;
   program(): { command: string; configured: boolean };
-  initializationOptions(folder: vscode.WorkspaceFolder | undefined): object;
+  initializationOptions(root: Root): object;
   nixMissing(message: string): Promise<void>;
   onReady(server: Server): void;
 }
@@ -62,7 +77,10 @@ export class Servers implements vscode.Disposable {
   private readonly commands = new Map<string, vscode.Disposable>();
   private readonly listeners: vscode.Disposable[];
   private readonly merger = new Merger();
-  private watchers: vscode.FileSystemWatcher[] = [];
+  // The root of each open Nix document. It decides which server the document goes to.
+  private readonly homes = new WeakMap<vscode.TextDocument, Root>();
+  private readonly watchers: vscode.Disposable[] = [];
+  private formatter: vscode.Disposable | undefined;
   private started = false;
   private syncing = 0;
   // Keeps a restart that is still stopping the old server from starting a new one
@@ -71,7 +89,9 @@ export class Servers implements vscode.Disposable {
 
   constructor(private readonly setup: Setup) {
     this.listeners = [
+      // Before the clients, which ask for the root of the document.
       vscode.workspace.onDidOpenTextDocument((document) => this.opened(document)),
+      vscode.workspace.onDidCloseTextDocument((document) => this.closedDocument(document)),
       vscode.workspace.onDidChangeWorkspaceFolders(() => void this.sync()),
       vscode.window.onDidChangeActiveTextEditor(() => this.follow()),
     ];
@@ -86,6 +106,7 @@ export class Servers implements vscode.Disposable {
     }
     if (!this.started) {
       this.started = true;
+      this.watchWorktrees();
       // Watch every .nix file plus flake.lock so external changes (branch switches,
       // git operations, out-of-editor edits, `nix flake lock`) reach the server as
       // workspace/didChangeWatchedFiles and refresh diagnostics.
@@ -96,9 +117,15 @@ export class Servers implements vscode.Disposable {
       // linger until an edit or restart. VS Code's default files.watcherExclude does
       // NOT exclude .git/index, so this watcher does fire; the server maps the event
       // to a git-state refresh rather than to a workspace .nix file.
-      this.watchers = ["**/*.nix", "**/flake.lock", "**/.git/index"].map((glob) =>
-        vscode.workspace.createFileSystemWatcher(glob)
-      );
+      //
+      // The clients do not get the watchers, because each event is for one server only.
+      for (const glob of ["**/*.nix", "**/flake.lock", "**/.git/index"]) {
+        const watcher = vscode.workspace.createFileSystemWatcher(glob);
+        watcher.onDidCreate((uri) => this.fileChanged(uri, FileChangeType.Created));
+        watcher.onDidChange((uri) => this.fileChanged(uri, FileChangeType.Changed));
+        watcher.onDidDelete((uri) => this.fileChanged(uri, FileChangeType.Deleted));
+        this.watchers.push(watcher);
+      }
     }
     if (!several()) {
       this.ensure(roots()[0]);
@@ -115,9 +142,10 @@ export class Servers implements vscode.Disposable {
   // pick returns the server for a command: the one of the active editor, or else the
   // one that the user chooses. It returns nothing if the user chooses none.
   async pick(): Promise<Server | undefined> {
-    let root = several() ? this.activeRoot() : roots()[0];
+    const choices = this.choices();
+    let root = this.activeRoot() ?? (choices.length === 1 ? choices[0] : undefined);
     if (!root) {
-      const items = roots().map((root) => ({
+      const items = choices.map((root) => ({
         label: root.folder?.name ?? "",
         description: root.folder?.uri.fsPath,
         root,
@@ -163,6 +191,7 @@ export class Servers implements vscode.Disposable {
     for (const item of [...this.listeners, ...this.commands.values(), ...this.watchers]) {
       item.dispose();
     }
+    this.formatter?.dispose();
   }
 
   // sync follows the folders of the window.
@@ -170,8 +199,10 @@ export class Servers implements vscode.Disposable {
     const blocked = this.setup.blocked() !== undefined;
     const wanted = roots();
     this.syncing++;
+    // Nobody watched the folders that are new.
+    forgetAll();
     for (const server of this.running()) {
-      if (blocked || !fits(server, wanted)) {
+      if (blocked || !(server.root.worktree ? remains(server.root) : fits(server, wanted))) {
         this.leave(server);
       }
     }
@@ -183,8 +214,15 @@ export class Servers implements vscode.Disposable {
     }
   }
 
+  // choices returns the roots that a command can be for.
+  private choices(): Root[] {
+    return [...roots(), ...this.running().flatMap(({ root }) => (root.worktree ? root : []))];
+  }
+
   private leave(server: Server): void {
     this.all.delete(server.root.key);
+    clearTimeout(server.idle);
+    server.index?.dispose();
     const stopped = server.session?.stop() ?? Promise.resolve();
     this.leaving.add(stopped);
     void stopped.then(() => this.leaving.delete(stopped));
@@ -195,8 +233,25 @@ export class Servers implements vscode.Disposable {
       return;
     }
     const { uri } = document;
+    // An open file matters more than an event, so this does not trust what is known.
+    if (uri.scheme === "file") {
+      forgetAround(uri.fsPath);
+    }
     const root = rootFor(uri);
+    const before = this.homes.get(document);
+    if (root) {
+      this.homes.set(document, root);
+    } else {
+      this.homes.delete(document);
+    }
     const server = root && this.ensure(root);
+    if (before && before.key !== root?.key) {
+      const old = this.all.get(before.key);
+      old?.session?.close(document);
+      this.rest(old);
+      server?.session?.open(document);
+    }
+    this.rest(server);
     // Only the first server gets files that are in no folder.
     if (!server || server.alone || uri.scheme !== "file" || vscode.workspace.getWorkspaceFolder(uri)) {
       return;
@@ -204,23 +259,84 @@ export class Servers implements vscode.Disposable {
     if (!server.areas.some((area) => covers(area, uri))) {
       const area = areaOf(uri);
       server.areas.push(area);
-      // Not during the event that the file was opened, because the client hears of
-      // it too and would then open the file twice.
-      const { session } = server;
-      queueMicrotask(() => session?.serve(areaSelector(area)));
+      server.session?.serve(areaSelector(area));
     }
   }
 
-  // ensure returns the server of root, and starts it if there is none.
+  private closedDocument(document: vscode.TextDocument): void {
+    const root = this.homes.get(document);
+    this.homes.delete(document);
+    this.rest(root && this.all.get(root.key));
+  }
+
+  // rest stops the server of a worktree after a while, if no file of it is open.
+  private rest(server: Server | undefined): void {
+    if (!server?.root.worktree) {
+      return;
+    }
+    clearTimeout(server.idle);
+    const open = vscode.workspace.textDocuments.some(
+      (document) => this.homes.get(document)?.key === server.root.key
+    );
+    server.idle = open ? undefined : setTimeout(() => this.leave(server), timing.idleMs);
+  }
+
+  // fileChanged passes on an event to the server that reads the file. Most events of a
+  // busy repository can be in worktrees without a server, so it does not look further
+  // than the first of those.
+  private fileChanged(uri: vscode.Uri, type: FileChangeType): void {
+    const root = rootFor(uri, (worktree) =>
+      this.running().some(({ root }) => root.folder && contains(worktree, root.folder.uri))
+    );
+    const server = root && this.all.get(root.key);
+    server?.session?.fileChanged(uri, type);
+  }
+
+  // watchWorktrees notices worktrees that come and go. VS Code reports a deleted
+  // directory, but not the files that were in it, so the .git files are not enough.
+  private watchWorktrees(): void {
+    const git = vscode.workspace.createFileSystemWatcher("**/.git");
+    const changed = (uri: vscode.Uri) => this.worktreeChanged(vscode.Uri.joinPath(uri, ".."));
+    git.onDidCreate(changed);
+    git.onDidChange(changed);
+    git.onDidDelete(changed);
+    const gone = vscode.workspace.createFileSystemWatcher("**", true, true);
+    gone.onDidDelete((uri) => this.worktreeChanged(uri));
+    this.watchers.push(git, gone);
+  }
+
+  // worktreeChanged looks again at what is open in a directory that may have become a
+  // worktree, or is one no more.
+  private worktreeChanged(dir: vscode.Uri): void {
+    forget(dir.fsPath);
+    for (const server of this.running()) {
+      const { root } = server;
+      if (root.worktree && contains(dir, root.folder!.uri) && !remains(root)) {
+        this.leave(server);
+      }
+    }
+    for (const document of vscode.workspace.textDocuments) {
+      if (contains(dir, document.uri)) {
+        this.opened(document);
+      }
+    }
+  }
+
+  // ensure returns the server of root, and starts it if there is none. The one of a
+  // worktree without open files then stays for the full delay, to do what it is for.
   private ensure(root: Root): Server | undefined {
     const known = this.all.get(root.key);
     if (known || !this.started || this.closed || this.syncing > 0 || this.setup.blocked()) {
+      this.rest(known);
       return known;
     }
     const first = roots()[0].key === root.key;
-    const server = new Server(root, !several(), first, new ServerStatus(this.setup.status));
+    const status = new ServerStatus(this.setup.status);
+    const server = new Server(root, !several() && !root.worktree, first, status, () => this.choices());
     this.all.set(root.key, server);
     this.launch(server);
+    server.index = watchIndex(server);
+    this.rest(server);
     this.follow();
     return server;
   }
@@ -234,18 +350,16 @@ export class Servers implements vscode.Disposable {
     const options: LanguageClientOptions = {
       documentSelector: selector(server),
       workspaceFolder: root.folder,
-      // The client puts its own listeners on the watchers and never disposes them,
-      // so they serve every server.
-      synchronize: { fileEvents: this.watchers },
       outputChannel: this.setup.output,
       // A function, because the client asks again when it restarts a server that
       // crashed. The user may have turned evaluation off since the first start.
-      initializationOptions: () => this.setup.initializationOptions(root.folder),
+      initializationOptions: () => this.setup.initializationOptions(root),
       middleware: this.middleware(server),
     };
     const session = new Session(command, root.folder?.uri, options, {
       onState: (state) => {
         if (state === "starting") {
+          server.documents.clear();
           status.starting();
         } else {
           status.ready();
@@ -257,6 +371,7 @@ export class Servers implements vscode.Disposable {
         void this.reportFailure(server, reason, configured);
       },
       onCommands: (names) => this.addCommands(names),
+      onFormatting: () => this.addFormatter(),
     });
     server.session = session;
     server.areas.forEach((area) => session.serve(areaSelector(area)));
@@ -276,7 +391,7 @@ export class Servers implements vscode.Disposable {
 
   private middleware(server: Server): Middleware {
     const { root, status } = server;
-    return {
+    const own: Middleware = {
       handleWorkDoneProgress: status.progress,
       workspace: {
         // The settings of the folder, where they differ from those of the window.
@@ -285,15 +400,49 @@ export class Servers implements vscode.Disposable {
             { items: params.items.map((item) => ({ scopeUri: root.folder?.uri.toString(), ...item })) },
             token
           ),
-        // Every server hears of every file, and evaluates again after a change. So
-        // each gets only its own.
-        didChangeWatchedFile: async (event, next) => {
-          if (rootFor(vscode.Uri.parse(event.uri))?.key === root.key) {
-            await next(event);
-          }
-        },
+      },
+      didOpen: async (document, next) => {
+        const mine = this.homes.get(document)?.key === root.key && this.all.get(root.key) === server;
+        if (mine && !server.documents.has(document)) {
+          server.documents.add(document);
+          await next(document);
+        }
+      },
+      didClose: async (document, next) => {
+        if (server.documents.delete(document)) {
+          await next(document);
+        }
       },
     };
+    // The selector of a folder cannot leave out the worktrees in it. So the client is
+    // asked about their documents too, and this keeps those from the server.
+    const filter = (...args: unknown[]) => {
+      const next = args.pop() as (...args: unknown[]) => unknown;
+      const about = args[0] as { document?: vscode.TextDocument } & vscode.TextDocument;
+      const document = about.document ?? about;
+      const known = document.languageId === undefined || server.documents.has(document);
+      return known ? next(...args) : Promise.resolve(undefined);
+    };
+    return new Proxy(own, {
+      get: (_, name) =>
+        own[name as keyof Middleware] ??
+        (/^(provide|prepare|didChange$|didSave$|willSave)/.test(String(name)) ? filter : undefined),
+    });
+  }
+
+  // addFormatter adds the formatter to VS Code, once for all servers.
+  private addFormatter(): void {
+    if (!this.closed) {
+      this.formatter ??= vscode.languages.registerDocumentFormattingEditProvider(
+        { scheme: "file", language: "nix" },
+        {
+          provideDocumentFormattingEdits: (document, options, token) => {
+            const root = this.homes.get(document);
+            return root && this.all.get(root.key)?.session?.format(document, options, token);
+          },
+        }
+      );
+    }
   }
 
   private async reportFailure(server: Server, reason: string, configured: boolean): Promise<void> {
@@ -340,7 +489,7 @@ export class Servers implements vscode.Disposable {
     }
     // A file such as the user's settings.json says nothing about a folder.
     const telling = document.languageId === "nix" || vscode.workspace.getWorkspaceFolder(document.uri);
-    return telling ? rootFor(document.uri) : undefined;
+    return telling ? this.homes.get(document) ?? rootFor(document.uri) : undefined;
   }
 
   // follow shows the status of the server that reads the active editor.
@@ -350,19 +499,46 @@ export class Servers implements vscode.Disposable {
     }
     const document = vscode.window.activeTextEditor?.document;
     let root: Root | undefined;
-    if (!several()) {
-      root = roots()[0];
-    } else if (document?.languageId === "nix") {
-      root = rootFor(document.uri);
+    if (document?.languageId === "nix") {
+      root = this.homes.get(document) ?? rootFor(document.uri);
       if (!root) {
         this.setup.status.off("it reads only files on disk");
       }
+    } else if (!several()) {
+      root = roots()[0];
     }
     const server = root && this.all.get(root.key);
     if (server) {
       this.setup.status.show(server.status);
     }
   }
+}
+
+// remains reports whether root is still a worktree inside a folder of the window.
+function remains({ key, folder }: Root): boolean {
+  const file = vscode.Uri.joinPath(folder!.uri, "flake.nix");
+  forgetAround(file.fsPath);
+  return rootFor(file)?.key === key;
+}
+
+// watchIndex tells the server of a worktree about `git add`. Git keeps the index of a
+// linked worktree with the main checkout, and the server knows only the path that the
+// index of a main checkout has. It also looks at the index by itself every 2 seconds,
+// but evaluates again only after an event.
+function watchIndex(server: Server): vscode.Disposable | undefined {
+  const dir = server.root.folder?.uri;
+  const gitDir = dir && gitDirOf(dir.fsPath);
+  if (!gitDir) {
+    return undefined;
+  }
+  const watcher = vscode.workspace.createFileSystemWatcher(
+    new vscode.RelativePattern(vscode.Uri.file(gitDir), "index")
+  );
+  const index = vscode.Uri.joinPath(dir, ".git", "index");
+  const changed = () => server.session?.fileChanged(index, FileChangeType.Changed);
+  watcher.onDidCreate(changed);
+  watcher.onDidChange(changed);
+  return watcher;
 }
 
 // fits reports whether a running server can stay when the folders are now wanted.

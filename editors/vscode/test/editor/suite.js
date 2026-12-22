@@ -1,6 +1,7 @@
 // The checks for each window of windows.js. The editor loads this file into its
 // extension host, so `vscode` is the real one. run.js starts the editor.
 const assert = require("node:assert");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const vscode = require("vscode");
@@ -391,6 +392,40 @@ const two = {
   },
 };
 
+const w1 = path.join("project", ".worktrees", "w1");
+const worktree = {
+  async "each checkout gets the answers for its own flake.lock"() {
+    const main = await open("project/flake.nix");
+    await isActive();
+    await shows(main, 'flake.lock entry "old" has no matching input; run nix flake lock');
+    assert.deepStrictEqual(runningIn(), ["project"]);
+    const other = await open(`${w1}/flake.nix`);
+    await shows(other, 'input "dep" is not in flake.lock; run nix flake lock');
+    await settle();
+    assert.deepStrictEqual(runningIn(), ["project", w1]);
+    await shows(main, 'flake.lock entry "old" has no matching input; run nix flake lock');
+    await shows(other, 'input "dep" is not in flake.lock; run nix flake lock');
+  },
+
+  async "one server answers for each file"() {
+    for (const dir of ["project", w1]) {
+      const document = await open(`${dir}/main.nix`);
+      await shows(document, unused);
+      await hoverOnce(document, "map toString", /list/i);
+      await replace(document, "number = 2;", "number   =   2;");
+      await format(document, "number = 2;");
+      await gitAdd(dir);
+    }
+  },
+
+  async "a worktree that is removed takes its server along"() {
+    execFileSync("git", ["-C", file("project").fsPath, "worktree", "remove", "--force", file(w1).fsPath]);
+    await until(() => runningIn().join() === "project", "its server stops");
+    await settle();
+    assert.deepStrictEqual(starts().map(({ at }) => at), ["project", w1]);
+  },
+};
+
 const untrusted = {
   async "nothing starts in a window that is not trusted"() {
     const document = await open("project/main.nix");
@@ -407,7 +442,7 @@ const untrusted = {
 // Each check goes on where the one before stopped, so the first failure is the end.
 module.exports.run = async () => {
   const report = (line) => fs.appendFileSync(NIXLS_TEST_REPORT, `${line}\n`);
-  for (const [name, check] of Object.entries({ one, two, untrusted }[NIXLS_TEST_WINDOW])) {
+  for (const [name, check] of Object.entries({ one, two, worktree, untrusted }[NIXLS_TEST_WINDOW])) {
     const began = Date.now();
     try {
       await check();

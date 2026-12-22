@@ -102,13 +102,18 @@ async function run(name, dir, copy) {
   const files = path.join(home, "files");
   const starts = path.join(home, "starts");
   const report = path.join(home, "report");
-  const { files: contents, open, args = [], repositories = [], untracked = [] } = windows[name];
+  const { files: contents, open, args = [], repositories = [], untracked = [], worktrees = {} } = windows[name];
   write(files, contents);
   for (const repository of repositories) {
     const git = (...rest) => execFileSync("git", ["-C", path.join(files, repository), ...rest]);
     git("init", "--quiet");
     git("add", ".");
     untracked.forEach((file) => git("rm", "--quiet", "--cached", file));
+    for (const [at, changes] of Object.entries(worktrees)) {
+      git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "--message=test");
+      git("worktree", "add", "--quiet", "--detach", at);
+      write(path.join(files, repository, at), changes);
+    }
   }
   write(profile, { "User/settings.json": JSON.stringify(settings) });
   write(home, { starts: "", report: "" });
