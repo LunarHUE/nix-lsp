@@ -1,0 +1,1 @@
+{ lib }: { mit = { free = true; }; }
