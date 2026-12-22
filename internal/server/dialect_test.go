@@ -246,6 +246,15 @@ func TestDialectPulledFromClient(t *testing.T) {
 	client.mu.Unlock()
 	configure(t, handler, nil)
 	waitForReports(t, handler, uris["a.nix"])
+	// The server sends the message in the background.
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		client.mu.Lock()
+		sent := len(client.messages) > 0
+		client.mu.Unlock()
+		if sent {
+			break
+		}
+	}
 
 	client.mu.Lock()
 	defer client.mu.Unlock()
