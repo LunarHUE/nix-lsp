@@ -1,0 +1,296 @@
+// Package growth holds tests that fail when a file twice as long takes much more
+// than twice the work.
+package growth
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
+	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
+	"github.com/wesleybaldwin/nix-lsp/internal/project"
+	"github.com/wesleybaldwin/nix-lsp/internal/server"
+	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
+)
+
+// steps counts the executed function and loop bodies of the module's own code. It
+// is nil unless TestGrowth has rerun this package with the overlay.
+var steps *atomic.Int64
+
+const (
+	size     = 400
+	maxRatio = 2.2
+)
+
+func lines(n int, format string) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString(strings.ReplaceAll(format, "#", fmt.Sprint(i)))
+	}
+	return b.String()
+}
+
+// shapes generates sources whose length is proportional to n.
+var shapes = map[string]func(n int) string{
+	"flat":        func(n int) string { return "{\n" + lines(n, "  a# = #;\n") + "}\n" },
+	"nested":      func(n int) string { return "{\n" + lines(n, "  g# = { x = { y = 1; }; };\n") + "}\n" },
+	"list":        func(n int) string { return "{ imports = [\n" + lines(n, "  ./x.nix\n") + "]; }\n" },
+	"comments":    func(n int) string { return "{\n" + lines(n, "  /* hello */\n") + "}\n" },
+	"one-line":    func(n int) string { return "{ " + lines(n, "a# = \"é\"; ") + "}\n" },
+	"string":      func(n int) string { return "{ a = ''\n" + lines(n, "  echo ${x}\n") + "''; }\n" },
+	"attrpath":    func(n int) string { return "{ a" + lines(n, ".b") + " = 1; }\n" },
+	"formals":     func(n int) string { return "{ " + lines(n, "a#, ") + "... }: a1\n" },
+	"inherit":     func(n int) string { return "let x = 1; in { inherit " + lines(n, "a# ") + "; }\n" },
+	"let-used":    func(n int) string { return "let\n" + lines(n, "  a# = 1; b# = a#;\n") + "in b1\n" },
+	"let-unused":  func(n int) string { return "let\n" + lines(n, "  a# = 1;\n") + "in 1\n" },
+	"deep-attrs":  func(n int) string { return lines(n/4, "{a=") + "1" + lines(n/4, ";}") },
+	"deep-parens": func(n int) string { return lines(n/4, "(") + "a" + lines(n/4, ")") },
+	"deep-let":    func(n int) string { return "let " + lines(n/4, "a# = q; in let\n") + "a = q; in q" },
+	"deep-concat": func(n int) string { return "[]" + lines(n/4, "\n++ [ ./x.nix ]") },
+	"deep-apply":  func(n int) string { return "f" + lines(n/4, " 1") },
+	"unclosed":    func(n int) string { return "{ config, ... }: {\n" + lines(n, "  a# = #;\n") },
+	"deep-open":   func(n int) string { return lines(n, "{a=") },
+	"wide-error":  func(n int) string { return "{ a =\n" + lines(n, " ) ;\n") + "}\n" },
+	"bad-equals":  func(n int) string { return "{\n" + lines(n, "  x = = 1;\n") + "}\n" },
+	"no-semicolon": func(n int) string {
+		return "{ config, ... }: {\n" + lines(n/10, "  services.openssh.a# = 1\n"+strings.Repeat("  b# = 1;\n", 9)) + "}\n"
+	},
+}
+
+// input is one parsed shape plus what the stages need, built before counting.
+type input struct {
+	source   []byte
+	path     string
+	tree     *syntax.Tree
+	scopes   *scopes.File
+	syntax   []syntax.Diagnostic
+	middle   syntax.Position
+	options  *options.Index
+	handler  *server.Handler
+	position json.RawMessage
+}
+
+func newInput(t testing.TB, source string) *input {
+	t.Helper()
+	in := &input{source: []byte(source), path: filepath.Join(t.TempDir(), "a.nix")}
+	if err := os.WriteFile(in.path, in.source, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if in.tree, err = syntax.Parse(in.source); err != nil {
+		t.Fatal(err)
+	}
+	in.scopes = scopes.Analyze(in.tree)
+	in.syntax = in.tree.Diagnostics()
+	in.options, err = options.Parse([]byte(`{"services.openssh.enable":{"type":"boolean","loc":["services","openssh","enable"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both sizes must ask about the same kind of token, so take the first name on
+	// the middle line. A source on one line repeats one unit, so any name does.
+	offset := len(source) / 2
+	if count := strings.Count(source, "\n"); count > 1 {
+		offset = in.tree.OffsetAt(syntax.Position{Line: count / 2})
+	}
+	if i := strings.IndexFunc(source[offset:], func(r rune) bool { return r >= 'a' && r <= 'z' }); i >= 0 {
+		offset += i
+	}
+	in.middle = in.tree.PositionAt(offset)
+	uri, err := project.PathToURI(in.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := map[string]int{"line": in.middle.Line, "character": in.middle.Character}
+	in.position, err = json.Marshal(map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"position":     at,
+		"range":        map[string]any{"start": at, "end": at},
+		"context":      map[string]any{"includeDeclaration": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The document is never opened, so no background diagnostics run beside the
+	// counted request.
+	in.handler = server.NewHandler()
+	t.Cleanup(in.handler.Close)
+	return in
+}
+
+// stages lists the per-file work. A name holding a slash is an LSP request, which
+// runs once before counting so that only the handler's own work is measured.
+var stages = map[string]func(in *input){
+	"parse":               func(in *input) { syntax.Parse(in.source) },
+	"walk":                func(in *input) { in.tree.Walk(func(n syntax.Node) bool { n.Range(); return true }) },
+	"syntax diagnostics":  func(in *input) { in.tree.Diagnostics() },
+	"scopes":              func(in *input) { scopes.Analyze(in.tree) },
+	"binding diagnostics": func(in *input) { static.BindingDiagnostics(in.scopes, in.tree) },
+	"import edges":        func(in *input) { imports.Analyze(in.path, in.tree, nil) },
+	"all paths":           func(in *input) { imports.AnalyzeAllPaths(in.path, in.tree, nil) },
+	"flake inputs":        func(in *input) { flake.AnalyzeInputs(in.tree) },
+	"option diagnostics":  func(in *input) { datadiag.OptionDiagnostics(in.tree, in.options) },
+	"option types":        func(in *input) { datadiag.OptionTypeDiagnostics(in.tree, in.options) },
+	"repair":              func(in *input) { syntax.RepairParse(context.Background(), in.source) },
+	"enrichment": func(in *input) {
+		datadiag.EnrichSyntaxDiagnostics(context.Background(), in.tree, in.options, in.syntax)
+	},
+	"option path":          func(in *input) { scopes.OptionPathAt(in.tree, in.middle) },
+	"package path":         func(in *input) { scopes.WithPkgsAttrAt(in.scopes, in.tree, in.middle) },
+	"completion context":   func(in *input) { scopes.CompletionContextAt(in.scopes, in.tree, in.middle) },
+	"request/symbols":      request(lsp.MethodTextDocumentDocumentSymbol),
+	"request/definition":   request(lsp.MethodTextDocumentDefinition),
+	"request/hover":        request(lsp.MethodTextDocumentHover),
+	"request/completion":   request(lsp.MethodTextDocumentCompletion),
+	"request/highlight":    request(lsp.MethodTextDocumentDocumentHighlight),
+	"request/references":   request(lsp.MethodTextDocumentReferences),
+	"request/folding":      request(lsp.MethodTextDocumentFoldingRange),
+	"request/code actions": request(lsp.MethodTextDocumentCodeAction),
+}
+
+func request(method string) func(in *input) {
+	return func(in *input) { in.handler.Handle(context.Background(), method, in.position) }
+}
+
+// known lists the cases that still grow too fast, by "shape: stage", with the
+// change that fixes each. Delete an entry once its case passes.
+var known = map[string]string{
+	"deep-let: scopes":                "no step: a lookup visits every enclosing scope",
+	"no-semicolon: enrichment":        "step 2, bindingAt using ChildrenTouching",
+	"deep-concat: all paths":          "step 4, stop the walk at strings",
+	"deep-concat: request/definition": "step 4, stop the walk at strings",
+	"deep-concat: request/hover":      "step 4, stop the walk at strings",
+	"workspace: index":                "step 8, tracked set and eviction by path",
+}
+
+// TestGrowth runs every stage on every shape at two sizes and compares the steps
+// executed, never the time taken. It reruns this package on instrumented copies
+// of the sources, passed to the go command as an overlay.
+func TestGrowth(t *testing.T) {
+	if steps == nil {
+		overlay, err := writeOverlay(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("go", "test", "-vet=off", "-count=1", "-overlay", overlay, "-run", "^TestGrowth$", ".").CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	check := func(name string, small, large int64) {
+		ratio := float64(large) / float64(max(small, 1))
+		step, isKnown := known[name]
+		switch {
+		case ratio > maxRatio && !isKnown:
+			t.Errorf("%s: %d steps became %d at twice the size, ratio %.1f", name, small, large, ratio)
+		case ratio <= maxRatio && isKnown:
+			t.Errorf("%s: passes now, delete it from known (%s)", name, step)
+		}
+		delete(known, name)
+	}
+	for _, shape := range sortedKeys(shapes) {
+		small, large := newInput(t, shapes[shape](size)), newInput(t, shapes[shape](2*size))
+		for _, stage := range sortedKeys(stages) {
+			run := func(in *input) int64 {
+				if strings.Contains(stage, "/") {
+					stages[stage](in)
+				}
+				before := steps.Load()
+				stages[stage](in)
+				return steps.Load() - before
+			}
+			check(shape+": "+stage, run(small), run(large))
+		}
+	}
+	run := func(files int) int64 {
+		dir := workspace(t, files)
+		before := steps.Load()
+		index(t, dir)
+		return steps.Load() - before
+	}
+	check("workspace: index", run(size/2), run(size))
+	for name := range known {
+		t.Errorf("%s is listed in known but was not run", name)
+	}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// workspace writes a directory of small files and returns its path.
+func workspace(t testing.TB, files int) string {
+	t.Helper()
+	dir := t.TempDir()
+	for i := range files {
+		path := filepath.Join(dir, fmt.Sprintf("f%d.nix", i))
+		if err := os.WriteFile(path, []byte(shapes["nested"](5)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// index opens dir as a workspace and waits for the initial indexing.
+func index(t testing.TB, dir string) {
+	t.Helper()
+	uri, err := project.PathToURI(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, err := json.Marshal(map[string]any{
+		"rootUri":               uri,
+		"initializationOptions": map[string]string{"optionsPath": "off", "packagesPath": "off"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := server.NewHandler()
+	defer handler.Close()
+	if _, err := handler.Handle(context.Background(), lsp.MethodInitialize, params); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.WaitForWorkspace(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkStage(b *testing.B) {
+	for _, shape := range []string{"flat", "comments", "one-line", "deep-attrs", "no-semicolon"} {
+		in := newInput(b, shapes[shape](2000))
+		for _, stage := range []string{"walk", "syntax diagnostics", "scopes", "enrichment"} {
+			b.Run(shape+"/"+stage, func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					stages[stage](in)
+				}
+			})
+		}
+	}
+}
+
+func BenchmarkIndex(b *testing.B) {
+	dir := workspace(b, 500)
+	b.ReportAllocs()
+	for b.Loop() {
+		index(b, dir)
+	}
+}
