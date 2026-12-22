@@ -104,6 +104,10 @@ func TestCorpus(t *testing.T) {
 	var mu sync.Mutex
 	inParallel(units, func(unit corpusUnit) {
 		snap := &Snapshot{Disk: unit.disk.State(), Releases: releasesOf(unit.disk.State()), Options: optionsData, Packages: packagesData}
+		snap.Flakes = nestedFlakes(snap.Disk, nil, nil)
+		for _, f := range snap.Flakes {
+			f.Options, f.Packages = optionsData, packagesData
+		}
 		for _, path := range unit.files {
 			published := corpusDiagnostics(unit.disk, snap, path)
 			bad := oracle.wrong(path, published)

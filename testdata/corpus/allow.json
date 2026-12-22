@@ -54,6 +54,8 @@
     {"path": "NixOS__nixos-hardware/starfive/visionfive/v1/sd-image.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/installer/sd-card/sd-image.nix, before the locked revision"},
     {"path": "NixOS__nixos-hardware/toshiba/swanky/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/system/activation/top-level.nix, before the locked revision"},
     {"path": "jordanisaacs__dotfiles/modules/iso/desktop/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/services/audio/pulseaudio.nix, before the locked revision"},
-    {"path": "jordanisaacs__dotfiles/modules/system/services/mail-server/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/services/mail/postfix.nix, before the locked revision"}
+    {"path": "jordanisaacs__dotfiles/modules/system/services/mail-server/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/services/mail/postfix.nix, before the locked revision"},
+    {"path": "nix-community__stylix/flake/dev/flake.nix", "code": "stale-lock-entry", "reason": "the lock still has noctalia, which the flake no longer declares"},
+    {"path": "numtide__devshell/templates/toml/flake.nix", "code": "input-not-locked", "reason": "the flake declares flake-compat, and its lock does not have it"}
   ]
 }
