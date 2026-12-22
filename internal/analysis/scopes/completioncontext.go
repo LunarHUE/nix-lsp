@@ -633,14 +633,11 @@ func deepestTouching(tree *syntax.Tree, pos syntax.Position) syntax.Node {
 	if node.IsZero() {
 		return syntax.Node{}
 	}
+	offset := tree.OffsetAt(pos)
 	for i := 0; i < maxUnwrap*maxUnwrap; i++ {
 		var contain, endAt syntax.Node
-		for _, child := range node.NamedChildrenWithComments() {
-			r := child.Range()
-			if positionLess(pos, r.Start) || positionLess(r.End, pos) {
-				continue // pos is outside [start, end]
-			}
-			if positionLess(pos, r.End) {
+		for _, child := range node.ChildrenTouching(offset) {
+			if offset < child.EndByte() {
 				contain = child
 			} else {
 				endAt = child
