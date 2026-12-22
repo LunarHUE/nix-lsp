@@ -261,9 +261,13 @@ func (c *evalClient) log(part string) []string {
 	})
 }
 
+// evalPatience only matters to a test that fails. Each question starts a process,
+// which takes seconds on a busy machine.
+const evalPatience = time.Minute
+
 func eventually(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	for end := time.Now().Add(10 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(evalPatience); !done(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("never happened: " + what)
 		}
@@ -274,7 +278,7 @@ func eventually(t *testing.T, what string, done func() bool) {
 func (c *evalClient) hoverWith(name string, line, character int, part string) string {
 	c.t.Helper()
 	text := ""
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(evalPatience); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		if hover := requestHover(c.t, c.handler, c.uri(name), line, character); hover != nil {
 			if text = hover.Contents.Value; strings.Contains(text, part) {
 				return text
