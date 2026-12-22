@@ -124,6 +124,7 @@ func TestOwnOptionCompletion(t *testing.T) {
 	for _, tc := range []slotCase{
 		{"names", "{ config, ... }: { my.web = { ▮ }; }", []string{"enable", "mode", "sites"}},
 		{"below a name", "{ config, ... }: { my.▮ }", []string{"web"}},
+		{"inside of a wrapper", "{ config, lib, ... }: { my.web = lib.mkOptionDefault { ▮ }; }", []string{"enable", "mode", "sites"}},
 		{"inside of a submodule", "{ config, ... }: { my.web.sites.blog = { ▮ }; }", []string{"root"}},
 		{"enum value", "{ config, ... }: { my.web.mode = \"▮\"; }", []string{"fast", "safe"}},
 		{"in a group of nixpkgs", "{ config, ... }: { networking.firewall = { ▮ }; }", []string{"allowedTCPPorts", "enable", "mine"}},

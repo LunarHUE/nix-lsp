@@ -32,9 +32,24 @@ func wrappedBy(value syntax.Node) syntax.Node {
 			value, parent = parent, parent.Parent()
 		}
 	}
-	function, argument, ok := syntax.Application(parent)
-	if !ok || argument != value {
+	if name, ok := wrapperOf(parent, value); !ok || merged != (name == "mkMerge") {
 		return syntax.Node{}
+	}
+	return parent
+}
+
+// WrapsDefinition reports whether call is `mkIf condition value` or another function of
+// the module system that stands for its last argument.
+func WrapsDefinition(call, value syntax.Node) bool {
+	_, ok := wrapperOf(call, value)
+	return ok
+}
+
+// wrapperOf returns the name of the module wrapper that call gives value to.
+func wrapperOf(call, value syntax.Node) (name string, ok bool) {
+	function, argument, ok := syntax.Application(call)
+	if !ok || argument != value {
+		return "", false
 	}
 	args := 0
 	for {
@@ -46,11 +61,9 @@ func wrappedBy(value syntax.Node) syntax.Node {
 		function = inner
 		args++
 	}
-	name := calledName(function)
-	if before, ok := moduleWrappers[name]; !ok || before != args || merged != (name == "mkMerge") {
-		return syntax.Node{}
-	}
-	return parent
+	name = calledName(function)
+	before, ok := moduleWrappers[name]
+	return name, ok && before == args
 }
 
 // calledName returns the last name of `mkIf` or `lib.mkIf`.

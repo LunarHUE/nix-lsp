@@ -73,6 +73,7 @@ func (f *frame) openModules(before string) (moduleState, bool) {
 var moduleWrappers = map[string]int{
 	"mkIf": 1, "mkMerge": 0,
 	"mkDefault": 0, "mkForce": 0, "mkOverride": 1,
+	"mkOptionDefault": 0, "mkVMOverride": 0, "mkImageMediaOverride": 0,
 	"mkBefore": 0, "mkAfter": 0, "mkOrder": 1,
 }
 

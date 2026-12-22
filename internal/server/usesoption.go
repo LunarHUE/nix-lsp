@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -115,7 +114,7 @@ func modulePath(set syntax.Node) (path []string, ok bool) {
 			}
 			module = module || parent.Kind() == "function_expression"
 		case "apply_expression":
-			if !passesOption(parent, n) {
+			if !scopes.WrapsDefinition(parent, n) {
 				return nil, false
 			}
 		case "list_expression":
@@ -148,31 +147,6 @@ func modulePath(set syntax.Node) (path []string, ok bool) {
 		}
 		n = parent
 	}
-}
-
-// passesOption reports whether call is `mkIf condition value` or another function of
-// the module system that stands for its last argument.
-func passesOption(call, value syntax.Node) bool {
-	function, argument, ok := syntax.Application(call)
-	if !ok || argument != value {
-		return false
-	}
-	name := func(function syntax.Node) string {
-		text := function.Text()
-		return text[strings.LastIndexByte(text, '.')+1:]
-	}
-	if inner, _, ok := syntax.Application(function); ok {
-		switch name(inner) {
-		case "mkIf", "mkOverride", "mkOrder":
-			return true
-		}
-		return false
-	}
-	switch name(function) {
-	case "mkMerge", "mkDefault", "mkForce", "mkBefore", "mkAfter", "mkOptionDefault", "mkVMOverride", "mkImageMediaOverride":
-		return true
-	}
-	return false
 }
 
 func isModuleList(binding syntax.Node) bool {
