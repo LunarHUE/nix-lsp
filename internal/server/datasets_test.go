@@ -282,3 +282,29 @@ func TestCloseAbortsDatasetDownload(t *testing.T) {
 		handler.Close()
 	})
 }
+
+// A store has its data a moment before it tells the session. A file that is checked in
+// between must still end up with the warnings that need the data.
+func TestDataBeforeItIsAnnounced(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "flake.nix"), "{ outputs = _: { }; }")
+	writeFile(t, filepath.Join(root, "flake.lock"), lockAt(t, "2026-06-15"))
+	path := filepath.Join(root, "one.nix")
+	writeFile(t, path, "{ config, ... }:\n{\n  hardware.opengl.enable = true;\n}\n")
+
+	handler := newTestHandler()
+	defer handler.Close()
+	announce, loaded := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	handler.options = dataset.New(optionsSpec, nil, "", func() {
+		once.Do(func() { close(loaded); <-announce })
+		handler.datasetsChanged()
+	})
+	defer close(announce)
+	handler.options.WantFile(optionsFixturePath(t))
+	go handler.options.Snapshot()
+	<-loaded
+
+	initWithDatasets(t, handler, root, optionsFixturePath(t), packagesFixturePath(t))
+	waitForDiagnostics(t, handler, mustURI(t, path), 1)
+}

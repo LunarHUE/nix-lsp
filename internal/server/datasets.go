@@ -177,9 +177,9 @@ func (h *Handler) datasetsChanged() {
 // compute is desired plus the loading of the datasets that it turns out to need.
 //
 // Asking a store that is still empty starts its load and waits for a copy on this
-// machine, never for a download. By the time the wait ends, datasetsChanged has
-// marked the path, so the session drops this result and runs the path again. A
-// download that lands later marks it the same way.
+// machine, never for a download. If there is data then, datasetsChanged marks the
+// path, so the session drops this result and runs the path again. A download that
+// lands later marks it the same way.
 func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Result, error) {
 	closed := snap.Open[path] == nil
 	h.refreshFlakeFeatures(ctx, snap, path)
@@ -192,12 +192,16 @@ func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Res
 	}
 	result.stamp, result.names = 0, symbols.Signature{} // the session keeps the result
 	// A closed file does not load data that only a nested flake uses.
-	f := snap.flakeOf(path)
+	f, got := snap.flakeOf(path), false
 	if f.Options == nil && (!closed || inWorkspace(snap.Disk, path) && (!f.nested || servedBy(h.options, f.want.Options))) {
-		h.optionsFor(f)
+		got = h.optionsFor(f) != nil
 	}
 	if f.Packages == nil && result.UsesPackages && (!closed || !f.nested || servedBy(h.packages, f.want.Packages)) {
-		h.packagesFor(f)
+		got = h.packagesFor(f) != nil || got
+	}
+	if got {
+		// The store calls this too, but maybe not yet.
+		h.datasetsChanged()
 	}
 	return result, nil
 }
