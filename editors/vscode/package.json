@@ -110,6 +110,13 @@
           "type": "string",
           "default": "auto",
           "description": "Nix version to check files for, such as \"2.18\", \"lix-2.91\" or \"determinate-3.11\". \"auto\" asks the nix on PATH. Changes apply at once."
+        },
+        "nixls.formatter": {
+          "type": ["string", "array"],
+          "items": { "type": "string" },
+          "scope": "machine",
+          "default": "",
+          "description": "Program that formats Nix files, with its arguments, such as \"nixfmt --width=80\" or [\"/path/with spaces/nixfmt\"]. It gets the file on stdin. Empty uses nixfmt, alejandra or nixpkgs-fmt from PATH. Programs inside the opened folder never run."
         }
       }
     }

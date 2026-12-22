@@ -33,6 +33,8 @@ const (
 	MethodTextDocumentReferences        = "textDocument/references"
 	MethodTextDocumentFoldingRange      = "textDocument/foldingRange"
 	MethodTextDocumentCodeAction        = "textDocument/codeAction"
+	MethodTextDocumentFormatting        = "textDocument/formatting"
+	MethodTextDocumentDocumentLink      = "textDocument/documentLink"
 
 	// Workspace.
 	MethodWorkspaceSymbol                 = "workspace/symbol"

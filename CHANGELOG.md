@@ -21,6 +21,13 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   feature. With flakes off, `flake.nix` gets one note and keeps its checks.
 - **Hover and completion for `builtins`**, with the manual text and the version or
   feature each one needs.
+- **Quick fixes** remove unused, duplicate and empty code, and add a missing
+  argument such as `ripgrep` or `lib`. For the name of a command, such as `rg`, they
+  offer the package that has it. The source action `source.removeUnused` removes
+  every unused binding of a file.
+- **Formatting** with the installed nixfmt, alejandra or nixpkgs-fmt, or the program
+  in the new `nixls.formatter` setting. Programs inside the opened folder never run.
+- **Links** on paths that exist and on URLs in strings.
 
 ### Changed (2026-12-22)
 

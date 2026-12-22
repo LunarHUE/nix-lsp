@@ -261,18 +261,16 @@ func (h *Handler) foldingRange(ctx context.Context, params json.RawMessage) (any
 	return foldingRanges(tree), nil
 }
 
-// codeAction answers textDocument/codeAction. The only action it offers is the
-// "Run git add" quick fix for an untracked flake import target, and only where
-// the untracked-import warning itself appears, so the lightbulb never shows a
-// fix that would not help. Like the other feature handlers it returns nil, nil
-// (LSP null) on any failure; a null result means "no actions".
+// codeAction answers textDocument/codeAction with quick fixes, and with source
+// actions when the editor asks only for those. Like the other feature handlers it
+// returns nil, nil (LSP null) on any failure; a null result means "no actions".
 func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, error) {
 	var decoded codeActionParams
 	if err := json.Unmarshal(params, &decoded); err != nil {
 		return nil, nil
 	}
 	if !quickfixRequested(decoded.Context.Only) {
-		return nil, nil
+		return h.sourceActions(ctx, decoded), nil
 	}
 	fileID, ok := h.fileInputForURI(decoded.TextDocument.URI)
 	if !ok {
@@ -311,6 +309,7 @@ func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, 
 	// loaded indexes and their own recomputed diagnostics, so a file with neither
 	// index nor a flagged range adds nothing here.
 	actions = append(actions, h.datasetCodeActions(ctx, fileID, decoded.TextDocument.URI, requested)...)
+	actions = append(actions, h.fixActions(ctx, decoded.TextDocument.URI, requested)...)
 	if len(actions) == 0 {
 		return nil, nil
 	}

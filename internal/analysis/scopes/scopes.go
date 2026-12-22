@@ -162,6 +162,10 @@ func (b *Binding) Unused() bool {
 	return b != nil && b.Var != nil && b.Kind != Builtin && len(b.Var.Refs) == 0
 }
 
+// Entry returns the binding, inherit or inherit_from node that defines b, zero
+// for a parameter.
+func (b *Binding) Entry() syntax.Node { return b.entry }
+
 // Reference is a use of an identifier as an expression.
 type Reference struct {
 	Name  string

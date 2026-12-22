@@ -87,6 +87,8 @@ func (h *Handler) startDialect(params json.RawMessage) {
 	if version := readNixVersion(decoded.Options); version != nil {
 		h.setNixVersion(*version)
 	}
+	h.formatter.start(params)
+	h.formatter.read(decoded.Options)
 	client := decoded.Capabilities.Workspace
 
 	s := &h.dialect
@@ -125,6 +127,8 @@ func (h *Handler) didChangeConfiguration(params json.RawMessage) error {
 		h.pullSettings()
 		return nil
 	}
+	h.formatter.read(sections[settingsSection])
+	h.formatter.read(decoded.Settings)
 	version := readNixVersion(sections[settingsSection])
 	if version == nil {
 		version = readNixVersion(decoded.Settings)
@@ -162,7 +166,11 @@ func (h *Handler) pullSettings() {
 		s.mu.Lock()
 		late := pull != s.pulls
 		s.mu.Unlock()
-		if version := readNixVersion(sections[0]); version != nil && !late {
+		if late {
+			return
+		}
+		h.formatter.read(sections[0])
+		if version := readNixVersion(sections[0]); version != nil {
 			h.setNixVersion(*version)
 		}
 	}()

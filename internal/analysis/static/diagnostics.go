@@ -103,18 +103,7 @@ func BindingDiagnostics(file *scopes.File, tree *syntax.Tree) []syntax.Diagnosti
 func unusedBindingDiagnostics(file *scopes.File) []syntax.Diagnostic {
 	var diagnostics []syntax.Diagnostic
 	for _, b := range file.UnusedBindings() {
-		if b.Dynamic || b.DefScope == nil || b.DefScope.Kind != scopes.ScopeLet {
-			continue
-		}
-		if b.Kind != scopes.LetBinding && b.Kind != scopes.InheritEntry {
-			continue
-		}
-		if strings.HasPrefix(b.Name, "_") {
-			continue
-		}
-		// A name defined more than once in the same let is a duplicate, reported
-		// by the duplicate check.
-		if len(b.Var.Defs) > 1 {
+		if !ReportsUnused(b) {
 			continue
 		}
 		diagnostics = append(diagnostics, syntax.Diagnostic{
@@ -125,6 +114,19 @@ func unusedBindingDiagnostics(file *scopes.File) []syntax.Diagnostic {
 		})
 	}
 	return diagnostics
+}
+
+// ReportsUnused reports whether b is flagged when nothing refers to it.
+func ReportsUnused(b *scopes.Binding) bool {
+	if b.Var == nil || b.DefScope == nil || b.DefScope.Kind != scopes.ScopeLet {
+		return false
+	}
+	if b.Kind != scopes.LetBinding && b.Kind != scopes.InheritEntry {
+		return false
+	}
+	// A name defined more than once in the same let is a duplicate, reported by
+	// the duplicate check.
+	return !strings.HasPrefix(b.Name, "_") && len(b.Var.Defs) == 1
 }
 
 // badInheritDiagnostics flags bare `inherit name;` entries whose implied outer

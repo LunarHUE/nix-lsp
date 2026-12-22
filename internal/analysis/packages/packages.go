@@ -32,14 +32,18 @@ type Doc struct {
 }
 
 // FormatVersion is the version of the bytes that Bytes returns. Bump it when the
-// JSON form of Doc or the table encoding changes.
-const FormatVersion = 1
+// JSON form of Doc, the table encoding or the command list changes.
+const FormatVersion = 2
 
 // Index is a lookup over parsed packages by attribute path. Names and versions
 // are readable at once; the other fields of a Doc are decompressed when it is
 // looked up.
 type Index struct {
 	table *table.Table
+	// commands is the text Commands searches, and data the table and that text as
+	// one piece.
+	commands []byte
+	data     []byte
 }
 
 // SplitAttr splits a dotted attribute path into its names. A quoted name, as in
@@ -92,6 +96,7 @@ type rawPackage struct {
 	Meta    struct {
 		Description string          `json:"description"`
 		Homepage    json.RawMessage `json:"homepage"`
+		MainProgram string          `json:"mainProgram"`
 	} `json:"meta"`
 }
 
@@ -101,6 +106,7 @@ type rawPackage struct {
 func ParseStream(r io.Reader) (*Index, error) {
 	dec := json.NewDecoder(r)
 	var b table.Builder
+	commands := make(commandList)
 	err := table.Members(dec, func(key string) error {
 		if key != "packages" {
 			var ignored json.RawMessage
@@ -111,6 +117,7 @@ func ParseStream(r io.Reader) (*Index, error) {
 			if ok, err := table.Entry(dec, &e); !ok {
 				return err
 			}
+			commands.add(attr, e.Meta.MainProgram)
 			return add(&b, Doc{
 				Attr:        attr,
 				Pname:       e.Pname,
@@ -126,7 +133,7 @@ func ParseStream(r io.Reader) (*Index, error) {
 	if err != nil {
 		return nil, fmt.Errorf("packages: %w", err)
 	}
-	return &Index{table: b.Build()}, nil
+	return newIndex(b.Build(), commands), nil
 }
 
 func add(b *table.Builder, doc Doc) error {
@@ -138,17 +145,8 @@ func add(b *table.Builder, doc Doc) error {
 	return nil
 }
 
-// Open restores an Index from what Bytes returned and keeps data.
-func Open(data []byte) (*Index, error) {
-	t, err := table.Open(data)
-	if err != nil {
-		return nil, err
-	}
-	return &Index{table: t}, nil
-}
-
 // Bytes returns the encoded index, which the caller must not change.
-func (ix *Index) Bytes() []byte { return ix.table.Bytes() }
+func (ix *Index) Bytes() []byte { return ix.data }
 
 // firstHomepage normalizes the raw homepage value, which the data encodes as
 // either a string or a list of strings. It returns the string, the first

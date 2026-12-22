@@ -10,14 +10,14 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset/table"
 )
 
-func newIndex(docs []Doc) *Index {
+func indexOf(docs []Doc) *Index {
 	var b table.Builder
 	for _, doc := range docs {
 		if err := add(&b, doc); err != nil {
 			panic(err) // a Doc is all strings
 		}
 	}
-	return &Index{table: b.Build()}
+	return newIndex(b.Build(), nil)
 }
 
 func loadFixture(t *testing.T) *Index {
@@ -176,7 +176,7 @@ func TestNamespaceDoesNotHideSiblings(t *testing.T) {
 	for i := range 10_000 {
 		docs = append(docs, Doc{Attr: fmt.Sprintf("rPackages.p%05d", i)})
 	}
-	got, more := newIndex(docs).Children(nil, "r", 5)
+	got, more := indexOf(docs).Children(nil, "r", 5)
 	if want := "rPackages rPackages-doc rake ripgrep ruby"; childNames(got) != want || more {
 		t.Errorf("Children(r) = %q, %v; want %q, false", childNames(got), more, want)
 	}
@@ -203,7 +203,7 @@ func TestSplitAttr(t *testing.T) {
 // TestQuotedDotIsOneSegment covers keys such as rubyPackages."http_parser.rb",
 // whose quoted dot does not separate names.
 func TestQuotedDotIsOneSegment(t *testing.T) {
-	ix := newIndex([]Doc{{Attr: `rubyPackages."http_parser.rb"`, Version: "0.8.0"}, {Attr: "rubyPackages.rake"}})
+	ix := indexOf([]Doc{{Attr: `rubyPackages."http_parser.rb"`, Version: "0.8.0"}, {Attr: "rubyPackages.rake"}})
 	got, _ := ix.Children([]string{"rubyPackages"}, "", 10)
 	if want := "http_parser.rb rake"; childNames(got) != want {
 		t.Errorf("Children = %q, want %q", childNames(got), want)
@@ -215,7 +215,7 @@ func TestQuotedDotIsOneSegment(t *testing.T) {
 
 func TestQuotedKeyRoundTrip(t *testing.T) {
 	const attr = `nodePackages."@angular/cli"`
-	ix, err := Open(newIndex([]Doc{{Attr: attr, Version: "1"}}).Bytes())
+	ix, err := Open(indexOf([]Doc{{Attr: attr, Version: "1"}}).Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}

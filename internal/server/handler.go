@@ -57,6 +57,7 @@ type Handler struct {
 
 	notifier          lsp.Notifier
 	caller            lsp.Caller
+	formatter         formatterSetting
 	progressSupported bool
 	progressSeq       uint64
 
@@ -174,6 +175,8 @@ var handledMethods = []string{
 	lsp.MethodTextDocumentReferences,
 	lsp.MethodTextDocumentFoldingRange,
 	lsp.MethodTextDocumentCodeAction,
+	lsp.MethodTextDocumentFormatting,
+	lsp.MethodTextDocumentDocumentLink,
 	lsp.MethodWorkspaceSymbol,
 	lsp.MethodWorkspaceExecuteCommand,
 	lsp.MethodWorkspaceDidChangeWatchedFiles,
@@ -210,6 +213,9 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 				CodeActionProvider:        true,
 				ExecuteCommandProvider:    &lsp.ExecuteCommandOptions{Commands: []string{commandGitAdd}},
 				CompletionProvider:        &lsp.CompletionOptions{TriggerCharacters: []string{"\"", ".", "/"}, ResolveProvider: true},
+
+				DocumentFormattingProvider: true,
+				DocumentLinkProvider:       &lsp.DocumentLinkOptions{},
 			},
 			ServerInfo: &lsp.ServerInfo{
 				Name: "nix-lsp",
@@ -239,6 +245,10 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		return h.foldingRange(ctx, params)
 	case lsp.MethodTextDocumentCodeAction:
 		return h.codeAction(ctx, params)
+	case lsp.MethodTextDocumentFormatting:
+		return h.formatting(ctx, params)
+	case lsp.MethodTextDocumentDocumentLink:
+		return h.documentLink(ctx, params)
 	case lsp.MethodWorkspaceSymbol:
 		return h.workspaceSymbol(ctx, params)
 	case lsp.MethodWorkspaceExecuteCommand:

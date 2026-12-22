@@ -194,6 +194,15 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   that this Nix lacks get a message that names what they need. Other editors can
   send `nixVersion` in `initializationOptions` or `workspace/didChangeConfiguration`.
 - Hover and completion for `builtins.*`, with the versions and features each needs.
+- Quick fixes that remove unused bindings, arguments and empty code, and that add a
+  missing argument. For a command name such as `rg` they offer `pkgs.ripgrep`. To
+  remove every unused binding on save, turn on `source.removeUnused` in
+  `editor.codeActionsOnSave`.
+- Formatting with `nixfmt`, `alejandra` or `nixpkgs-fmt` from `PATH`, in that order,
+  or with the program in `nixls.formatter`. Other editors can send `formatter` the way
+  they send `nixVersion`. The program reads stdin, runs in `/` and has 10 seconds. A
+  program inside the opened folder or repository never runs.
+- Clickable paths, where a directory opens its `default.nix`, and URLs in strings.
 - Editor niceties from the bundled extension: full TextMate syntax highlighting
   with embedded-bash regions in shebang strings, `script`/`shellHook` attrs,
   and `writeShellScript(Bin)` calls; `flake.lock` highlighted as JSON; Nix file

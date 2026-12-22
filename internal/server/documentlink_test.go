@@ -1,0 +1,65 @@
+package server
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func TestDocumentLinks(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	for _, file := range []string{"b c.nix", "dir/default.nix", "dir/sub/x.nix", "home/h.nix"} {
+		writeFile(t, filepath.Join(root, file), "1")
+	}
+	t.Setenv("HOME", home)
+	if err := os.Symlink("dir", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "b.nix"), "1")
+	handler := NewHandler()
+	defer handler.Close()
+	initWorkspace(t, handler, root)
+
+	source := `[ ./b.nix ./dir ./dir/sub ./absent.nix ~/h.nix ./link ` + filepath.Join(root, "b.nix") + ` ./b.nix
+  "é https://a.example/x." ]`
+	uri := mustURI(t, filepath.Join(root, "a.nix"))
+	openDocument(t, handler, uri, source)
+	result, err := handler.Handle(context.Background(), "textDocument/documentLink",
+		mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": uri}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, ok := result.([]DocumentLink)
+	if !ok {
+		t.Fatalf("result = %T", result)
+	}
+	var got []string
+	for _, link := range links {
+		text := source[offsetOf(t, source, link.Range.Start):offsetOf(t, source, link.Range.End)]
+		got = append(got, text+" -> "+link.Target)
+	}
+	b := mustURI(t, filepath.Join(root, "b.nix"))
+	want := []string{
+		"./b.nix -> " + b,
+		"./dir -> " + mustURI(t, filepath.Join(root, "dir", "default.nix")),
+		"~/h.nix -> " + mustURI(t, filepath.Join(home, "h.nix")),
+		"./link -> " + mustURI(t, filepath.Join(root, "link", "default.nix")),
+		filepath.Join(root, "b.nix") + " -> " + b,
+		"./b.nix -> " + b,
+		"https://a.example/x -> https://a.example/x",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+
+	for _, uri := range []string{mustURI(t, filepath.Join(root, "none.nix")), "untitled:a"} {
+		result, err := handler.Handle(context.Background(), "textDocument/documentLink",
+			mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": uri}}))
+		if err != nil || result != nil {
+			t.Errorf("%s: got %v and error %v, want nothing", uri, result, err)
+		}
+	}
+}

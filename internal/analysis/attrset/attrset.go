@@ -45,7 +45,8 @@ type Def struct {
 
 // Duplicate is a definition Nix rejects because the attribute already exists.
 type Duplicate struct {
-	Path []string // from the outermost literal set
+	Path  []string // from the outermost literal set
+	First Def
 	Def
 }
 
@@ -234,7 +235,7 @@ func (m *merger) define(s *Set, name string, def Def, nested bool, path []string
 		return attr
 	}
 	if !s.broken {
-		m.duplicates = append(m.duplicates, Duplicate{Path: append(path[:len(path):len(path)], name), Def: def})
+		m.duplicates = append(m.duplicates, Duplicate{Path: append(path[:len(path):len(path)], name), First: attr.Defs[0], Def: def})
 	}
 	return nil
 }

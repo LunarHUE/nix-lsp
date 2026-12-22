@@ -518,7 +518,14 @@ type ServerCapabilities struct {
 	CodeActionProvider        bool                   `json:"codeActionProvider,omitempty"`
 	ExecuteCommandProvider    *ExecuteCommandOptions `json:"executeCommandProvider,omitempty"`
 	CompletionProvider        *CompletionOptions     `json:"completionProvider,omitempty"`
+
+	DocumentFormattingProvider bool                 `json:"documentFormattingProvider,omitempty"`
+	DocumentLinkProvider       *DocumentLinkOptions `json:"documentLinkProvider,omitempty"`
 }
+
+// DocumentLinkOptions advertises textDocument/documentLink. The links come with
+// their targets, so there is nothing to resolve.
+type DocumentLinkOptions struct{}
 
 // ExecuteCommandOptions advertises the workspace/executeCommand commands the
 // server understands.

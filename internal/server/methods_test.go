@@ -37,6 +37,8 @@ func capabilityMappings(caps lsp.ServerCapabilities) []capabilityMapping {
 		{"foldingRangeProvider", caps.FoldingRangeProvider, []string{lsp.MethodTextDocumentFoldingRange}},
 		{"workspaceSymbolProvider", caps.WorkspaceSymbolProvider, []string{lsp.MethodWorkspaceSymbol}},
 		{"codeActionProvider", caps.CodeActionProvider, []string{lsp.MethodTextDocumentCodeAction}},
+		{"documentFormattingProvider", caps.DocumentFormattingProvider, []string{lsp.MethodTextDocumentFormatting}},
+		{"documentLinkProvider", caps.DocumentLinkProvider != nil, []string{lsp.MethodTextDocumentDocumentLink}},
 		{"executeCommandProvider", caps.ExecuteCommandProvider != nil, []string{lsp.MethodWorkspaceExecuteCommand}},
 		{"completionProvider", caps.CompletionProvider != nil, []string{
 			lsp.MethodTextDocumentCompletion,

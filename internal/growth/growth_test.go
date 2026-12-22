@@ -15,11 +15,14 @@ import (
 	"testing"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fixes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/links"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
+	"github.com/wesleybaldwin/nix-lsp/internal/format"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/server"
@@ -54,6 +57,7 @@ var shapes = map[string]func(n int) string{
 	"attrpath":     func(n int) string { return "{ a" + lines(n, ".b") + " = 1; }\n" },
 	"formals":      func(n int) string { return "{ " + lines(n, "a#, ") + "... }: a1\n" },
 	"inherit":      func(n int) string { return "let x = 1; in { inherit " + lines(n, "a# ") + "; }\n" },
+	"undefined":    func(n int) string { return "{ lib, ... }: [\n" + lines(n, "  u# (with pkgs; v#)\n") + "]\n" },
 	"let-used":     func(n int) string { return "let\n" + lines(n, "  a# = 1; b# = a#;\n") + "in b1\n" },
 	"let-unused":   func(n int) string { return "let\n" + lines(n, "  a# = 1;\n") + "in 1\n" },
 	"deep-attrs":   func(n int) string { return lines(n/4, "{a=") + "1" + lines(n/4, ";}") },
@@ -171,7 +175,33 @@ var stages = map[string]func(in *input){
 	"request/references":   request(lsp.MethodTextDocumentReferences),
 	"request/folding":      request(lsp.MethodTextDocumentFoldingRange),
 	"request/code actions": request(lsp.MethodTextDocumentCodeAction),
+	"request/links":        request(lsp.MethodTextDocumentDocumentLink),
+	"request/remove unused": func(in *input) {
+		var params map[string]any
+		json.Unmarshal(in.position, &params)
+		params["context"] = map[string]any{"only": []string{"source.removeUnused"}}
+		data, _ := json.Marshal(params)
+		in.handler.Handle(context.Background(), lsp.MethodTextDocumentCodeAction, data)
+	},
+	"links":                       func(in *input) { links.Links(in.tree) },
+	"unused fixes":                func(in *input) { fixes.Unused(in.scopes, in.tree, syntax.Range{Start: in.middle, End: in.middle}) },
+	"unused fixes of a selection": func(in *input) { fixes.Unused(in.scopes, in.tree, in.tree.Root().Range()) },
+	"all unused":                  func(in *input) { fixes.AllUnused(in.scopes, in.tree) },
+	"undefined names":             func(in *input) { fixes.Undefined(in.scopes, in.tree, in.tree.Root().Range(), allNames{}) },
+	"formatter edits": func(in *input) {
+		format.Edits(in.source, []byte(strings.ReplaceAll(string(in.source), "\n", "\n  ")))
+		format.Edits(in.source, []byte(strings.Join(strings.Fields(string(in.source)), " ")))
+		format.Edits(in.source, []byte(strings.ReplaceAll(string(in.source), ";", " ")))
+		format.Edits(in.source, []byte(strings.Repeat("z ", len(in.source)/2)))
+	},
 }
+
+// allNames knows every package and no command, so that every undefined name gets
+// the longest treatment.
+type allNames struct{}
+
+func (allNames) Known(string) bool        { return true }
+func (allNames) Commands(string) []string { return nil }
 
 func request(method string) func(in *input) {
 	return func(in *input) { in.handler.Handle(context.Background(), method, in.position) }
