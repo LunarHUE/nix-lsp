@@ -28,6 +28,8 @@ const (
 	OriginPackages
 	// OriginConfig is the module system's merged configuration.
 	OriginConfig
+	// OriginLib is nixpkgs' function library, reached without a package set.
+	OriginLib
 )
 
 // Origin is where a value comes from. The zero value is unknown.
@@ -38,7 +40,8 @@ type Origin struct {
 	// Expr is the path argument of an OriginImport, or the function of an
 	// OriginValue that is one.
 	Expr syntax.Node
-	// Rest holds the attributes selected from an import, package set or config.
+	// Rest holds the attributes selected from an import, package set, config or
+	// lib.
 	Rest []string
 	// Args counts the arguments the value of an OriginImport is applied to, before
 	// Rest is selected.
@@ -129,7 +132,7 @@ func (w *originWalker) origin(expr syntax.Node) Origin {
 		return w.apply(w.origin(function), argument)
 	}
 	switch expr.Kind() {
-	case "variable_expression":
+	case "variable_expression", "identifier": // an inherited name is an identifier
 		return w.referenceAt(expr)
 	case "select_expression":
 		return w.selection(expr)
@@ -171,12 +174,18 @@ func (w *originWalker) referenceAt(node syntax.Node) Origin {
 				return Origin{}
 			}
 		}
+		if r.Name == "lib" {
+			return w.libOfWith(r)
+		}
 		return conventionalOrigin(r.Name)
 	}
 	switch r.Target.Kind {
 	case Builtin:
 		return Origin{Kind: OriginGlobal, Name: r.Name}
 	case Param, FormalParam:
+		if r.Name == "lib" {
+			return w.libFormal(r.Target)
+		}
 		return conventionalOrigin(r.Name)
 	case LetBinding, RecAttr, InheritEntry:
 		scope := Origin{Kind: OriginValue}
@@ -210,11 +219,16 @@ func (w *originWalker) selection(expr syntax.Node) Origin {
 	base := w.origin(expr.ChildByFieldName("expression"))
 	attrpath := expr.ChildByFieldName("attrpath")
 	if base.Kind == OriginUnknown {
-		return legacyPackages(attrpath.NamedChildren())
+		if o := legacyPackages(attrpath.NamedChildren()); o.Kind != OriginUnknown {
+			return o
+		}
 	}
 	path, ok := syntax.StaticPath(attrpath)
 	if !ok {
 		return Origin{}
+	}
+	if base.Kind == OriginUnknown {
+		return w.flakeLib(expr.ChildByFieldName("expression"), path)
 	}
 	for _, name := range path {
 		base = w.selectName(base, name)
@@ -257,7 +271,7 @@ func (w *originWalker) selectName(o Origin, name string) Origin {
 			return o
 		}
 		fallthrough
-	case OriginImport, OriginConfig:
+	case OriginImport, OriginConfig, OriginLib:
 		o.Rest = append(slices.Clip(o.Rest), name)
 		return o
 	}
@@ -316,6 +330,9 @@ func (w *originWalker) apply(o Origin, argument syntax.Node) Origin {
 	argument = syntax.Unwrap(argument)
 	switch o.Kind {
 	case OriginGlobal:
+		if o.Name == "import" && argument.Kind() == "spath_expression" && argument.Text() == "<nixpkgs/lib>" {
+			return Origin{Kind: OriginLib}
+		}
 		if o.Name == "import" {
 			return Origin{Kind: OriginImport, Expr: argument}
 		}
