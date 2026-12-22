@@ -5,6 +5,8 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+## 0.0.8 - 2026-12-22
+
 ### Added (2026-12-22)
 
 - **An Install Nix button.** When Nix is missing on Linux or macOS, the editor offers to
