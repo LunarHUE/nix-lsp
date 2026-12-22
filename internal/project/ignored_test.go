@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -39,6 +40,10 @@ exec "$GIT" "$@"`)
 
 func TestIgnoredDirectoriesAreLeftOut(t *testing.T) {
 	root := repoFixture(t, "flake.nix", "{}", "sub/a.nix", "{}", ".gitignore", "/out/\nforced/\n*.tmp\n/secret.nix\n!keep.tmp\n", "sub/.gitignore", "vendor\n")
+	magic := ":(glob)x/a.nix" // git gives a leading colon a meaning
+	if runtime.GOOS == "windows" {
+		magic = "(glob)x/a.nix" // no name can have a colon
+	}
 	exclude := filepath.Join(t.TempDir(), "exclude")
 	writeFile(t, exclude, "global/\n")
 	runGit(t, root, "config", "core.excludesFile", exclude)
@@ -50,12 +55,12 @@ func TestIgnoredDirectoriesAreLeftOut(t *testing.T) {
 		"private/a.nix", "{}", "global/a.nix", "{}",
 		"forced/kept/a.nix", "{}", "forced/kept/b.nix", "{}", "forced/other/a.nix", "{}",
 		"secret.nix", "{}", // only directories are left out
-		":(glob)x/a.nix", "{}",
+		magic, "{}",
 	)
 	runGit(t, root, "add", "-f", "forced/kept/a.nix")
 	want := []string{
 		"flake.nix", "sub/a.nix", "vendor/a.nix", "new/keep.tmp/a.nix", "new/b.nix",
-		"forced/kept/a.nix", "forced/kept/b.nix", "secret.nix", ":(glob)x/a.nix",
+		"forced/kept/a.nix", "forced/kept/b.nix", "secret.nix", magic,
 	}
 	wantFiles(t, "whole", discoverForTest(t, root), want...)
 	wantFiles(t, "sub", discoverForTest(t, filepath.Join(root, "sub")), want...)
