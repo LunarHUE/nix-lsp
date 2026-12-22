@@ -13,6 +13,11 @@ import (
 var version = "dev"
 
 func main() {
+	os.Exit(run())
+}
+
+// run returns the exit code instead of exiting, so deferred cleanup always runs.
+func run() int {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	// Accepted for compatibility with LSP clients that pass --stdio; stdio is
 	// the only transport the server supports, so the flag is a no-op.
@@ -21,7 +26,7 @@ func main() {
 
 	if *showVersion {
 		fmt.Println(version)
-		return
+		return 0
 	}
 
 	handler := server.NewHandler()
@@ -34,6 +39,7 @@ func main() {
 	lspServer := lsp.NewServer(os.Stdin, os.Stdout, handler)
 	if err := lspServer.Run(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "nixls: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

@@ -2,7 +2,9 @@ package lsp
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -10,7 +12,14 @@ import (
 	"sync"
 )
 
-const contentLengthHeader = "content-length"
+const (
+	contentLengthHeader = "content-length"
+
+	maxHeaderLine = 8 << 10
+	maxBodyLength = 64 << 20
+)
+
+var errHeaderTooLong = errors.New("header line too long")
 
 // Reader reads LSP messages framed with Content-Length headers.
 type Reader struct {
@@ -18,50 +27,54 @@ type Reader struct {
 }
 
 func NewReader(r io.Reader) *Reader {
-	return &Reader{r: bufio.NewReader(r)}
+	return &Reader{r: bufio.NewReaderSize(r, maxHeaderLine)}
 }
 
+// ReadMessage reads one frame and decodes it. A *DecodeError leaves the stream
+// in sync, so the caller may read on. Any other error is final.
 func (r *Reader) ReadMessage() (*Message, error) {
 	body, err := r.ReadFrame()
 	if err != nil {
 		return nil, err
 	}
-
-	var msg Message
-	if err := json.Unmarshal(body, &msg); err != nil {
-		return nil, fmt.Errorf("decode json-rpc message: %w", err)
-	}
-	return &msg, nil
+	return DecodeMessage(body)
 }
 
+// ReadFrame returns the next message body. It returns io.EOF only when the
+// stream ends between frames. After any error the stream cannot be
+// resynchronised.
 func (r *Reader) ReadFrame() ([]byte, error) {
 	length, err := r.readContentLength()
 	if err != nil {
 		return nil, err
 	}
 
-	body := make([]byte, length)
-	if _, err := io.ReadFull(r.r, body); err != nil {
-		return nil, fmt.Errorf("read message body: %w", err)
+	// The buffer grows as bytes arrive, so a false length costs nothing.
+	var body bytes.Buffer
+	if _, err := io.CopyN(&body, r.r, length); err != nil {
+		return nil, fmt.Errorf("read message body: %w", unexpectedEOF(err))
 	}
-	return body, nil
+	return body.Bytes(), nil
 }
 
-func (r *Reader) readContentLength() (int, error) {
-	length := -1
-	for {
-		line, err := r.r.ReadString('\n')
+func (r *Reader) readContentLength() (int64, error) {
+	length := int64(-1)
+	for first := true; ; first = false {
+		raw, err := r.r.ReadSlice('\n')
 		if err != nil {
-			if err == io.EOF && line == "" {
+			if err == io.EOF && first && len(raw) == 0 {
 				return 0, io.EOF
 			}
-			return 0, fmt.Errorf("read header: %w", err)
+			if err == bufio.ErrBufferFull {
+				err = errHeaderTooLong
+			}
+			return 0, fmt.Errorf("read header: %w", unexpectedEOF(err))
 		}
 
-		line = strings.TrimRight(line, "\r\n")
+		line := strings.TrimRight(string(raw), "\r\n")
 		if line == "" {
 			if length < 0 {
-				return 0, fmt.Errorf("missing Content-Length header")
+				return 0, errors.New("missing Content-Length header")
 			}
 			return length, nil
 		}
@@ -74,12 +87,24 @@ func (r *Reader) readContentLength() (int, error) {
 			continue
 		}
 
-		parsed, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil || parsed < 0 {
-			return 0, fmt.Errorf("invalid Content-Length %q", strings.TrimSpace(value))
+		// ParseUint accepts digits only: no sign, and no underscores in base 10.
+		value = strings.TrimSpace(value)
+		parsed, err := strconv.ParseUint(value, 10, 63)
+		if err != nil {
+			return 0, fmt.Errorf("invalid Content-Length %q", value)
 		}
-		length = parsed
+		if parsed > maxBodyLength {
+			return 0, fmt.Errorf("Content-Length %d exceeds the limit of %d", parsed, maxBodyLength)
+		}
+		length = int64(parsed)
 	}
+}
+
+func unexpectedEOF(err error) error {
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 // Writer writes LSP messages framed with Content-Length headers.

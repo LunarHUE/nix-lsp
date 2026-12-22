@@ -7,22 +7,32 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
-// errConnectionClosed is returned to a pending Call when the connection shuts
-// down (read error, EOF, or context cancellation) before a response arrives.
+// ErrExitWithoutShutdown is returned by Run when the client sends exit without
+// a prior shutdown request. The process must then exit with code 1.
+var ErrExitWithoutShutdown = errors.New("lsp: exit without shutdown")
+
+// errConnectionClosed is returned by Call and Notify once the connection has
+// ended.
 var errConnectionClosed = errors.New("lsp: connection closed")
 
 const (
-	errParseError     = -32700
-	errInvalidRequest = -32600
-	errMethodNotFound = -32601
-	errInternalError  = -32603
-	errRequestFailed  = -32803
-	errRequestCancel  = -32800
+	errParseError           = -32700
+	errInvalidRequest       = -32600
+	errMethodNotFound       = -32601
+	errInternalError        = -32603
+	errServerNotInitialized = -32002
+	errRequestFailed        = -32803
+	errRequestCancel        = -32800
 )
+
+// drainTimeout is how long Run waits for cancelled requests before it returns.
+const drainTimeout = 2 * time.Second
 
 type Handler interface {
 	Handle(ctx context.Context, method string, params json.RawMessage) (any, error)
@@ -56,19 +66,31 @@ func (f HandlerFunc) Handle(ctx context.Context, method string, params json.RawM
 	return f(ctx, method, params)
 }
 
+type state int
+
+const (
+	stateUninitialized state = iota
+	stateRunning
+	stateShutdown
+)
+
 type Server struct {
 	reader  *Reader
 	writer  *Writer
 	handler Handler
 
-	mu           sync.Mutex
-	shuttingDown bool
-	requests     map[string]context.CancelFunc
-	inflight     sync.WaitGroup
+	state    state // owned by the read loop
+	inflight sync.WaitGroup
 
-	callSeq       uint64
-	pending       map[string]chan *Message
-	pendingClosed bool
+	ready     chan struct{} // closed once the initialize response is written
+	done      chan struct{} // closed when the connection ends
+	closeOnce sync.Once
+	closeErr  error // the write failure that ended the connection; read after done
+
+	callSeq  atomic.Uint64
+	mu       sync.Mutex
+	requests map[string]context.CancelFunc
+	pending  map[string]chan *Message
 }
 
 func NewServer(in io.Reader, out io.Writer, handler Handler) *Server {
@@ -79,6 +101,8 @@ func NewServer(in io.Reader, out io.Writer, handler Handler) *Server {
 		reader:   NewReader(in),
 		writer:   NewWriter(out),
 		handler:  handler,
+		ready:    make(chan struct{}),
+		done:     make(chan struct{}),
 		requests: make(map[string]context.CancelFunc),
 		pending:  make(map[string]chan *Message),
 	}
@@ -93,226 +117,352 @@ func NewServer(in io.Reader, out io.Writer, handler Handler) *Server {
 
 // Call sends a server-to-client request and waits for its response. It returns
 // the response error as a *ResponseError, ctx.Err() on cancellation, or an
-// error if the connection closes before a response arrives.
+// error if the connection closes before a response arrives. Like Notify, it
+// blocks until the initialize response is written.
 func (s *Server) Call(ctx context.Context, method string, params any, result any) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-	}
-
-	seq := atomic.AddUint64(&s.callSeq, 1)
-	idRaw := json.RawMessage(fmt.Sprintf("%q", fmt.Sprintf("nixls-%d", seq)))
-	key := requestKey(idRaw)
-	ch := make(chan *Message, 1)
-
-	s.mu.Lock()
-	if s.pendingClosed {
-		s.mu.Unlock()
-		return errConnectionClosed
-	}
-	s.pending[key] = ch
-	s.mu.Unlock()
-
-	if err := s.writer.WriteMessage(newRequest(idRaw, method, params)); err != nil {
-		s.mu.Lock()
-		delete(s.pending, key)
-		s.mu.Unlock()
+	if err := s.awaitReady(ctx); err != nil {
 		return err
 	}
 
-	select {
-	case <-ctx.Done():
+	id := json.RawMessage(fmt.Sprintf(`"nixls-%d"`, s.callSeq.Add(1)))
+	key := idKey(id)
+	ch := make(chan *Message, 1)
+	s.mu.Lock()
+	s.pending[key] = ch
+	s.mu.Unlock()
+	defer func() {
 		s.mu.Lock()
 		delete(s.pending, key)
 		s.mu.Unlock()
-		return ctx.Err()
-	case msg, ok := <-ch:
-		if !ok || msg == nil {
-			return errConnectionClosed
-		}
-		if msg.Error != nil {
-			return msg.Error
-		}
-		if result != nil && len(msg.Result) > 0 {
-			return json.Unmarshal(msg.Result, result)
-		}
-		return nil
-	}
-}
-
-// Notify sends a server-to-client notification.
-func (s *Server) Notify(ctx context.Context, method string, params any) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-	}
-	return s.writer.WriteMessage(newNotification(method, params))
-}
-
-func (s *Server) Run(ctx context.Context) error {
-	defer s.inflight.Wait()
-	defer s.closePending()
-
-	for {
-		select {
-		case <-ctx.Done():
-			s.cancelAll()
-			return ctx.Err()
-		default:
-		}
-
-		msg, err := s.reader.ReadMessage()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			s.cancelAll()
-			return err
-		}
-
-		if err := s.dispatch(ctx, msg); err != nil {
-			return err
-		}
-		if msg.IsNotification() && msg.Method == MethodExit {
-			return nil
-		}
-	}
-}
-
-func (s *Server) dispatch(ctx context.Context, msg *Message) error {
-	switch {
-	case msg.IsRequest():
-		reqCtx, cancel := context.WithCancel(ctx)
-		key := requestKey(msg.ID)
-		s.mu.Lock()
-		s.requests[key] = cancel
-		s.mu.Unlock()
-
-		s.inflight.Add(1)
-		go s.dispatchRequest(reqCtx, msg, key, cancel)
-		return nil
-	case msg.IsNotification():
-		if msg.Method == MethodCancelRequest {
-			return s.cancelRequest(msg.Params)
-		}
-		return s.handleNotification(ctx, msg.Method, msg.Params)
-	case msg.IsResponse():
-		s.routeResponse(msg)
-		return nil
-	default:
-		if msg.HasID {
-			return s.writer.WriteMessage(newErrorResponse(msg.ID, errInvalidRequest, "invalid request"))
-		}
-		return nil
-	}
-}
-
-func (s *Server) dispatchRequest(ctx context.Context, msg *Message, key string, cancel context.CancelFunc) {
-	defer s.inflight.Done()
-
-	defer func() {
-		s.mu.Lock()
-		delete(s.requests, key)
-		s.mu.Unlock()
-		cancel()
 	}()
 
-	result, err := s.handleRequest(ctx, msg.Method, msg.Params)
-	if err != nil {
-		_ = s.writer.WriteMessage(errorResponseFor(msg.ID, err))
-		return
+	if err := s.send(newRequest(id, method, params)); err != nil {
+		return err
 	}
-	_ = s.writer.WriteMessage(newResultResponse(msg.ID, result))
-}
 
-func (s *Server) handleRequest(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	if method == MethodShutdown {
-		s.mu.Lock()
-		s.shuttingDown = true
-		s.mu.Unlock()
-		return nil, nil
-	}
-	return s.handler.Handle(ctx, method, params)
-}
-
-// handleNotification never returns an error: JSON-RPC has no response channel
-// for notifications, so a handler failure must not tear down the connection.
-// Unknown methods (e.g. $/setTrace, which the spec says to ignore) are dropped
-// silently; other handler errors are logged to stderr.
-func (s *Server) handleNotification(ctx context.Context, method string, params json.RawMessage) error {
-	if method == MethodInitialized || method == MethodExit {
-		return nil
-	}
-	_, err := s.handler.Handle(ctx, method, params)
-	if err != nil {
-		var rpcErr *ResponseError
-		if !errors.As(err, &rpcErr) || rpcErr.Code != errMethodNotFound {
-			fmt.Fprintf(os.Stderr, "lsp: notification %s: %v\n", method, err)
+	var msg *Message
+	select {
+	case msg = <-ch:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.done:
+		// The response may have arrived just before the connection ended.
+		select {
+		case msg = <-ch:
+		default:
+			return errConnectionClosed
 		}
+	}
+	if msg.Error != nil {
+		return msg.Error
+	}
+	if result != nil && len(msg.Result) > 0 {
+		return json.Unmarshal(msg.Result, result)
 	}
 	return nil
 }
 
-func (s *Server) cancelRequest(params json.RawMessage) error {
+// Notify sends a server-to-client notification. It blocks until the initialize
+// response is written, so a handler must not wait for it inside initialize.
+func (s *Server) Notify(ctx context.Context, method string, params any) error {
+	if err := s.awaitReady(ctx); err != nil {
+		return err
+	}
+	return s.send(newNotification(method, params))
+}
+
+func (s *Server) awaitReady(ctx context.Context) error {
+	select {
+	case <-s.ready:
+	case <-s.done:
+	case <-ctx.Done():
+	}
+	// Several may be ready at once; an ended context or connection wins.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-s.done:
+		return errConnectionClosed
+	default:
+		return nil
+	}
+}
+
+// Run serves the connection until exit, the end of the input, a framing or
+// write error, or cancellation of ctx. It then cancels in-flight requests and
+// gives them drainTimeout to finish.
+func (s *Server) Run(ctx context.Context) error {
+	err := s.readLoop(ctx)
+	s.close(nil)
+	s.mu.Lock()
+	for _, cancel := range s.requests {
+		cancel()
+	}
+	s.mu.Unlock()
+
+	idle := make(chan struct{})
+	go func() {
+		s.inflight.Wait()
+		close(idle)
+	}()
+	select {
+	case <-idle:
+	case <-time.After(drainTimeout):
+		logf("requests still running %v after exit", drainTimeout)
+	}
+	return err
+}
+
+func (s *Server) readLoop(ctx context.Context) error {
+	for {
+		body, err := s.nextFrame(ctx)
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		msg, err := DecodeMessage(body)
+		var bad *DecodeError
+		switch {
+		case errors.As(err, &bad) && bad.Code == 0:
+			logf("dropped message: %v", err)
+		case bad != nil:
+			s.reject(bad.ID, bad.Code, bad.Message)
+		case msg.IsResponse():
+			s.routeResponse(msg)
+		case msg.IsRequest():
+			s.handleRequest(ctx, msg)
+		case msg.Method == MethodExit:
+			if s.state != stateShutdown {
+				return ErrExitWithoutShutdown
+			}
+			return nil
+		case s.state == stateRunning:
+			s.handleNotification(ctx, msg)
+		}
+	}
+}
+
+// nextFrame reads in a goroutine so that a failed write or a cancelled ctx can
+// end the loop while the client is silent. In that case the goroutine stays
+// blocked until the input closes.
+func (s *Server) nextFrame(ctx context.Context) ([]byte, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.done:
+		return nil, s.closeErr
+	default:
+	}
+
+	type frame struct {
+		body []byte
+		err  error
+	}
+	ch := make(chan frame, 1)
+	go func() {
+		body, err := s.reader.ReadFrame()
+		ch <- frame{body, err}
+	}()
+	select {
+	case f := <-ch:
+		return f.body, f.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.done:
+		return nil, s.closeErr
+	}
+}
+
+func (s *Server) handleRequest(ctx context.Context, msg *Message) {
+	switch {
+	case s.state == stateShutdown:
+		s.reject(msg.ID, errInvalidRequest, "server is shutting down")
+	case s.state == stateUninitialized && msg.Method != MethodInitialize:
+		s.reject(msg.ID, errServerNotInitialized, "server not initialized")
+	case s.state == stateUninitialized:
+		err := s.respond(ctx, msg.ID, func() (any, error) {
+			return s.handler.Handle(ctx, msg.Method, msg.Params)
+		})
+		if err == nil {
+			s.state = stateRunning
+			close(s.ready)
+		}
+	case msg.Method == MethodInitialize:
+		s.reject(msg.ID, errInvalidRequest, "server already initialized")
+	default:
+		s.startRequest(ctx, msg)
+	}
+}
+
+func (s *Server) startRequest(ctx context.Context, msg *Message) {
+	key := idKey(msg.ID)
+	ctx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	_, duplicate := s.requests[key]
+	if !duplicate && msg.Method != MethodShutdown {
+		s.requests[key] = cancel
+	}
+	s.mu.Unlock()
+
+	if duplicate {
+		cancel()
+		s.reject(msg.ID, errInvalidRequest, "request id is already in use")
+		return
+	}
+	if msg.Method == MethodShutdown {
+		defer cancel()
+		s.state = stateShutdown
+		_ = s.respond(ctx, msg.ID, func() (any, error) { return nil, nil })
+		return
+	}
+
+	s.inflight.Add(1)
+	go func() {
+		defer s.inflight.Done()
+		defer cancel()
+		_ = s.respond(ctx, msg.ID, func() (any, error) {
+			// Free the id before the reply is written: the client may reuse it
+			// as soon as it reads the reply.
+			defer func() {
+				s.mu.Lock()
+				delete(s.requests, key)
+				s.mu.Unlock()
+			}()
+			return s.handler.Handle(ctx, msg.Method, msg.Params)
+		})
+	}()
+}
+
+func (s *Server) reject(id json.RawMessage, code int, message string) {
+	_ = s.respond(context.Background(), id, func() (any, error) {
+		return nil, &ResponseError{Code: code, Message: message}
+	})
+}
+
+// respond runs fn and writes the one response for id. Every response goes
+// through here. It returns nil only if a successful result was written.
+func (s *Server) respond(ctx context.Context, id json.RawMessage, fn func() (any, error)) error {
+	var body []byte
+	err := protect("request handler", func() error {
+		result, err := fn()
+		if err != nil {
+			return err
+		}
+		body, err = json.Marshal(newResultResponse(id, result))
+		if err != nil {
+			return &ResponseError{Code: errInternalError, Message: "encode result: " + err.Error()}
+		}
+		return nil
+	})
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		var encodeErr error
+		if body, encodeErr = json.Marshal(errorResponseFor(id, err)); encodeErr != nil {
+			// The handler's error data was not valid JSON.
+			body, _ = json.Marshal(newErrorResponse(id, errInternalError, "internal error"))
+		}
+	}
+	if writeErr := s.write(body); writeErr != nil {
+		return writeErr
+	}
+	return err
+}
+
+func (s *Server) send(msg any) error {
+	body, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("encode json-rpc message: %w", err)
+	}
+	return s.write(body)
+}
+
+// write ends the connection if it fails, because the client may have received
+// part of a frame.
+func (s *Server) write(body []byte) error {
+	err := s.writer.WriteFrame(body)
+	if err != nil {
+		s.close(err)
+	}
+	return err
+}
+
+func (s *Server) close(err error) {
+	s.closeOnce.Do(func() {
+		s.closeErr = err
+		close(s.done)
+	})
+}
+
+// handleNotification runs a notification on the read loop. Notifications have
+// no response, so a handler failure is only logged. Unknown methods (e.g.
+// $/setTrace, which the spec says to ignore) are dropped silently.
+func (s *Server) handleNotification(ctx context.Context, msg *Message) {
+	switch msg.Method {
+	case MethodInitialized:
+		return
+	case MethodCancelRequest:
+		s.cancelRequest(msg.Params)
+		return
+	}
+	err := protect("notification "+msg.Method, func() error {
+		_, err := s.handler.Handle(ctx, msg.Method, msg.Params)
+		return err
+	})
+	var rpcErr *ResponseError
+	if err != nil && (!errors.As(err, &rpcErr) || rpcErr.Code != errMethodNotFound) {
+		logf("notification %s: %v", msg.Method, err)
+	}
+}
+
+func (s *Server) cancelRequest(params json.RawMessage) {
 	var decoded struct {
 		ID json.RawMessage `json:"id"`
 	}
 	if err := json.Unmarshal(params, &decoded); err != nil {
-		// Notifications cannot be answered, so a malformed cancel is logged
-		// and dropped rather than tearing down the connection.
-		fmt.Fprintf(os.Stderr, "lsp: notification $/cancelRequest: decode params: %v\n", err)
-		return nil
+		logf("notification $/cancelRequest: decode params: %v", err)
+		return
 	}
 
 	s.mu.Lock()
-	cancel := s.requests[requestKey(decoded.ID)]
+	cancel := s.requests[idKey(decoded.ID)]
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	return nil
 }
 
-// routeResponse delivers a client response to the matching pending Call. It
-// runs synchronously on the read loop, so it never races closePending (which
-// runs only after Run returns). Unknown IDs are silently dropped.
+// routeResponse delivers a client response to the matching pending Call.
+// Unknown IDs are dropped silently.
 func (s *Server) routeResponse(msg *Message) {
-	key := requestKey(msg.ID)
+	key := idKey(msg.ID)
 	s.mu.Lock()
 	ch := s.pending[key]
 	delete(s.pending, key)
 	s.mu.Unlock()
-	if ch == nil {
-		return
-	}
-	ch <- msg
-}
-
-// closePending fails every in-flight Call when the connection shuts down.
-// Closing each channel unblocks Call, which treats a closed channel as a
-// connection-closed error. Setting pendingClosed makes later Calls fail fast.
-func (s *Server) closePending() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pendingClosed = true
-	for key, ch := range s.pending {
-		close(ch)
-		delete(s.pending, key)
+	if ch != nil {
+		ch <- msg
 	}
 }
 
-func (s *Server) cancelAll() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, cancel := range s.requests {
-		cancel()
-	}
+// protect runs fn and turns a panic into an internal error, logging the stack.
+func protect(what string, fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			logf("panic in %s: %v\n%s", what, r, debug.Stack())
+			err = &ResponseError{Code: errInternalError, Message: "internal error"}
+		}
+	}()
+	return fn()
 }
 
-func requestKey(id json.RawMessage) string {
-	return string(id)
+func logf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "lsp: "+format+"\n", args...)
 }
 
 func errorResponseFor(id json.RawMessage, err error) responseMessage {

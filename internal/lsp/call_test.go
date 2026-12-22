@@ -37,6 +37,17 @@ func newPipeServer(t *testing.T, handler Handler) (*Server, *fakeClient, func())
 	return server, client, cleanup
 }
 
+// initialize completes the handshake, which Call and Notify wait for.
+func (c *fakeClient) initialize(t *testing.T) {
+	t.Helper()
+	if err := c.writer.WriteFrame([]byte(initializeBody)); err != nil {
+		t.Fatalf("write initialize: %v", err)
+	}
+	if msg, err := c.reader.ReadMessage(); err != nil || !msg.IsResponse() {
+		t.Fatalf("initialize reply = %+v, %v", msg, err)
+	}
+}
+
 func TestServerCallHappyPath(t *testing.T) {
 	server, client, cleanup := newPipeServer(t, HandlerFunc(func(context.Context, string, json.RawMessage) (any, error) {
 		return nil, nil
@@ -45,6 +56,7 @@ func TestServerCallHappyPath(t *testing.T) {
 
 	runErr := make(chan error, 1)
 	go func() { runErr <- server.Run(context.Background()) }()
+	client.initialize(t)
 
 	type result struct {
 		OK bool `json:"ok"`
@@ -97,6 +109,7 @@ func TestServerCallErrorResponse(t *testing.T) {
 	defer cleanup()
 
 	go func() { _ = server.Run(context.Background()) }()
+	client.initialize(t)
 
 	callDone := make(chan error, 1)
 	go func() {
@@ -136,6 +149,7 @@ func TestServerCallCanceledByContext(t *testing.T) {
 	defer cleanup()
 
 	go func() { _ = server.Run(context.Background()) }()
+	client.initialize(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	callDone := make(chan error, 1)
@@ -169,6 +183,7 @@ func TestServerCallFailsWhenConnectionCloses(t *testing.T) {
 
 	runDone := make(chan error, 1)
 	go func() { runDone <- server.Run(context.Background()) }()
+	client.initialize(t)
 
 	callDone := make(chan error, 1)
 	go func() {

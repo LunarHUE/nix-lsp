@@ -248,7 +248,7 @@ func (s *Scheduler) run(ctx context.Context, job scheduledTask) {
 	default:
 	}
 
-	job.result <- TaskResult{Err: job.task(job.ctx)}
+	job.result <- TaskResult{Err: protect("scheduled task", func() error { return job.task(job.ctx) })}
 }
 
 func (s *Scheduler) drainQueued() {

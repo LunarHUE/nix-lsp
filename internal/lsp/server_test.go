@@ -58,6 +58,7 @@ func TestServerIgnoresUnknownNotifications(t *testing.T) {
 	// ignore it. It must not tear down the connection: the shutdown request
 	// after it still gets a response and Run exits cleanly on exit.
 	input := strings.Join([]string{
+		rawFrame(initializeBody),
 		rawFrame(`{"jsonrpc":"2.0","method":"$/setTrace","params":{"value":"off"}}`),
 		rawFrame(`{"jsonrpc":"2.0","id":1,"method":"shutdown"}`),
 		rawFrame(`{"jsonrpc":"2.0","method":"exit"}`),
@@ -70,29 +71,23 @@ func TestServerIgnoresUnknownNotifications(t *testing.T) {
 	}
 
 	responses := readAllMessages(t, &out)
-	if len(responses) != 1 {
-		t.Fatalf("got %d responses, want 1 (shutdown only): %#v", len(responses), responses)
+	if len(responses) != 2 {
+		t.Fatalf("got %d responses, want 2 (initialize and shutdown): %#v", len(responses), responses)
 	}
-	if responses[0].Error != nil {
-		t.Fatalf("shutdown error = %v", responses[0].Error)
+	if responses[1].Error != nil {
+		t.Fatalf("shutdown error = %v", responses[1].Error)
 	}
 }
 
 func TestServerSurvivesNotificationHandlerError(t *testing.T) {
 	// Notifications have no response channel, so a handler failure on one must
 	// be dropped (logged), not returned from Run.
-	input := strings.Join([]string{
-		rawFrame(`{"jsonrpc":"2.0","method":"textDocument/didChange","params":{}}`),
-		rawFrame(`{"jsonrpc":"2.0","method":"exit"}`),
-	}, "")
-
-	var out bytes.Buffer
-	handler := HandlerFunc(func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+	s := startInitialized(t, methods{MethodTextDocumentDidChange: func(context.Context) (any, error) {
 		return nil, io.ErrUnexpectedEOF
-	})
-	if err := NewServer(strings.NewReader(input), &out, handler).Run(context.Background()); err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
+	}})
+	s.send(notificationBody(MethodTextDocumentDidChange), shutdownBody, exitBody)
+	s.wantReply(`"down"`, 0)
+	s.wantExit(nil)
 }
 
 func TestServerUsesCanceledContextForHandlerResponse(t *testing.T) {
@@ -110,54 +105,23 @@ func TestServerUsesCanceledContextForHandlerResponse(t *testing.T) {
 }
 
 func TestServerMapsHandlerCancellationToJSONRPCError(t *testing.T) {
-	input := rawFrame(`{"jsonrpc":"2.0","id":1,"method":"custom/test"}`)
-
-	var out bytes.Buffer
-	err := NewServer(strings.NewReader(input), &out, HandlerFunc(func(context.Context, string, json.RawMessage) (any, error) {
+	s := startInitialized(t, methods{"custom/test": func(context.Context) (any, error) {
 		return nil, context.Canceled
-	})).Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	responses := readAllMessages(t, &out)
-	if len(responses) != 1 {
-		t.Fatalf("got %d responses, want 1", len(responses))
-	}
-	if responses[0].Error == nil {
-		t.Fatalf("expected error response")
-	}
-	if responses[0].Error.Code != errRequestCancel {
-		t.Fatalf("error code = %d, want %d", responses[0].Error.Code, errRequestCancel)
-	}
+	}})
+	s.send(requestBody("1", "custom/test"))
+	s.wantReply("1", errRequestCancel)
 }
 
 func TestServerCancelRequestCancelsInFlightHandler(t *testing.T) {
-	input := strings.Join([]string{
-		rawFrame(`{"jsonrpc":"2.0","id":1,"method":"custom/slow"}`),
-		rawFrame(`{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":1}}`),
-		rawFrame(`{"jsonrpc":"2.0","method":"exit"}`),
-	}, "")
-
-	var out bytes.Buffer
-	err := NewServer(strings.NewReader(input), &out, HandlerFunc(func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+	s := startInitialized(t, methods{"custom/slow": func(ctx context.Context) (any, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
-	})).Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	responses := readAllMessages(t, &out)
-	if len(responses) != 1 {
-		t.Fatalf("got %d responses, want 1", len(responses))
-	}
-	if responses[0].Error == nil {
-		t.Fatal("expected cancellation error response")
-	}
-	if responses[0].Error.Code != errRequestCancel {
-		t.Fatalf("error code = %d, want %d", responses[0].Error.Code, errRequestCancel)
-	}
+	}})
+	s.send(requestBody("1", "custom/slow"), `{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":1}}`)
+	s.wantReply("1", errRequestCancel)
+	s.send(shutdownBody, exitBody)
+	s.wantReply(`"down"`, 0)
+	s.wantExit(nil)
 }
 
 func TestServerCapabilitiesSerializeFeatureProviders(t *testing.T) {
