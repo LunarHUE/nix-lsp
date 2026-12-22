@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -201,7 +200,7 @@ func (s *Snapshot) ReadFile(path string) (File, error) {
 		}, nil
 	}
 
-	content, err := os.ReadFile(normalized)
+	content, err := ReadRegular(normalized)
 	if err != nil {
 		return File{}, err
 	}

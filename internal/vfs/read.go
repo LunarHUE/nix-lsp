@@ -1,0 +1,38 @@
+package vfs
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"syscall"
+)
+
+// maxFileSize bounds a single read. It is far above any real Nix source file.
+const maxFileSize = 64 << 20
+
+// ReadRegular returns the content of the regular file at path, following
+// symlinks. It fails instead of blocking on a FIFO or a device, and refuses
+// files over 64 MiB.
+func ReadRegular(path string) ([]byte, error) {
+	// O_NONBLOCK keeps the open itself from waiting for a FIFO's writer.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("vfs: %s is not a regular file", path)
+	}
+	content, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > maxFileSize {
+		return nil, fmt.Errorf("vfs: %s is larger than %d bytes", path, maxFileSize)
+	}
+	return content, nil
+}
