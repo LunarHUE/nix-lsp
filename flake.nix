@@ -104,10 +104,16 @@
           ];
         };
 
+        isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+
+        # The version of the next release. Raise it before tagging: release.yml
+        # refuses a tag that differs from it, and the VSIX carries it.
+        releaseVersion = "0.0.7";
+
         # Single source of truth for the build's version so the store-path
         # `version` attribute and the binary's embedded `main.version` can never
-        # diverge (a dirty tree yields `<rev>-dirty` for both).
-        version = self.shortRev or self.dirtyShortRev or "dev";
+        # diverge (a dirty tree yields `<release>+<rev>-dirty` for both).
+        version = "${releaseVersion}+${self.shortRev or self.dirtyShortRev or "dev"}";
 
         # The vsix derivation reads only the extension tree. vsce rebuilds out/
         # from src via the "compile" script and prunes devDependencies itself,
@@ -121,10 +127,10 @@
         };
 
         # The language server. `subPackages` scopes the build/install to
-        # cmd/nixls, but that alone would also scope checkPhase to cmd/nixls
-        # (which has no tests). `preCheck` unsets subPackages so getGoDirs
-        # falls back to `./...`, making checkPhase run the full `go test ./...`
-        # suite (everything under internal/). That is what makes `nix
+        # cmd/nixls, but that alone would also scope checkPhase to cmd/nixls.
+        # `preCheck` unsets subPackages so getGoDirs falls back to `./...`,
+        # making checkPhase run the full `go test ./...` suite (cmd/ and
+        # everything under internal/). That is what makes `nix
         # build`/`nix flake check` the real verification gate. git is in
         # nativeCheckInputs because tests in internal/{project,server,analysis}
         # exec `git init/add/ls-files/rev-parse` against throwaway repos (they
@@ -144,7 +150,42 @@
           ];
           nativeCheckInputs = [ pkgs.git ];
           preCheck = "unset subPackages";
+          passthru = { inherit releaseVersion; };
+          # On macOS nixpkgs links its own libresolv. Load the copy that ships
+          # with macOS instead, so the binary also runs without Nix. Editing the
+          # binary breaks its signature, so the hook signs it again.
+          nativeBuildInputs = nixpkgs.lib.optional isDarwin pkgs.darwin.autoSignDarwinBinariesHook;
+          postInstall = nixpkgs.lib.optionalString isDarwin ''
+            otool -L $out/bin/nixls | awk '/\/nix\/store\/.*\/libresolv/ { print $1 }' | while read -r lib; do
+              install_name_tool -change "$lib" "/usr/lib/$(basename "$lib")" $out/bin/nixls
+            done
+          '';
         };
+
+        # The Linux release binary. The plain build loads glibc from /nix/store,
+        # so it cannot start on a machine without Nix. This one is linked
+        # statically against musl, with zig as the C compiler.
+        nixls-static = nixls.overrideAttrs (old: {
+          pname = "nixls-static";
+          # The plain build runs the tests. Depending on it here means that a
+          # failing test also stops the release binary.
+          testedBuild = nixls;
+          doCheck = false;
+          ldflags = old.ldflags ++ [
+            "-linkmode external"
+            "-extldflags -static"
+          ];
+          preBuild = ''
+            export CC="${pkgs.zig}/bin/zig cc -target ${pkgs.stdenv.hostPlatform.parsed.cpu.name}-linux-musl"
+            export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig
+          '';
+          # Fail the build if the binary still points at glibc.
+          disallowedReferences = [ pkgs.stdenv.cc.libc ];
+        });
+
+        # The binary that releases ship on this system.
+        nixls-release = if isDarwin then nixls else nixls-static;
+
         # VS Code platform target for this nix system; the vsix package exists
         # only where the mapping does (Windows has no nix — its VSIX is built
         # by a plain Go job in CI).
@@ -157,10 +198,10 @@
           }
           .${system} or null;
 
-        # Platform-specific VSIX with the nix-built server bundled at bin/nixls.
+        # Platform-specific VSIX with the release binary bundled at bin/nixls.
         vsix = pkgs.buildNpmPackage {
           pname = "nixls-vsix";
-          version = nixls.version;
+          inherit version;
           src = "${vsixSrc}/editors/vscode";
           npmDepsHash = "sha256-+GNCcK8sNKbtrD2ooOxm0R32hMIXEzi327/tUq4XvKc=";
           npmBuildScript = "compile";
@@ -169,11 +210,18 @@
             pkgs.nodejs
             pkgs.vsce
           ];
+          doCheck = true;
+          checkPhase = ''
+            runHook preCheck
+            npm test
+            runHook postCheck
+          '';
           installPhase = ''
             runHook preInstall
             mkdir -p bin $out
-            cp ${nixls}/bin/nixls bin/nixls
-            vsce package --target ${vsceTarget} --allow-missing-repository -o $out/nixls-${vsceTarget}.vsix
+            cp ${nixls-release}/bin/nixls bin/nixls
+            vsce package ${releaseVersion} --no-update-package-json --no-git-tag-version \
+              --target ${vsceTarget} --allow-missing-repository -o $out/nixls-${vsceTarget}.vsix
             runHook postInstall
           '';
         };
@@ -184,7 +232,7 @@
         formatter = pkgs.nixfmt;
 
         packages = {
-          inherit nixls;
+          inherit nixls nixls-release;
           default = nixls;
         }
         // nixpkgs.lib.optionalAttrs (vsceTarget != null) { inherit vsix; };

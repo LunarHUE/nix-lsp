@@ -2,7 +2,8 @@
 # server and its platform VSIX with a single `nix build .#vsix` (buildGoModule
 # runs the full test suite in its check phase, so the build IS the gate).
 # Windows is the one exception — nix does not run there, so it keeps a plain
-# Go + npm job producing the same artifact shape. Runs on pushed v* tags AND
+# Go + npm job producing the same artifact shape. The tag must be the
+# releaseVersion in flake.nix, with or without a leading v. Runs on tags AND
 # on releases created in the GitHub UI (including prereleases — the UI flow
 # fires a `release` event, not a tag push); either way the artifacts attach
 # to the release, preserving its prerelease flag. A workflow_dispatch run
@@ -15,13 +16,18 @@ name: release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "[0-9]+.[0-9]+.[0-9]+*"]
   release:
     types: [published]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# A release made in the UI fires both a tag push and a release event. Run them
+# one after the other, so they never write to the same release at once.
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
 
 jobs:
   nix:
@@ -41,7 +47,7 @@ jobs:
           - os: macos-15
             target: darwin-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     # actions: write lets the cache step purge stale cache entries.
     permissions:
       actions: write
@@ -76,19 +82,30 @@ jobs:
           purge-last-accessed: P1DT12H
           purge-primary-key: never
 
+      - name: Check that the tag is the version in the flake
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          expected="$(nix eval --raw .#nixls.releaseVersion)"
+          [[ "${TAG#v}" == "$expected" ]] || { echo "tag '$TAG' does not match releaseVersion '$expected' in flake.nix"; exit 1; }
+
       - name: Build platform VSIX (tests run in the nix check phase)
         run: nix build .#vsix --print-build-logs
 
       - name: Stage artifacts
         run: |
           cp result/nixls-${{ matrix.target }}.vsix .
-          nix build .#nixls
+          nix build .#nixls-release
           # Assert the binary reports the exact version the flake evaluated to,
           # so a build that embeds the wrong ldflags version can never ship.
           expected="$(nix eval --raw .#nixls.version)"
           actual="$(./result/bin/nixls --version)"
           [[ "$actual" == *"$expected"* ]] || { echo "version mismatch: binary says '$actual', flake says '$expected'"; exit 1; }
           cp result/bin/nixls nixls-${{ matrix.target }}
+
+      - name: Run the staged binaries without Nix
+        run: scripts/smoke-release.sh nixls-${{ matrix.target }} nixls-${{ matrix.target }}.vsix
 
       - uses: actions/upload-artifact@v7
         with:
@@ -120,7 +137,10 @@ jobs:
         run: |
           npm ci
           npm run compile
-          npx @vscode/vsce package --target win32-x64 --allow-missing-repository -o nixls-win32-x64.vsix
+          # A tag names the version. Other runs keep the one in package.json.
+          version=()
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then version=("${GITHUB_REF_NAME#v}" --no-update-package-json --no-git-tag-version); fi
+          npx @vscode/vsce package "${version[@]}" --target win32-x64 --allow-missing-repository -o nixls-win32-x64.vsix
       - name: Stage artifacts
         shell: bash
         run: |
