@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
+	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 // These tests drive a whole Handler through the messages a client sends. They run
@@ -343,7 +344,11 @@ func TestChanges(t *testing.T) {
 				uri := mustURI(t, "/tmp/a.nix")
 				openDocument(t, h, uri, text)
 				changeText(t, h, uri, nil, tc.changes...)
-				if got := string(h.session.Snapshot().Open["/tmp/a.nix"].File.Content()); got != tc.want {
+				path, err := vfs.URIToPath(uri)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := string(h.session.Snapshot().Open[path].File.Content()); got != tc.want {
 					t.Errorf("text = %q, want %q", got, tc.want)
 				}
 			})
