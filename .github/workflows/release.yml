@@ -7,8 +7,8 @@
 # on releases created in the GitHub UI (including prereleases — the UI flow
 # fires a `release` event, not a tag push); either way the artifacts attach
 # to the release, preserving its prerelease flag. A workflow_dispatch run
-# builds artifacts only (no release to attach to). Marketplace publishing is
-# a manual `vsce publish` on the produced VSIXes (or add VSCE_PAT later).
+# builds artifacts only (no release to attach to). A release also goes to the VS
+# Code Marketplace; a workflow_dispatch run does so when `publish` is set.
 # Every job has a timeout so a hung nix installer/build can never require a
 # manual cancel. The Nix store is not cached: restoring one fails with
 # Determinate Nix 3.25 (nix-community/cache-nix-action#372).
@@ -20,6 +20,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the extension to the VS Code Marketplace
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -146,3 +151,23 @@ jobs:
           files: |
             *.vsix
             nixls-*
+
+  # The marketplace trusts this workflow file and environment, so there is no
+  # token. All four platforms must have built and passed their tests.
+  publish:
+    needs: [nix, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release' || inputs.publish
+    environment: marketplace
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # A release made in the UI runs this twice, so skip what is there already.
+      - run: npx --yes @vscode/vsce@4.1.1 publish --oidc --skip-duplicate --packagePath *.vsix
