@@ -1,0 +1,15 @@
+{
+  "baseline": {
+    "dangling-follows": 1,
+    "duplicate-binding": 10,
+    "missing-import": 184,
+    "missing-syntax": 1,
+    "option-type-mismatch": 51,
+    "stale-lock-entry": 15,
+    "syntax-error": 90,
+    "unknown-option": 948,
+    "unknown-package": 98,
+    "untracked-import": 1
+  },
+  "allow": []
+}
