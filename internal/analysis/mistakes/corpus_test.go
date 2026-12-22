@@ -1,6 +1,7 @@
 package mistakes
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -28,6 +29,9 @@ func TestCorpus(t *testing.T) {
 		t.Skip("NIXLS_CORPUS is not set")
 	}
 	f, err := os.Open(filepath.Join(dir, "data", "nixos-unstable-options.json.br"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the corpus has no options data")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

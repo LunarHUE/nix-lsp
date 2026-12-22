@@ -1,0 +1,27 @@
+# The repositories that .github/workflows/nightly.yml reads: owner, name, commit.
+# The commits are those of pins.json, so a finding can be repeated there.
+cachix devenv 16e9fae1ebbb34c5a8d5a80722a89ad012d45ce5
+catppuccin nix f487f55be3ef07adbd74b6bb26522a9c16b64b46
+hercules-ci flake-parts 63bf28d1422cb81de4e64a29cb4c7b92ca5d97fc
+input-output-hk haskell.nix 87fb9b837717c634c9686f50d0d910d4df144e39
+ipetkov crane d34be037e76a38deabf3b0e5605781e667f806f0
+Mic92 dotfiles 298f2365ab7291932736dc171d3ad2616df90a9a
+Mic92 sops-nix 031cadb3ecf121a36c6808fd920bc7475e4215e7
+nix-community disko 3e14a26897708a94c42a5ffdf1a5b5b20a46138f
+nix-community dream2nix dd8a3ebbbfcfafc139dba1323a6c443ec034c9f5
+nix-community haumea 252218e686de786f45311c323e105bd4340c2179
+nix-community home-manager 69436795f4d77a0db0af50be012a19f746a44517
+nix-community nixvim 7a670a66c735f4d27b61975625582d535ae85644
+nix-community poetry2nix ce2369db77f45688172384bbeb962bc6c2ea6f94
+nix-community stylix e58bc9045048a20e8e69198b698924c3eac045e5
+nix-darwin nix-darwin b5cf18e386c429d26c9e53d47b03da68cf2121a0
+NixOS nix 27b1d1aabc0d981b1e8c38bb3c15bca0176d511f
+NixOS nixfmt e246543f35c47898390522b86fc125670ae8dc55
+NixOS nixos-hardware a0cca0b566343d6e5c76ad8c1a1b1e768b72b5cb
+NixOS nixpkgs b28f29fe34b1e08ca41870798ecc432a0c1d1397
+NotAShelf nyx d407b4d6e5ab7f60350af61a3d73a62a5e9ac660
+numtide treefmt-nix a6b1779a5e91ce6f4533c1dba3317c5f2d71510a
+ryan4yin nix-config 43ff25c795ab756587ece6133704e50ce1377355
+ryantm agenix 60b6a60f2503f93d131b74c2f7f8600dc6ffbb28
+serokell deploy-rs 0dda8bf218e333833cb7490fab343f86c5e26237
+wimpysworld nix-config b46a0aa2051ccffebefe7965779e49f3607e0532

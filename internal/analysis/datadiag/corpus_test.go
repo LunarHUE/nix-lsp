@@ -1,6 +1,7 @@
 package datadiag
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -22,6 +23,9 @@ func TestCorpusPackages(t *testing.T) {
 		t.Skip("NIXLS_CORPUS is not set")
 	}
 	f, err := os.Open(filepath.Join(dir, "data", "nixos-unstable-packages.json.br"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the corpus has no packages data")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

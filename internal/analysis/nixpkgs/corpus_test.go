@@ -1,7 +1,9 @@
 package nixpkgs
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -30,6 +32,9 @@ func corpus(t *testing.T) (dir string, s *Source) {
 func dataset[T any](t *testing.T, dir, name string, parse func(io.Reader) (T, error)) T {
 	t.Helper()
 	f, err := os.Open(filepath.Join(dir, "data", name))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the corpus has no " + name)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

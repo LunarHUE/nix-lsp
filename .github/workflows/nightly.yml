@@ -1,0 +1,88 @@
+# Checks that take too long for a push: the corpus tests on real repositories,
+# many random sessions and broken files, and the cost of indexing nixpkgs.
+#
+# The repositories are untrusted. They are only read, never built or evaluated:
+# this job installs no Nix, has no secrets and can only read this repository.
+name: nightly
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      NIXLS_CORPUS: ${{ github.workspace }}/../corpus
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Fetch the repositories
+        env:
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_LFS_SKIP_SMUDGE: "1"
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          mkdir -p "$NIXLS_CORPUS/repos"
+          grep -v '^#' testdata/corpus/nightly.txt | while read -r owner name commit; do
+            [[ "$owner/$name" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9][A-Za-z0-9._-]*$ && "$commit" =~ ^[0-9a-f]{40}$ ]]
+            dir="$NIXLS_CORPUS/repos/${owner}__$name"
+            git init --quiet "$dir"
+            # No hooks and no links, which could lead out of the folder.
+            git -C "$dir" config core.hooksPath /dev/null
+            git -C "$dir" config core.symlinks false
+            for try in 1 2 3; do
+              git -C "$dir" fetch --quiet --depth 1 --no-tags --no-recurse-submodules \
+                "https://github.com/$owner/$name" "$commit" </dev/null && break
+              [ "$try" -lt 3 ]
+              sleep 10
+            done
+            git -C "$dir" -c advice.detachedHead=false checkout --quiet --no-recurse-submodules "$commit" </dev/null
+          done
+
+      - name: Run the checks
+        run: |
+          failed=0
+          printf '%s\n' '| check | result | time | |' '| --- | --- | --- | --- |' >> "$GITHUB_STEP_SUMMARY"
+          # part NAME COMMAND... runs one check, whatever the others did.
+          part() {
+            local name="$1" log="$RUNNER_TEMP/part.log" result=passed start=$SECONDS stop measured
+            shift
+            "$@" > "$log" 2>&1 || { result=FAILED; failed=1; }
+            # The log can quote the repositories, so nothing in it may be a command.
+            stop="$(openssl rand -hex 16)"
+            echo "::group::$name: $result"
+            echo "::stop-commands::$stop"
+            tail -c 200000 "$log"
+            echo
+            echo "::$stop::"
+            echo "::endgroup::"
+            measured="$(grep -oE 'indexed [0-9]+ files in [0-9]+ s, peak memory [0-9]+ MB' "$log" | head -1 || true)"
+            echo "| $name | $result | $((SECONDS - start)) s | $measured |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          # The corpus tests of internal/server need every repository of pins.json
+          # and the nixpkgs data, so they stay a check to run by hand.
+          part "corpus tests" go test -count=1 -timeout 40m ./internal/analysis/...
+          part "index nixpkgs" go test -count=1 -timeout 20m -v -run '^TestIndexNixpkgs$' ./internal/server
+          export NIXLS_SESSION_SEEDS=0-4999 NIXLS_MUTANTS=40
+          part "random sessions" go test -count=1 -timeout 30m -run '^TestRandomSessions$' ./internal/server
+          part "broken files" go test -count=1 -timeout 60m -run '^TestMutations$' ./internal/growth
+          exit "$failed"
