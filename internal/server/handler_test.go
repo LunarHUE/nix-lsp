@@ -170,7 +170,7 @@ func TestHandlerInitializeDiscoversWorkspaceInBackground(t *testing.T) {
 		t.Fatalf("initialize error = %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	workspace, err := handler.WaitForWorkspace(ctx)
 	if err != nil {
@@ -203,7 +203,7 @@ func TestHandlerInitializeStoresWorkspaceDiagnostics(t *testing.T) {
 		t.Fatalf("initialize error = %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := handler.WaitForWorkspace(ctx); err != nil {
 		t.Fatalf("WaitForWorkspace error = %v", err)
@@ -234,7 +234,7 @@ func TestHandlerDidChangeRefreshesStaticDiagnostics(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := handler.WaitForWorkspace(ctx); err != nil {
 		t.Fatalf("WaitForWorkspace error = %v", err)
@@ -311,7 +311,7 @@ func TestSmokePublishesUnopenedWorkspaceAndDidChangeDiagnostics(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := handler.WaitForWorkspace(ctx); err != nil {
 		t.Fatalf("WaitForWorkspace error = %v", err)

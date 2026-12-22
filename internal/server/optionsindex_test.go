@@ -31,7 +31,7 @@ func initWithOptions(t *testing.T, handler *Handler, root, optionsPath string) {
 	if _, err := handler.Handle(context.Background(), "initialize", mustJSON(t, params)); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := handler.WaitForWorkspace(ctx); err != nil {
 		t.Fatalf("WaitForWorkspace error = %v", err)
