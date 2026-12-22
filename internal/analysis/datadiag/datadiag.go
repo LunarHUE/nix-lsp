@@ -90,37 +90,6 @@ func publish(tree *syntax.Tree, findings []diag.Finding) []Diagnostic {
 	return out
 }
 
-// levenshtein returns the edit distance between a and b using a rolling row. It
-// is a local copy of the twin in internal/server/flakeactions.go (the follows
-// did-you-mean fix); this package cannot import server without an import cycle.
-func levenshtein(a, b string) int {
-	ar, br := []rune(a), []rune(b)
-	prev := make([]int, len(br)+1)
-	for j := range prev {
-		prev[j] = j
-	}
-	for i := 1; i <= len(ar); i++ {
-		curr := make([]int, len(br)+1)
-		curr[0] = i
-		for j := 1; j <= len(br); j++ {
-			cost := 1
-			if ar[i-1] == br[j-1] {
-				cost = 0
-			}
-			curr[j] = minInt(minInt(prev[j]+1, curr[j-1]+1), prev[j-1]+cost)
-		}
-		prev = curr
-	}
-	return prev[len(br)]
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // attrsetBindingSet returns the binding_set of value when value, after
 // unwrapping, is an attribute set (plain or rec), else a zero node.
 func attrsetBindingSet(value syntax.Node) syntax.Node {

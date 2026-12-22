@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/diag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/editdist"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -63,7 +64,12 @@ func isNixOSOption(segs []string, bindings []moduleBinding, index *options.Index
 		_, ok := index.Type(segs[:n])
 		shared = ok && otherOptions()[strings.Join(segs[:n], ".")]
 	}
-	return !shared || slices.ContainsFunc(bindings, func(b moduleBinding) bool {
+	return !shared || showsNixOS(bindings, index)
+}
+
+// showsNixOS reports whether the file defines something that only NixOS has.
+func showsNixOS(bindings []moduleBinding, index *options.Index) bool {
+	return slices.ContainsFunc(bindings, func(b moduleBinding) bool {
 		if strings.Join(b.segs, ".") == "system.stateVersion" {
 			return literal(b.value).Kind == options.String
 		}
@@ -80,7 +86,7 @@ func expectation(typ string, want options.Type, value options.Literal) (string, 
 	case value.Kind == options.String && kind == options.String && len(enum) > 0:
 		var fixes []string
 		for _, v := range enum {
-			if len(fixes) < maxSuggestions && levenshtein(value.Text, v) <= maxDistance {
+			if len(fixes) < maxSuggestions && editdist.Levenshtein(value.Text, v) <= maxDistance {
 				fixes = append(fixes, syntax.QuoteString(v))
 			}
 		}
