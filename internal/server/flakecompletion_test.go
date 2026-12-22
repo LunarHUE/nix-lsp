@@ -11,7 +11,7 @@ import (
 )
 
 func TestHandlerInitializeAdvertisesCompletionCapability(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	result, err := handler.Handle(context.Background(), "initialize", nil)
@@ -81,7 +81,7 @@ func detailByLabel(items []CompletionItem, label string) (string, bool) {
 }
 
 func TestHandlerCompletionFollowsTargetOffersOtherInputs(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	// The follows override sits on `home`, so home excludes itself; nixpkgs and
 	// extra remain, carrying their url details, sorted by label.
@@ -108,7 +108,7 @@ func TestHandlerCompletionFollowsTargetOffersOtherInputs(t *testing.T) {
 }
 
 func TestHandlerCompletionFollowsTargetOnOpeningQuoteReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := completionWorkspace(t, handler, flakeFixture)
 
@@ -122,7 +122,7 @@ func TestHandlerCompletionFollowsTargetOnOpeningQuoteReturnsNull(t *testing.T) {
 }
 
 func TestHandlerCompletionOutputsFormalsOffersMissingInputs(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	// formals {self, nixpkgs}; inputs nixpkgs+hm+extra. nixpkgs and self are
 	// present, so only hm and extra are offered.
@@ -143,7 +143,7 @@ func TestHandlerCompletionOutputsFormalsOffersMissingInputs(t *testing.T) {
 }
 
 func TestHandlerCompletionOutputsFormalsOffersSelfWhenAbsent(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	// formals {nixpkgs} with self absent; self is offered, nixpkgs is not.
 	src := "{\n" +
@@ -165,7 +165,7 @@ func TestHandlerCompletionOutputsFormalsOffersSelfWhenAbsent(t *testing.T) {
 }
 
 func TestHandlerCompletionInertPositionReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := completionWorkspace(t, handler, flakeFixture)
 
@@ -176,7 +176,7 @@ func TestHandlerCompletionInertPositionReturnsNull(t *testing.T) {
 }
 
 func TestHandlerCompletionNonRootFileReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -195,7 +195,7 @@ func TestHandlerCompletionNonRootFileReturnsNull(t *testing.T) {
 }
 
 func TestHandlerCompletionNoWorkspaceReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// No initialize: no workspace, so the root-flake gate declines.

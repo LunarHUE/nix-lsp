@@ -64,7 +64,7 @@ func TestUpdateHash(t *testing.T) {
 		t.Fatalf("edits = %+v", s.editor.edits)
 	}
 	change := s.editor.edits[0].Edit.DocumentChanges[0]
-	if change.TextDocument.URI != s.uri("a.nix") || change.TextDocument.Version != 4 {
+	if change.TextDocument.URI != s.uri("a.nix") || *change.TextDocument.Version != 4 {
 		t.Errorf("edit is for %+v", change.TextDocument)
 	}
 	if got := applyEdits(t, fetch, change.Edits); got != strings.Replace(fetch, oldHash, newHash, 1) {
@@ -165,7 +165,11 @@ func TestBuildHashNeedsTrustedBuilder(t *testing.T) {
 	s.open("a.nix", source, 1)
 	_, at := posOf(t, source, "sha256-", 0)
 	offer := func() []CodeAction {
-		return s.updateHashActions(context.Background(), s.uri("a.nix"), syntax.Range{Start: syntax.Position{Character: at}, End: syntax.Position{Character: at}})
+		doc, err := s.document(context.Background(), s.uri("a.nix"))
+		if err != nil || doc == nil {
+			t.Fatal("no document", err)
+		}
+		return s.updateHashActions(context.Background(), doc, syntax.Range{Start: syntax.Position{Character: at}, End: syntax.Position{Character: at}})
 	}
 	if got := offer(); len(got) != 0 {
 		t.Fatalf("offered without a builder: %q", actionTitles(got))

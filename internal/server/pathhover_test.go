@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,7 @@ import (
 // path literal as a plain binding value, outside any import/imports/callPackage
 // context, still follows to the target file's top.
 func TestHandlerDefinitionOnBareBindingPathJumps(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -41,7 +42,7 @@ func TestHandlerDefinitionOnBareBindingPathJumps(t *testing.T) {
 // TestHandlerDefinitionOnListPathOutsideImportsJumps checks a path in a list
 // that is NOT the `imports` binding still follows.
 func TestHandlerDefinitionOnListPathOutsideImportsJumps(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -66,7 +67,7 @@ func TestHandlerDefinitionOnListPathOutsideImportsJumps(t *testing.T) {
 // TestHandlerDefinitionOnDirectoryPathJumpsToDefault checks a path naming a
 // directory follows to that directory's default.nix.
 func TestHandlerDefinitionOnDirectoryPathJumpsToDefault(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -102,7 +103,7 @@ func TestHandlerDefinitionOnUnfollowablePathsReturnsNull(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := NewHandler()
+			handler := newTestHandler()
 			defer handler.Close()
 
 			root := t.TempDir()
@@ -124,7 +125,7 @@ func TestHandlerDefinitionOnUnfollowablePathsReturnsNull(t *testing.T) {
 }
 
 func TestHandlerPathHoverExists(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -153,7 +154,7 @@ func TestHandlerPathHoverExists(t *testing.T) {
 }
 
 func TestHandlerPathHoverMissing(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -174,7 +175,7 @@ func TestHandlerPathHoverMissing(t *testing.T) {
 }
 
 func TestHandlerPathHoverDirectoryImportLabeled(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -206,7 +207,7 @@ func TestHandlerPathHoverUntracked(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -221,5 +222,25 @@ func TestHandlerPathHoverUntracked(t *testing.T) {
 	}
 	if !strings.Contains(hover.Contents.Value, "not git-tracked") {
 		t.Errorf("hover missing untracked warning:\n%s", hover.Contents.Value)
+	}
+}
+
+// A target that cannot be checked, here a link to itself, may or may not exist.
+func TestPathHoverUnknownTarget(t *testing.T) {
+	handler := newTestHandler()
+	defer handler.Close()
+
+	root := t.TempDir()
+	if err := os.Symlink("loop.nix", filepath.Join(root, "loop.nix")); err != nil {
+		t.Skip(err)
+	}
+	src := "{ a = ./loop.nix; }"
+	uri := mustURI(t, filepath.Join(root, "default.nix"))
+	openDocument(t, handler, uri, src)
+
+	line, char := posOf(t, src, "./loop.nix", 0)
+	hover := requestHover(t, handler, uri, line, char+1)
+	if hover == nil || !strings.HasSuffix(hover.Contents.Value, "could not be checked") {
+		t.Fatalf("hover = %+v, want one that makes no claim", hover)
 	}
 }

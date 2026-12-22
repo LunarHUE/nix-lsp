@@ -1,19 +1,17 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
-	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
-	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 // workspaceSymbolCap bounds the number of symbols returned for one
@@ -34,10 +32,6 @@ const (
 	highlightKindWrite = 3
 )
 
-type documentSymbolParams struct {
-	TextDocument textDocumentIdentifier `json:"textDocument"`
-}
-
 type textDocumentPositionParams struct {
 	TextDocument textDocumentIdentifier `json:"textDocument"`
 	Position     protocolPosition       `json:"position"`
@@ -51,10 +45,6 @@ type referenceParams struct {
 
 type referenceContext struct {
 	IncludeDeclaration bool `json:"includeDeclaration"`
-}
-
-type foldingRangeParams struct {
-	TextDocument textDocumentIdentifier `json:"textDocument"`
 }
 
 type workspaceSymbolParams struct {
@@ -144,222 +134,183 @@ type DocumentHighlight struct {
 
 // documentSymbol answers textDocument/documentSymbol from the parse tree.
 func (h *Handler) documentSymbol(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded documentSymbolParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
-	}
-	fileID, ok := h.fileInputForURI(decoded.TextDocument.URI)
-	if !ok {
-		return nil, nil
-	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
+	decoded, err := decode[textDocumentParams]("documentSymbol", params)
 	if err != nil {
-		return nil, nil
+		return nil, err
 	}
-	return documentSymbols(tree), nil
+	symbols := []DocumentSymbol{}
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil {
+		return symbols, err
+	}
+	return append(symbols, documentSymbols(doc.tree)...), nil
 }
 
-// definition answers textDocument/definition using scope resolution.
+// definition answers textDocument/definition.
 func (h *Handler) definition(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded textDocumentPositionParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
+	decoded, err := decode[textDocumentPositionParams]("definition", params)
+	if err != nil {
+		return nil, err
 	}
-	fileID, ok := h.fileInputForURI(decoded.TextDocument.URI)
-	if !ok {
-		return nil, nil
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil {
+		return nil, err
 	}
-	pos := syntax.Position{Line: decoded.Position.Line, Character: decoded.Position.Character}
-	uri := decoded.TextDocument.URI
+	location, err := h.definitionIn(ctx, doc, syntax.Position(decoded.Position))
+	if err != nil || location == nil {
+		return nil, err
+	}
+	return location, nil
+}
 
+func (h *Handler) definitionIn(ctx context.Context, doc *document, pos syntax.Position) (*Location, error) {
 	// An `inherit (import ./x.nix) name;` attr resolves to its own binding under
 	// scope analysis, which would shadow the cross-file jump. Try the cross-file
 	// jump first, but only for the inherit-from case; bare `inherit name;` keeps
 	// its existing self-definition behavior.
-	if location := h.inheritSelectDefinition(ctx, fileID, uri, pos); location != nil {
-		return location, nil
+	if source, wanted, ok := inheritFromTargetAt(doc.tree, pos); ok {
+		target, ok, err := h.importWithin(ctx, doc, source.Range())
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			if location, err := crossFileAttr(ctx, doc.snap, target, wanted); location != nil || err != nil {
+				return location, err
+			}
+		}
 	}
 
-	// Flake-specific navigation (root flake.nix only): a follows target or an
-	// outputs formal jumps to the input declaration. It runs before scope
-	// resolution because an outputs formal is itself a scope binding that would
-	// otherwise resolve to its own name; every other position returns nil here
-	// and falls through to the normal chain.
-	if location := h.flakeDefinition(ctx, fileID, uri, pos); location != nil {
-		return location, nil
-	}
-
-	file, err := facts.Scopes(ctx, h.memo, fileID)
-	if err != nil || file == nil {
-		return nil, nil
-	}
-	if location := definitionAt(file, uri, pos); location != nil {
-		return location, nil
-	}
-	// Fall back to import-path resolution: gd on `import ./foo.nix`,
-	// `imports = [ ./x.nix ]`, or `callPackage ./x.nix` jumps to the target file.
-	edges, err := facts.ImportEdges(ctx, h.memo, fileID)
-	if err != nil {
-		return nil, nil
-	}
-	if location := importDefinitionAt(edges, pos); location != nil {
-		return location, nil
-	}
-	// General path-literal fallback: gd on any static path literal that resolves to
-	// an existing file (or a directory's default.nix) jumps to that file's top,
-	// regardless of syntactic context. The import/imports/callPackage edges above
-	// are a subset of these; this additionally covers a bare binding value, an
-	// arbitrary list element, and so on. It reuses importDefinitionAt so a missing
-	// or interpolated target still yields null.
-	if pathEdges, ok := h.pathEdges(ctx, uri); ok {
-		if location := importDefinitionAt(pathEdges, pos); location != nil {
+	// In the root flake.nix a follows target or an outputs formal jumps to the
+	// input declaration. It runs before scope resolution because an outputs formal
+	// is itself a scope binding that would otherwise resolve to its own name.
+	if doc.isRootFlake() {
+		model, err := doc.file.FlakeModel(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if location := flakeDefinitionAt(model, doc.uri, pos); location != nil {
 			return location, nil
 		}
 	}
-	// Finally, gd on the attribute part of a select expression (`lib.foo`)
-	// resolves through an import into the target file, or into a local attrset.
-	if location := h.selectDefinition(ctx, fileID, uri, pos); location != nil {
+
+	file, err := doc.file.Scopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if location := definitionAt(file, doc.uri, pos); location != nil {
 		return location, nil
 	}
-	return nil, nil
+	// A path literal jumps to the top of the file it leads to.
+	if target, ok := h.importAt(doc, pos); ok && target.Exists == imports.Present {
+		return &Location{URI: address(doc.snap, target.Path).URI}, nil
+	}
+	// Finally, the attribute part of a select expression (`lib.foo`) resolves
+	// through an import into the target file, or into a local attrset.
+	return h.selectDefinition(ctx, doc, file, pos)
 }
 
 // references answers textDocument/references using scope resolution.
 func (h *Handler) references(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded referenceParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
+	decoded, err := decode[referenceParams]("references", params)
+	if err != nil {
+		return nil, err
 	}
-	fileID, ok := h.fileInputForURI(decoded.TextDocument.URI)
-	if !ok {
-		return nil, nil
+	locations := []Location{}
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil {
+		return locations, err
 	}
-	file, err := facts.Scopes(ctx, h.memo, fileID)
-	if err != nil || file == nil {
-		return nil, nil
+	file, err := doc.file.Scopes(ctx)
+	if err != nil {
+		return nil, err
 	}
-	pos := syntax.Position{Line: decoded.Position.Line, Character: decoded.Position.Character}
-	locations := referencesAt(file, decoded.TextDocument.URI, pos, decoded.Context.IncludeDeclaration)
-	if locations == nil {
-		return nil, nil
-	}
-	return locations, nil
+	return append(locations, referencesAt(file, doc.uri, syntax.Position(decoded.Position), decoded.Context.IncludeDeclaration)...), nil
 }
 
 // foldingRange answers textDocument/foldingRange from the parse tree.
 func (h *Handler) foldingRange(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded foldingRangeParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
-	}
-	fileID, ok := h.fileInputForURI(decoded.TextDocument.URI)
-	if !ok {
-		return nil, nil
-	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
+	decoded, err := decode[textDocumentParams]("foldingRange", params)
 	if err != nil {
-		return nil, nil
+		return nil, err
 	}
-	return foldingRanges(tree), nil
+	ranges := []FoldingRange{}
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil {
+		return ranges, err
+	}
+	return append(ranges, foldingRanges(doc.tree)...), nil
 }
 
-// codeAction answers textDocument/codeAction with quick fixes, and with source
-// actions when the editor asks only for those. Like the other feature handlers it
-// returns nil, nil (LSP null) on any failure; a null result means "no actions".
+// codeAction answers textDocument/codeAction with the quick fixes for the
+// diagnostics that overlap the requested range. Each fix is offered only where
+// its diagnostic is, so the lightbulb never shows one that would not help. An
+// editor that asks only for source actions gets those.
 func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded codeActionParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
+	decoded, err := decode[codeActionParams]("codeAction", params)
+	if err != nil {
+		return nil, err
 	}
-	if !quickfixRequested(decoded.Context.Only) {
-		return h.sourceActions(ctx, decoded), nil
+	actions := []CodeAction{}
+	quickfix := quickfixRequested(decoded.Context.Only)
+	if !quickfix && !removeUnusedRequested(decoded.Context.Only) {
+		return actions, nil
 	}
-	fileID, ok := h.fileInputForURI(decoded.TextDocument.URI)
-	if !ok {
-		return nil, nil
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil {
+		return actions, err
 	}
+	if !quickfix {
+		found, err := sourceActions(ctx, doc)
+		return append(actions, found...), err
+	}
+	requested := syntax.Range{Start: syntax.Position(decoded.Range.Start), End: syntax.Position(decoded.Range.End)}
 
-	requested := syntax.Range{
-		Start: syntax.Position{Line: decoded.Range.Start.Line, Character: decoded.Range.Start.Character},
-		End:   syntax.Position{Line: decoded.Range.End.Line, Character: decoded.Range.End.Character},
+	refs, err := doc.file.Refs(ctx)
+	if err != nil {
+		return nil, err
 	}
-	var actions []CodeAction
-	// The untracked-import git-add fix needs the discovered workspace and resolved
-	// import edges; the dataset and flake fixes below do not, so a file opened
-	// outside a workspace still offers them.
-	if workspace, ok := h.Workspace(); ok {
-		if edges, err := facts.ImportEdges(ctx, h.memo, fileID); err == nil {
-			for _, edge := range edges {
-				// Guard Exists exactly as ImportDiagnostics does: a missing target is a
-				// separate (non-fixable) diagnostic, and ShouldWarnUntracked alone does
-				// not distinguish it. This keeps the fix strictly where the warning is.
-				if !edge.Exists || !static.ShouldWarnUntracked(workspace, edge) {
-					continue
-				}
-				if !rangesOverlap(edge.Range, requested) {
-					continue
-				}
-				actions = append(actions, h.gitAddCodeAction(ctx, fileID, workspace, edge))
-			}
+	refs = slices.DeleteFunc(slices.Clone(refs), func(ref imports.Ref) bool { return !rangesOverlap(ref.Range, requested) })
+	for _, target := range h.keeper.Resolve(doc.path, refs) {
+		if static.ShouldWarnUntracked(doc.state, target) {
+			actions = append(actions, gitAddCodeAction(doc, target))
 		}
 	}
-	// Root flake.nix edit-based quick fixes (remove/add input, follows did-you-mean)
-	// append to the same response; they gate on the root flake and their own
-	// diagnostics internally, so a non-flake file adds nothing here.
-	actions = append(actions, h.flakeCodeActions(ctx, fileID, decoded.TextDocument.URI, requested)...)
-	// Dataset did-you-mean fixes (unknown-option, unknown-package); they gate on the
-	// loaded indexes and their own recomputed diagnostics, so a file with neither
-	// index nor a flagged range adds nothing here.
-	actions = append(actions, h.datasetCodeActions(ctx, fileID, decoded.TextDocument.URI, requested)...)
-	actions = append(actions, h.fixActions(ctx, decoded.TextDocument.URI, requested)...)
-	actions = append(actions, h.mistakeActions(ctx, fileID, decoded.TextDocument.URI, requested)...)
-	actions = append(actions, h.dedupeActions(ctx, decoded.TextDocument.URI, requested)...)
-	actions = append(actions, h.updateHashActions(ctx, decoded.TextDocument.URI, requested)...)
-	if len(actions) == 0 {
-		return nil, nil
+	if doc.isRootFlake() {
+		model, err := doc.file.FlakeModel(ctx)
+		if err != nil {
+			return nil, err
+		}
+		actions = append(actions, flakeCodeActions(ctx, doc, model, requested)...)
 	}
-	return actions, nil
+	actions = append(actions, h.datasetCodeActions(ctx, doc, requested)...)
+	if doc.isNix() {
+		names, err := doc.file.Scopes(ctx)
+		if err != nil {
+			return nil, err
+		}
+		actions = append(actions, h.fixActions(ctx, doc, names, requested)...)
+		actions = append(actions, h.mistakeActions(ctx, doc, names, requested)...)
+	}
+	actions = append(actions, h.dedupeActions(ctx, doc, requested)...)
+	actions = append(actions, h.updateHashActions(ctx, doc, requested)...)
+	return actions, ctx.Err()
 }
 
-// gitAddCodeAction builds the quick fix for one untracked import edge. The
-// command argument is the absolute normalized target path; the title shows the
-// workspace-relative path when it can be computed.
-func (h *Handler) gitAddCodeAction(ctx context.Context, fileID string, workspace project.Workspace, edge imports.Edge) CodeAction {
-	display := edge.TargetPath
-	if rel, err := filepath.Rel(workspace.Root, edge.TargetPath); err == nil {
+// gitAddCodeAction builds the quick fix for one untracked import. The command
+// argument is the absolute path; the title shows it relative to the workspace.
+func gitAddCodeAction(doc *document, target imports.Import) CodeAction {
+	display := target.Path
+	if rel, ok := doc.state.Rel(target.Path); ok {
 		display = rel
 	}
 	title := "Run git add " + display
-
-	action := CodeAction{
+	return CodeAction{
 		Title:       title,
 		Kind:        "quickfix",
 		IsPreferred: true,
-		Command: &Command{
-			Title:     title,
-			Command:   commandGitAdd,
-			Arguments: []any{edge.TargetPath},
-		},
+		Command:     &Command{Title: title, Command: commandGitAdd, Arguments: []any{target.Path}},
+		Diagnostics: toProtocolDiagnostics(static.ImportDiagnostics(doc.state, doc.tree, []imports.Import{target})),
 	}
-	// Attach the exact untracked-import diagnostic this fix resolves, so clients
-	// that pair actions with diagnostics light up the right squiggle. Omit the
-	// field entirely if diagnostics cannot be recomputed.
-	if diagnostics, err := facts.FileDiagnostics(ctx, h.memo, fileID); err == nil {
-		action.Diagnostics = untrackedDiagnosticsForEdge(diagnostics, edge)
-	}
-	return action
-}
-
-// untrackedDiagnosticsForEdge returns the protocol form of exactly the
-// untracked-import diagnostics anchored on edge's range.
-func untrackedDiagnosticsForEdge(diagnostics []syntax.Diagnostic, edge imports.Edge) []protocolDiagnostic {
-	var matched []syntax.Diagnostic
-	for _, diagnostic := range diagnostics {
-		if diagnostic.Code == static.CodeUntrackedImport && diagnostic.Range == edge.Range {
-			matched = append(matched, diagnostic)
-		}
-	}
-	return toProtocolDiagnostics(matched)
 }
 
 // quickfixRequested reports whether a code-action request accepts quick fixes.
@@ -385,65 +336,53 @@ func rangesOverlap(a, b syntax.Range) bool {
 	return !positionLess(b.End, a.Start) && !positionLess(a.End, b.Start)
 }
 
-// workspaceSymbol answers workspace/symbol by scanning every file in the current
-// workspace through the pinned VFS snapshot and emitting one symbol per
-// let/rec/attr binding. It is a synchronous request over many files, and it
-// analyzes every closed file again, because nothing of those is kept. The
-// handler mutex is held only to read workspace state, never while evaluating
-// memo queries.
+// workspaceSymbol answers workspace/symbol with the let, rec and attr bindings
+// of every workspace file, in path order, up to a cap. It keeps nothing of the
+// files it reads, and skips parsing those whose text cannot match.
 func (h *Handler) workspaceSymbol(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded workspaceSymbolParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
+	decoded, err := decode[workspaceSymbolParams]("workspace/symbol", params)
+	if err != nil {
+		return nil, err
 	}
-
-	h.mu.RLock()
-	workspace := h.workspace
-	ok := h.workspaceOK
-	h.mu.RUnlock()
-	if !ok {
-		return []SymbolInformation{}, nil
+	symbols := []SymbolInformation{}
+	snap := h.snapshot(ctx)
+	if snap.Disk == nil {
+		return symbols, nil
 	}
-
-	snapshot := h.vfs.Snapshot()
 	query := strings.ToLower(decoded.Query)
-
-	symbols := make([]SymbolInformation, 0)
-	for _, file := range workspace.Files {
-		read, err := snapshot.ReadFile(file.Path)
+	for _, path := range snap.Disk.Files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		file := snap.file(path)
+		if file == nil || !mayContain(file.Content(), query) {
+			continue
+		}
+		scopeFile, err := file.Scopes(ctx)
 		if err != nil {
-			continue
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			continue // one bad file must not hide the others
 		}
-		engine := h.memo
-		var fileID string
-		if read.Overlay {
-			fileID = facts.FileInputFor(engine, read.Path, read.Hash, read.Content)
-		} else {
-			engine, fileID = facts.ClosedFile(engine, read.Path, read.Hash, read.Content)
-		}
-		scopeFile, err := facts.Scopes(ctx, engine, fileID)
-		if err != nil || scopeFile == nil {
-			continue
-		}
-
-		symbols = append(symbols, fileWorkspaceSymbols(scopeFile, file.URI, query)...)
-		// Files are visited in sorted (URI) order and each file's symbols are
-		// range-sorted, so once we have a full page we can stop scanning.
+		symbols = append(symbols, fileWorkspaceSymbols(scopeFile, address(snap, path).URI, query)...)
 		if len(symbols) >= workspaceSymbolCap {
-			break
+			return symbols[:workspaceSymbolCap], nil
 		}
-	}
-
-	sort.SliceStable(symbols, func(i, j int) bool {
-		if symbols[i].Location.URI != symbols[j].Location.URI {
-			return symbols[i].Location.URI < symbols[j].Location.URI
-		}
-		return protocolRangeLess(symbols[i].Location.Range, symbols[j].Location.Range)
-	})
-	if len(symbols) > workspaceSymbolCap {
-		symbols = symbols[:workspaceSymbolCap]
 	}
 	return symbols, nil
+}
+
+// mayContain reports whether a file with content can have a binding that matches
+// lowerQuery. The parts of an attribute path can be apart in the text.
+func mayContain(content []byte, lowerQuery string) bool {
+	lower := bytes.ToLower(content)
+	for _, part := range strings.Split(lowerQuery, ".") {
+		if !bytes.Contains(lower, []byte(part)) {
+			return false
+		}
+	}
+	return true
 }
 
 // fileWorkspaceSymbols turns one file's scope bindings into workspace symbols,
@@ -512,36 +451,20 @@ func protocolRangeLess(a, b protocolRange) bool {
 // documentHighlight answers textDocument/documentHighlight using scope
 // resolution.
 func (h *Handler) documentHighlight(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded textDocumentPositionParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
-	}
-	fileID, ok := h.fileInputForURI(decoded.TextDocument.URI)
-	if !ok {
-		return nil, nil
-	}
-	file, err := facts.Scopes(ctx, h.memo, fileID)
-	if err != nil || file == nil {
-		return nil, nil
-	}
-	pos := syntax.Position{Line: decoded.Position.Line, Character: decoded.Position.Character}
-	return documentHighlightsAt(file, pos), nil
-}
-
-// fileInputForURI resolves uri to the current VFS content, registers the file
-// input on the memo engine, and returns the fileID. It returns ok=false when the
-// URI is malformed or the file cannot be read (unopened and absent from disk),
-// so callers can answer with a null result rather than an error.
-func (h *Handler) fileInputForURI(uri string) (string, bool) {
-	path, err := vfs.URIToPath(uri)
+	decoded, err := decode[textDocumentPositionParams]("documentHighlight", params)
 	if err != nil {
-		return "", false
+		return nil, err
 	}
-	file, err := h.vfs.Snapshot().ReadFile(path)
+	highlights := []DocumentHighlight{}
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil {
+		return highlights, err
+	}
+	file, err := doc.file.Scopes(ctx)
 	if err != nil {
-		return "", false
+		return nil, err
 	}
-	return facts.FileInputFor(h.memo, file.Path, file.Hash, file.Content), true
+	return append(highlights, documentHighlightsAt(file, syntax.Position(decoded.Position))...), nil
 }
 
 // definitionAt resolves the definition location for pos, or nil. A use jumps to
@@ -559,148 +482,65 @@ func definitionAt(file *scopes.File, uri string, pos syntax.Position) *Location 
 	return &Location{URI: uri, Range: toProtocolRange(binding.NameRange)}
 }
 
-// importDefinitionAt returns a location at the start of the file targeted by an
-// import edge whose range contains pos, or nil. Only edges with an existing,
-// resolved target participate; the returned range is the zero range (0:0-0:0),
-// which points at the top of the target file.
-func importDefinitionAt(edges []imports.Edge, pos syntax.Position) *Location {
-	for _, edge := range edges {
-		if !edge.Exists || edge.TargetPath == "" {
-			continue
-		}
-		if !rangeContainsPosition(edge.Range, pos) {
-			continue
-		}
-		uri, err := vfs.PathToURI(edge.TargetPath)
-		if err != nil {
-			return nil
-		}
-		return &Location{URI: uri}
-	}
-	return nil
-}
-
 // selectDefinition resolves gd on the attribute part of a select expression
 // (`lib.foo`, `pkgs.a.b`). It finds the innermost select whose attrpath contains
 // pos on a static identifier segment, takes the segments up to and including the
-// cursor as the wanted path, and resolves that path either across an import edge
-// into the target file or, when the base is a local binding whose value is an
-// attribute set literal, within the current file. Anything ambiguous or dynamic
-// yields nil so definition falls through to a null result.
-func (h *Handler) selectDefinition(ctx context.Context, fileID, uri string, pos syntax.Position) *Location {
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil
-	}
-	base, wanted, ok := selectTargetAt(tree, pos)
+// cursor as the wanted path, and resolves that path either across an import into
+// the target file or, when the base is a local binding whose value is an attribute
+// set literal, within the current file. Anything ambiguous or dynamic yields nil.
+func (h *Handler) selectDefinition(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position) (*Location, error) {
+	value, wanted, ok := selectTargetAt(doc.tree, pos)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	edges, err := facts.ImportEdges(ctx, h.memo, fileID)
-	if err != nil {
-		return nil
-	}
-
-	if base.Kind() == "variable_expression" {
+	local := value.Kind() == "variable_expression"
+	if local {
 		// The base is a name: it must resolve to a local let/rec binding whose
 		// value we can search. A `with`-provided or unresolved name, or a function
 		// parameter (whose value is unknowable), is not followed.
-		file, err := facts.Scopes(ctx, h.memo, fileID)
-		if err != nil || file == nil {
-			return nil
+		ref := file.ReferenceAt(value.Range().Start)
+		if ref == nil || ref.WithUncertain || ref.Target == nil ||
+			ref.Target.Kind != scopes.LetBinding && ref.Target.Kind != scopes.RecAttr {
+			return nil, nil
 		}
-		ref := file.ReferenceAt(base.Range().Start)
-		if ref == nil || ref.WithUncertain || ref.Target == nil {
-			return nil
-		}
-		switch ref.Target.Kind {
-		case scopes.LetBinding, scopes.RecAttr:
-		default:
-			return nil
-		}
-		value := ref.Target.Value
-		if value.IsZero() {
-			return nil
-		}
-		matched := edgesInRange(edges, value.Range())
-		switch len(matched) {
-		case 1:
-			return h.crossFileAttr(ctx, matched[0], wanted)
-		case 0:
-			if r, ok := scopes.ResolveInValue(value, wanted); ok {
-				return &Location{URI: uri, Range: toProtocolRange(r)}
-			}
-			return nil
-		default:
-			return nil
+		if value = ref.Target.Value; value.IsZero() {
+			return nil, nil
 		}
 	}
-
-	// An inline base such as `(import ./lib.nix)`: only a single import edge in
-	// its own range is followed; there is no local binding to search.
-	matched := edgesInRange(edges, base.Range())
-	if len(matched) == 1 {
-		return h.crossFileAttr(ctx, matched[0], wanted)
-	}
-	return nil
-}
-
-// inheritSelectDefinition resolves gd on an `inherit (import ./x.nix) name;`
-// attribute into the target file. It runs before scope-based definition so the
-// cross-file jump wins over the inherited name's self-definition. It fires only
-// when the inherit source range contains exactly one import edge.
-func (h *Handler) inheritSelectDefinition(ctx context.Context, fileID, uri string, pos syntax.Position) *Location {
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil
-	}
-	source, wanted, ok := inheritFromTargetAt(tree, pos)
-	if !ok {
-		return nil
-	}
-	edges, err := facts.ImportEdges(ctx, h.memo, fileID)
+	target, ok, err := h.importWithin(ctx, doc, value.Range())
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	matched := edgesInRange(edges, source.Range())
-	if len(matched) != 1 {
-		return nil
+	if ok {
+		return crossFileAttr(ctx, doc.snap, target, wanted)
 	}
-	return h.crossFileAttr(ctx, matched[0], wanted)
+	if local {
+		if r, ok := scopes.ResolveInValue(value, wanted); ok {
+			return &Location{URI: doc.uri, Range: toProtocolRange(r)}, nil
+		}
+	}
+	return nil, nil
 }
 
-// crossFileAttr loads the file targeted by edge and resolves wanted against its
-// top-level value, returning a location in that file or nil.
-func (h *Handler) crossFileAttr(ctx context.Context, edge imports.Edge, wanted []string) *Location {
-	if !edge.Exists || edge.TargetURI == "" {
-		return nil
+// crossFileAttr resolves wanted against the top-level value of the file that
+// target leads to, or returns nil.
+func crossFileAttr(ctx context.Context, snap *Snapshot, target imports.Import, wanted []string) (*Location, error) {
+	if target.Exists != imports.Present {
+		return nil, nil
 	}
-	tree, ok := h.parseTreeForPath(ctx, edge.TargetPath)
-	if !ok {
-		return nil
+	file := snap.file(target.Path)
+	if file == nil {
+		return nil, nil
+	}
+	tree, err := file.Tree(ctx)
+	if err != nil {
+		return nil, err
 	}
 	r, ok := scopes.ResolveAttrPath(tree, wanted)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	return &Location{URI: edge.TargetURI, Range: toProtocolRange(r)}
-}
-
-// parseTreeForPath reads a (possibly unopen) file through the pinned VFS
-// snapshot, registers it on the memo engine, and returns its parse tree. It
-// mirrors fileInputForURI / workspaceSymbol so non-open import targets analyze
-// through the same cached path.
-func (h *Handler) parseTreeForPath(ctx context.Context, path string) (*syntax.Tree, bool) {
-	read, err := h.vfs.Snapshot().ReadFile(path)
-	if err != nil {
-		return nil, false
-	}
-	fileID := facts.FileInputFor(h.memo, read.Path, read.Hash, read.Content)
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil, false
-	}
-	return tree, true
+	return &Location{URI: address(snap, target.Path).URI, Range: toProtocolRange(r)}, nil
 }
 
 // selectTargetAt finds the innermost select_expression whose attrpath contains
@@ -796,17 +636,6 @@ func unwrapParens(node syntax.Node) syntax.Node {
 		node = next
 	}
 	return node
-}
-
-// edgesInRange returns the import edges whose range lies within outer.
-func edgesInRange(edges []imports.Edge, outer syntax.Range) []imports.Edge {
-	var matched []imports.Edge
-	for _, edge := range edges {
-		if rangeInside(edge.Range, outer) {
-			matched = append(matched, edge)
-		}
-	}
-	return matched
 }
 
 // rangeInside reports whether inner lies entirely within outer.
@@ -985,7 +814,8 @@ func bindingSetSymbols(set syntax.Node, letScope bool) []DocumentSymbol {
 // symbols of an attribute-set value as children.
 func bindingSymbol(entry syntax.Node, letScope bool) (DocumentSymbol, bool) {
 	attrpath := entry.ChildByFieldName("attrpath")
-	if attrpath.IsZero() || len(attrpath.NamedChildren()) == 0 {
+	// Clients reject the whole outline if one symbol has a blank name.
+	if attrpath.IsZero() || strings.TrimSpace(attrpath.Text()) == "" {
 		return DocumentSymbol{}, false
 	}
 

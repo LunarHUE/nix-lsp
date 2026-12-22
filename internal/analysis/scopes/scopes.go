@@ -292,7 +292,7 @@ func (a *analyzer) walk(node syntax.Node, scope *Scope) {
 
 	switch node.Kind() {
 	case "variable_expression":
-		a.recordReference(node.Text(), node, scope, false)
+		a.recordReference(node.View(), node, scope, false)
 		return
 	case "let_expression":
 		a.walkBindingContainer(node, scope, ScopeLet)
@@ -441,12 +441,12 @@ func (a *analyzer) definePlainBinding(entry syntax.Node, defScope *Scope, kind B
 	}
 	name, static := syntax.StaticName(attrs[0])
 	if !static {
-		name = attrs[0].Text()
+		name = attrs[0].View()
 	}
 	a.define(&Binding{
 		Name:      name,
 		NameRange: attrs[0].Range(),
-		AttrPath:  attrpath.Text(),
+		AttrPath:  attrpath.View(),
 		Kind:      kind,
 		DefScope:  defScope,
 		Dynamic:   !static,
@@ -505,7 +505,7 @@ func (a *analyzer) walkBareInherit(entry syntax.Node, inheritScope *Scope) {
 
 // defineParam records a function parameter.
 func (a *analyzer) defineParam(scope *Scope, kind BindingKind, ident, value syntax.Node) {
-	name := ident.Text()
+	name := ident.View()
 	a.define(&Binding{
 		Name:      name,
 		NameRange: ident.Range(),

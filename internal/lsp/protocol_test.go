@@ -580,17 +580,6 @@ func TestWriteFailureStopsServer(t *testing.T) {
 	}
 }
 
-func TestSchedulerSurvivesPanic(t *testing.T) {
-	scheduler := NewScheduler(4)
-	scheduler.Start(context.Background(), 1)
-	defer scheduler.Stop()
-	result := <-scheduler.Submit(context.Background(), LaneInteractive, func(context.Context) error { panic("boom") })
-	if result.Err == nil {
-		t.Error("panicking task reported no error")
-	}
-	mustResult(t, scheduler.Submit(context.Background(), LaneInteractive, func(context.Context) error { return nil }))
-}
-
 func FuzzReadFrame(f *testing.F) {
 	for _, tc := range badBodies {
 		f.Add([]byte(rawFrame(tc.body)))

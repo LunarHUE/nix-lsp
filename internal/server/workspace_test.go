@@ -9,13 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 )
 
 func TestHandlerInitializeAdvertisesWorkspaceSymbolCapability(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	result, err := handler.Handle(context.Background(), "initialize", nil)
@@ -39,7 +38,7 @@ func TestHandlerInitializeAdvertisesWorkspaceSymbolCapability(t *testing.T) {
 }
 
 func TestHandlerWorkspaceSymbolEmptyQueryReturnsSortedSymbolsAcrossFiles(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -73,7 +72,7 @@ func TestHandlerWorkspaceSymbolEmptyQueryReturnsSortedSymbolsAcrossFiles(t *test
 }
 
 func TestHandlerWorkspaceSymbolCaseInsensitiveSubstringMatch(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -102,7 +101,7 @@ func TestHandlerWorkspaceSymbolCaseInsensitiveSubstringMatch(t *testing.T) {
 }
 
 func TestHandlerWorkspaceSymbolCapsResults(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -125,7 +124,7 @@ func TestHandlerWorkspaceSymbolCapsResults(t *testing.T) {
 }
 
 func TestHandlerWorkspaceSymbolExcludesParamInheritDynamic(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -161,7 +160,7 @@ func TestHandlerWorkspaceSymbolExcludesParamInheritDynamic(t *testing.T) {
 }
 
 func TestHandlerWorkspaceSymbolBeforeDiscoveryReturnsEmpty(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// No initialize: workspace is not yet discovered.
@@ -172,7 +171,7 @@ func TestHandlerWorkspaceSymbolBeforeDiscoveryReturnsEmpty(t *testing.T) {
 }
 
 func TestHandlerWatchedFilesChangedClearsDiagnosticOnFix(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -198,7 +197,7 @@ func TestHandlerWatchedFilesChangedClearsDiagnosticOnFix(t *testing.T) {
 }
 
 func TestHandlerWatchedFilesDeletedClearsDiagnostics(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -218,13 +217,10 @@ func TestHandlerWatchedFilesDeletedClearsDiagnostics(t *testing.T) {
 	sendWatchedFiles(t, handler, []map[string]any{{"uri": depURI, "type": 3}})
 
 	waitForPublish(t, notifier, depURI, 0)
-	if got := waitForDiagnostics(t, handler, depURI, 0); len(got) != 0 {
-		t.Fatalf("cached diagnostics = %+v, want none", got)
-	}
 }
 
 func TestHandlerWatchedFilesIgnoresOpenBuffer(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	source := filepath.Join(t.TempDir(), "source.nix")
@@ -237,24 +233,16 @@ func TestHandlerWatchedFilesIgnoresOpenBuffer(t *testing.T) {
 	}
 	writeFile(t, source, "{}")
 
-	// A watched-file change for the OPEN document must not clobber the buffer's
-	// diagnostics with the (valid) disk content. didChangeWatchedFiles handles an
-	// open-buffer-only change synchronously and should submit no refresh task at
-	// all (the overlay skip in the handler) — but the point of this test is to
-	// catch a regression where it DOES schedule one, so drain the coalescer
-	// before asserting: a wrongly scheduled recompute then lands its clobber
-	// where the assertion sees it, deterministically.
+	// A change on disk must not replace the diagnostics of the open buffer.
 	sendWatchedFiles(t, handler, []map[string]any{{"uri": sourceURI, "type": 2}})
-	waitForDiagIdle(t, handler, sourceURI)
-
-	got := handler.Diagnostics(sourceURI)
+	got := settled(t, handler, sourceURI)
 	if len(got) != 1 || got[0].Message != "missing import target ./missing.nix" {
 		t.Fatalf("diagnostics after watched change = %+v, want buffer's missing-import error", got)
 	}
 }
 
 func TestHandlerWatchedFilesCreatedPublishesDiagnostic(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -278,7 +266,7 @@ func TestHandlerWatchedFilesGitTrackRefreshClearsUntrackedWarning(t *testing.T) 
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 64)}
 	handler.SetNotifier(notifier)
@@ -318,7 +306,7 @@ func TestHandlerWatchedFilesGitTrackRefreshClearsUntrackedWarning(t *testing.T) 
 // the git-state input + .git/index watcher this required the quick fix or a
 // restart.
 func TestHandlerGitIndexWatchClearsUntrackedWarningWithoutEdit(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 64)}
 	handler.SetNotifier(notifier)
@@ -336,7 +324,7 @@ func TestHandlerGitIndexWatchClearsUntrackedWarningWithoutEdit(t *testing.T) {
 }
 
 func TestHandlerFlakeDiagnosticsAndLockRefresh(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 64)}
 	handler.SetNotifier(notifier)
@@ -402,11 +390,7 @@ func initWorkspace(t *testing.T, handler *Handler, root string) {
 	})); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := handler.WaitForWorkspace(ctx); err != nil {
-		t.Fatalf("WaitForWorkspace error = %v", err)
-	}
+	settle(t, handler)
 }
 
 func requestWorkspaceSymbols(t *testing.T, handler *Handler, query string) []SymbolInformation {

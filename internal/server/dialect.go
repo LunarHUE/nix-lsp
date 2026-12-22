@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -12,12 +11,10 @@ import (
 	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/dialect"
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
-	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
-	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
+	"github.com/wesleybaldwin/nix-lsp/internal/project"
 )
 
 // dialect.go decides which Nix the files are written for. The nixVersion setting
@@ -33,10 +30,14 @@ const (
 	settingsSection = "nixls"
 )
 
-// dialectState is everything the dialect is made from.
+// dialectState is everything the dialect is made from. The result is in the
+// Snapshot.
 type dialectState struct {
-	mu      sync.Mutex
-	current dialect.Dialect
+	// ctx ends the question to the installed nix, and stop ends ctx.
+	ctx  context.Context
+	stop context.CancelFunc
+
+	mu sync.Mutex
 	// setting is the last nixVersion received, and explicit what it parsed to.
 	setting       string
 	explicit      dialect.Dialect
@@ -48,9 +49,6 @@ type dialectState struct {
 	// detection is closed when the installed nix has answered. It is nil when
 	// nobody asked.
 	detection chan struct{}
-	// indexed is set once closed files are being diagnosed. Before that, a change
-	// has none to refresh.
-	indexed bool
 	// canPull is set when the editor answers workspace/configuration. pulls counts
 	// the questions, so that a late answer to an old one is dropped.
 	canPull bool
@@ -100,15 +98,17 @@ func (h *Handler) startDialect(params json.RawMessage) {
 	}
 	s.mu.Unlock()
 	if start {
-		go h.detectNix()
+		h.session.Go(func(context.Context) { h.detectNix() })
 	}
 	if client.DidChangeConfiguration.DynamicRegistration {
 		// VS Code sends changes of a section only to a server that asks for them,
 		// and answers this with the present settings.
-		go h.callClient("client/registerCapability", map[string]any{"registrations": []any{map[string]any{
-			"id": "nixls-configuration", "method": lsp.MethodWorkspaceDidChangeConfiguration,
-			"registerOptions": map[string]any{"section": settingsSection},
-		}}}, nil)
+		h.session.Go(func(ctx context.Context) {
+			h.callClient(ctx, "client/registerCapability", map[string]any{"registrations": []any{map[string]any{
+				"id": "nixls-configuration", "method": lsp.MethodWorkspaceDidChangeConfiguration,
+				"registerOptions": map[string]any{"section": settingsSection},
+			}}}, nil)
+		})
 	}
 	h.pullSettings()
 }
@@ -116,11 +116,11 @@ func (h *Handler) startDialect(params json.RawMessage) {
 // didChangeConfiguration takes the settings from the notification, or asks for
 // them when it carries none.
 func (h *Handler) didChangeConfiguration(params json.RawMessage) error {
-	var decoded struct {
+	decoded, err := decode[struct {
 		Settings json.RawMessage `json:"settings"`
-	}
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return fmt.Errorf("decode didChangeConfiguration params: %w", err)
+	}](lsp.MethodWorkspaceDidChangeConfiguration, params)
+	if err != nil {
+		return err
 	}
 	var sections map[string]json.RawMessage
 	if json.Unmarshal(decoded.Settings, &sections) != nil || len(sections) == 0 {
@@ -157,10 +157,10 @@ func (h *Handler) pullSettings() {
 	if !can {
 		return
 	}
-	go func() {
+	h.session.Go(func(ctx context.Context) {
 		var sections []json.RawMessage
 		params := map[string]any{"items": []any{map[string]any{"section": settingsSection}}}
-		if !h.callClient("workspace/configuration", params, &sections) || len(sections) == 0 {
+		if !h.callClient(ctx, "workspace/configuration", params, &sections) || len(sections) == 0 {
 			return
 		}
 		s.mu.Lock()
@@ -173,18 +173,18 @@ func (h *Handler) pullSettings() {
 		if version := readNixVersion(sections[0]); version != nil {
 			h.setNixVersion(*version)
 		}
-	}()
+	})
 }
 
 // callClient sends a request to the editor and reports whether it was answered.
-func (h *Handler) callClient(method string, params, result any) bool {
-	h.mu.RLock()
+func (h *Handler) callClient(ctx context.Context, method string, params, result any) bool {
+	h.mu.Lock()
 	caller := h.caller
-	h.mu.RUnlock()
+	h.mu.Unlock()
 	if caller == nil {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(h.bgCtx, clientTimeout)
+	ctx, cancel := context.WithTimeout(ctx, clientTimeout)
 	defer cancel()
 	return caller.Call(ctx, method, params, result) == nil
 }
@@ -192,14 +192,9 @@ func (h *Handler) callClient(method string, params, result any) bool {
 // notifyClient sends a window message in the background, because the connection
 // takes none before the reply to initialize.
 func (h *Handler) notifyClient(method string, kind int, message string) {
-	h.mu.RLock()
-	notifier := h.notifier
-	h.mu.RUnlock()
-	if notifier != nil {
-		go func() {
-			_ = notifier.Notify(h.bgCtx, method, map[string]any{"type": kind, "message": message})
-		}()
-	}
+	h.session.Go(func(ctx context.Context) {
+		h.notify(ctx, method, map[string]any{"type": kind, "message": message})
+	})
 }
 
 // setNixVersion applies a nixVersion setting. A bad one counts as "auto".
@@ -220,13 +215,10 @@ func (h *Handler) setNixVersion(setting string) {
 
 // detectNix asks the installed nix what it is, once.
 func (h *Handler) detectNix() {
-	detected, ok := askNix(h.bgCtx)
-	if ok {
+	defer close(h.dialect.detection)
+	if detected, ok := askNix(h.dialect.ctx); ok {
 		h.updateDialect(func(s *dialectState) { s.detected = detected })
 	}
-	h.dialect.mu.Lock()
-	close(h.dialect.detection)
-	h.dialect.mu.Unlock()
 }
 
 // askNix runs the nix on PATH from the root directory, so that nothing in the
@@ -275,8 +267,8 @@ func askNix(ctx context.Context) (dialect.Dialect, bool) {
 	return d.WithFeatures(strings.Fields(features), strings.Fields(deprecated)), true
 }
 
-// updateDialect changes the state, works out the dialect again, and re-diagnoses
-// every file when it is another one.
+// updateDialect changes the state, works out the dialect again, and gives it to
+// the session, which diagnoses every file again when it is another one.
 func (h *Handler) updateDialect(change func(*dialectState)) {
 	s := &h.dialect
 	s.mu.Lock()
@@ -292,114 +284,62 @@ func (h *Handler) updateDialect(change func(*dialectState)) {
 		}
 	}
 	next = next.AddFeatures(s.flakeFeatures)
-	if next == s.current {
+	// Only this function changes the dialect, so it stays current until Update.
+	current := h.session.Snapshot().Dialect
+	if next == current {
 		return
 	}
-	if next.Name() != s.current.Name() && next.Known() {
+	if next.Name() != current.Name() && next.Known() {
 		h.notifyClient("window/logMessage", 3, "nixls: checking files for "+next.Name()+", from "+source)
 	}
-	s.current = next
-	facts.SetDialect(h.memo, next)
-	h.refreshOpenDiagnostics()
-	if s.indexed {
-		go h.refreshClosedFiles(next)
-	}
-}
-
-// refreshClosedFiles diagnoses the workspace again for d. It stops when there is a
-// newer dialect, which has its own refresh.
-func (h *Handler) refreshClosedFiles(d dialect.Dialect) {
-	workspace, err := h.WaitForWorkspace(h.bgCtx)
-	if err != nil {
-		return
-	}
-	h.tasks.Submit(h.bgCtx, lsp.LaneBackground, func(ctx context.Context) error {
-		snapshot := h.vfs.Snapshot()
-		for _, file := range workspace.Files {
-			h.dialect.mu.Lock()
-			current := h.dialect.current
-			h.dialect.mu.Unlock()
-			if current != d || ctx.Err() != nil {
-				break
-			}
-			// Open files were refreshed at once.
-			if open, err := snapshot.HasOverlay(file.Path); err == nil && !open {
-				h.republishFileDiagnostics(ctx, file.URI, file.Path, false)
-			}
-		}
+	h.session.Update(func(snap *Snapshot) []string {
+		snap.Dialect = next
 		return nil
 	})
 }
 
-// settleDialect waits for the installed nix before the workspace is indexed, so
-// that closed files need no second pass.
-func (h *Handler) settleDialect(ctx context.Context) {
+// settleDialect brings the dialect up to date for the first state of the
+// workspace, so that its files need no second pass.
+func (h *Handler) settleDialect(state *project.State) {
+	snap := h.session.Snapshot()
+	if snap.Disk != nil {
+		return
+	}
 	h.dialect.mu.Lock()
 	detection := h.dialect.detection
 	h.dialect.mu.Unlock()
 	if detection != nil {
-		select {
-		case <-detection:
-		case <-ctx.Done():
-		}
+		<-detection // detectNix closes it, at the latest when ctx ends
 	}
-	h.refreshFlakeFeatures(ctx)
-	h.dialect.mu.Lock()
-	h.dialect.indexed = true
-	h.dialect.mu.Unlock()
+	if state.Root != "" {
+		first := *snap
+		first.Disk = state
+		h.refreshFlakeFeatures(h.dialect.ctx, &first, filepath.Join(state.Root, "flake.nix"))
+	}
 }
 
-// refreshFlakeFeatures reads nixConfig from the root flake.nix. A file that does
+// refreshFlakeFeatures reads nixConfig if path is the root flake.nix. Whoever
+// computes that file calls it, so it follows every change of it. A file that does
 // not parse, as while someone types in it, changes nothing.
-func (h *Handler) refreshFlakeFeatures(ctx context.Context) {
-	h.mu.RLock()
-	root := h.workspace.Root
-	h.mu.RUnlock()
-	if root == "" {
+func (h *Handler) refreshFlakeFeatures(ctx context.Context, snap *Snapshot, path string) {
+	if snap.Disk == nil {
+		return
+	}
+	if rel, ok := snap.Disk.Rel(path); !ok || rel != "flake.nix" {
 		return
 	}
 	var features []string
-	uri, err := vfs.PathToURI(filepath.Join(root, "flake.nix"))
-	if err != nil {
-		return
-	}
-	if fileID, ok := h.optionFileInputForURI(uri); ok {
-		tree, err := facts.ParseTree(ctx, h.memo, fileID)
-		if err != nil || tree == nil || tree.Root().HasError() {
+	if file := snap.file(path); file != nil {
+		tree, err := file.Tree(ctx)
+		if err != nil || tree.Root().HasError() {
 			return
 		}
 		// A name that is no feature yet is one being typed.
 		features = slices.DeleteFunc(flake.Features(tree), func(name string) bool { return !dialect.IsFeature(name) })
 	}
-	h.updateDialect(func(s *dialectState) { s.flakeFeatures = features })
-}
-
-// isRootFlake reports whether path is the flake.nix of the workspace.
-func (h *Handler) isRootFlake(path string) bool {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.workspace.Root != "" && path == filepath.Join(h.workspace.Root, "flake.nix")
-}
-
-// builtinHover describes the builtin at pos.
-func (h *Handler) builtinHover(ctx context.Context, uri string, pos syntax.Position) *Hover {
-	fileID, ok := h.optionFileInputForURI(uri)
-	if !ok {
-		return nil
+	if ctx.Err() == nil {
+		h.updateDialect(func(s *dialectState) { s.flakeFeatures = features })
 	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil
-	}
-	file, err := facts.Scopes(ctx, h.memo, fileID)
-	if err != nil || file == nil {
-		return nil
-	}
-	use, ok := file.BuiltinAt(tree, pos)
-	if !ok {
-		return nil
-	}
-	return wrapValueHover(builtinMarkdown(file.Dialect, use.Builtin, use.Name), use.Range)
 }
 
 // builtinMarkdown renders how to call b under name, what it needs and its manual.
@@ -451,8 +391,6 @@ func (h *Handler) resolveBuiltinDoc(item *CompletionItem) {
 	if !ok {
 		return
 	}
-	h.dialect.mu.Lock()
-	d := h.dialect.current
-	h.dialect.mu.Unlock()
+	d := h.session.Snapshot().Dialect
 	item.Documentation = &MarkupContent{Kind: "markdown", Value: builtinMarkdown(d, b, "builtins."+b.Name)}
 }

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/dialect"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
@@ -21,16 +22,17 @@ const (
 	// editDebounce is how long an edited document must be quiet before its
 	// diagnostics are computed.
 	editDebounce = 150 * time.Millisecond
-	// maxComputes bounds the computes running at once. Background work may use
-	// only maxBackground of them, so an edited document never waits for it.
-	maxComputes   = 3
-	maxBackground = maxComputes - 1
+	// maxBackground bounds the computes that serve anything but an edited
+	// document. Those have one more slot to themselves, so they never wait for the
+	// rest. Most of these computes wait for the disk; the gate in gate.go bounds
+	// how many closed files are analyzed at a time.
+	maxBackground = 64
 )
 
 // Document is an open editor buffer. It is immutable; an edit makes a new one.
 type Document struct {
 	URI     string // as the client spells it
-	Version int
+	Version *int   // nil if the client sent none
 	File    *facts.File
 }
 
@@ -41,6 +43,7 @@ type Snapshot struct {
 	Disk     *project.State                     // nil until the first discovery
 	Options  *dataset.Snapshot[*options.Index]  // nil until loaded
 	Packages *dataset.Snapshot[*packages.Index] // nil until loaded
+	Dialect  dialect.Dialect                    // Update puts every File of Open in it
 }
 
 // Session owns the current Snapshot and the diagnostics published from it.
@@ -92,6 +95,7 @@ type workItem struct {
 	urgent    bool // the open document changed since its last completed compute
 	notBefore time.Time
 	cancel    context.CancelFunc // non-nil while a goroutine owns the path
+	packages  bool               // the last completed compute asked for the packages
 
 	// Only the owner touches these.
 	shownURI string // where the client may have diagnostics for the path, "" if nowhere
@@ -126,8 +130,9 @@ func (s *Session) Snapshot() *Snapshot {
 
 // Update changes the state. change edits next, a private copy of the current
 // snapshot, and must neither block nor keep next. Paths whose document changed
-// are found by comparison, and a new dataset affects every file. change returns
-// the other affected paths, which are the Affected and Removed a Keeper reports.
+// are found by comparison, new options and a new dialect affect every file, and
+// new packages the files that asked for them. change returns the other affected paths, which are
+// the Affected and Removed a Keeper reports.
 func (s *Session) Update(change func(next *Snapshot) []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -136,6 +141,11 @@ func (s *Session) Update(change func(next *Snapshot) []string) {
 	next.Open = make(map[string]*Document, len(prev.Open)+1)
 	maps.Copy(next.Open, prev.Open)
 	affected := change(&next)
+	for path, doc := range next.Open {
+		if file := doc.File.In(next.Dialect); file != doc.File {
+			next.Open[path] = &Document{URI: doc.URI, Version: doc.Version, File: file}
+		}
+	}
 	s.snap = &next
 
 	for path, doc := range next.Open {
@@ -158,7 +168,15 @@ func (s *Session) Update(change func(next *Snapshot) []string) {
 	for _, path := range affected {
 		s.mark(path)
 	}
-	if next.Options != prev.Options || next.Packages != prev.Packages {
+	if next.Packages != prev.Packages {
+		for path, item := range s.items {
+			// A running compute may be about to ask.
+			if item.packages || item.cancel != nil {
+				s.mark(path)
+			}
+		}
+	}
+	if next.Options != prev.Options || next.Dialect != prev.Dialect {
 		for path := range next.Open {
 			s.mark(path)
 		}
@@ -255,7 +273,7 @@ func (s *Session) dispatch() {
 	if s.ctx.Err() != nil {
 		return
 	}
-	for s.running < maxComputes {
+	for s.running <= maxBackground {
 		path, urgent, due := s.nextOpen()
 		if !due.IsZero() {
 			s.wakeAt(due)
@@ -322,7 +340,7 @@ func (s *Session) start(path string, urgent bool) {
 		s.background++
 	}
 	s.spawn(func() {
-		s.run(ctx, snap, path, item)
+		result, err := s.run(ctx, snap, path, item)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		cancel()
@@ -331,11 +349,18 @@ func (s *Session) start(path string, urgent bool) {
 		if !urgent {
 			s.background--
 		}
+		if err == nil && !item.dirty {
+			item.packages = result.UsesPackages
+		}
 		if !item.dirty {
 			item.urgent = false
 			s.forget(path, item)
 			if s.pending--; s.pending == 0 {
 				close(s.idle)
+				// A map never shrinks, and this one had an entry for every file.
+				kept := make(map[string]*workItem, len(s.items))
+				maps.Copy(kept, s.items)
+				s.items = kept
 			}
 		} else if !item.queued {
 			item.queued = true
@@ -345,15 +370,14 @@ func (s *Session) start(path string, urgent bool) {
 	})
 }
 
-// run computes and publishes path as its owner. It does not hold s.mu.
-func (s *Session) run(ctx context.Context, snap *Snapshot, path string, item *workItem) {
-	var result Result
-	var err error
+// run computes and publishes path as its owner, and returns what compute did. It
+// does not hold s.mu.
+func (s *Session) run(ctx context.Context, snap *Snapshot, path string, item *workItem) (result Result, err error) {
 	if panicked := guard(func() { result, err = s.compute(ctx, snap, path) }); panicked != nil {
 		err = panicked
 	}
 	if err != nil && ctx.Err() != nil && errors.Is(err, context.Canceled) {
-		return
+		return result, err
 	}
 	if err == nil {
 		item.failed = false
@@ -367,11 +391,12 @@ func (s *Session) run(ctx context.Context, snap *Snapshot, path string, item *wo
 		result = address(snap, path)
 	}
 	if ctx.Err() != nil {
-		return
+		return result, err
 	}
 	if err := guard(func() { s.show(result, item) }); err != nil {
 		log.Printf("nixls: publish diagnostics for %s: %v", path, err)
 	}
+	return result, err
 }
 
 // show makes result the only diagnostics the client has for its path.
@@ -396,7 +421,7 @@ func (s *Session) show(result Result, item *workItem) {
 
 // forget drops an idle entry that holds nothing worth remembering.
 func (s *Session) forget(path string, item *workItem) {
-	if !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed {
+	if !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed && !item.packages {
 		delete(s.items, path)
 	}
 }

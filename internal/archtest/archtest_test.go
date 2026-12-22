@@ -20,9 +20,9 @@ var rules = []struct {
 	name   string
 	breaks func(from, to string) bool
 }{
-	{"lsp, memo, textpos and vfs import nothing internal", func(from, to string) bool {
+	{"lsp, textpos and vfs import nothing internal", func(from, to string) bool {
 		switch from {
-		case "internal/lsp", "internal/memo", "internal/textpos", "internal/vfs":
+		case "internal/lsp", "internal/textpos", "internal/vfs":
 			return true
 		}
 		return false

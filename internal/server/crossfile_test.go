@@ -110,7 +110,7 @@ func TestHandlerDefinitionThroughSelect(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := NewHandler()
+			handler := newTestHandler()
 			defer handler.Close()
 
 			root := t.TempDir()
@@ -145,7 +145,7 @@ func TestHandlerDefinitionThroughSelect(t *testing.T) {
 }
 
 func TestHandlerDefinitionThroughSelectSameFile(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	src := "let cfg = { port = 80; }; in cfg.port"
@@ -229,7 +229,7 @@ func TestHandlerDefinitionThroughSelectNulls(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := NewHandler()
+			handler := newTestHandler()
 			defer handler.Close()
 
 			root := t.TempDir()
@@ -256,7 +256,7 @@ func TestHandlerDefinitionThroughSelectNulls(t *testing.T) {
 }
 
 func TestHandlerDefinitionSelectNoRegression(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()

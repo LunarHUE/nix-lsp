@@ -15,6 +15,12 @@ const maxFileSize = 64 << 20
 // symlinks. It fails instead of blocking on a FIFO or a device, and refuses
 // files over 64 MiB.
 func ReadRegular(path string) ([]byte, error) {
+	return ReadRegularAfter(path, func(int64) error { return nil })
+}
+
+// ReadRegularAfter is ReadRegular, but calls ready with the size of the file
+// before it reads the content, and fails if ready does.
+func ReadRegularAfter(path string, ready func(size int64) error) ([]byte, error) {
 	// O_NONBLOCK keeps the open itself from waiting for a FIFO's writer.
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -27,6 +33,9 @@ func ReadRegular(path string) ([]byte, error) {
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("vfs: %s is not a regular file", path)
+	}
+	if err := ready(info.Size()); err != nil {
+		return nil, err
 	}
 	// One allocation holds the file. ReadFrom wants MinRead spare bytes to see its
 	// end, and the size is only a hint because the file can still grow.

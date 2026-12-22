@@ -4,14 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
-	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 // Hover is the LSP textDocument/hover result: rendered markdown plus the range
@@ -27,111 +24,51 @@ type MarkupContent struct {
 	Value string `json:"value"`
 }
 
-// hover answers textDocument/hover. It serves flake-input hovers for the
-// workspace root flake.nix and NixOS option-documentation hovers for any .nix
-// file; every other position returns null.
+// hover answers textDocument/hover. The first of these that applies wins: a flake
+// input, a path literal, a nixpkgs package, a NixOS option, and what a local name
+// is bound to. Every other position returns null.
 func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded textDocumentPositionParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
+	decoded, err := decode[textDocumentPositionParams]("hover", params)
+	if err != nil {
+		return nil, err
 	}
-	pos := syntax.Position{Line: decoded.Position.Line, Character: decoded.Position.Character}
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil || !doc.isNix() {
+		return nil, err
+	}
+	pos := syntax.Position(decoded.Position)
 
-	// Flake-input hover fires only for the workspace root flake.nix; keep it first
-	// so input hovers there never regress. A miss falls through to option hover.
-	if fileID, ok := h.rootFlakeInputForURI(decoded.TextDocument.URI); ok {
-		if model, err := facts.FlakeModel(ctx, h.memo, fileID); err == nil && model != nil {
-			if lock, hasLock, err := facts.FlakeLock(ctx, h.memo); err == nil {
-				if hover := flakeHoverAt(model, lock, hasLock, pos); hover != nil {
-					return hover, nil
-				}
-			}
+	// Before the path hover, because a path used as an input url is both.
+	if doc.isRootFlake() {
+		model, err := doc.file.FlakeModel(ctx)
+		if err != nil {
+			return nil, err
+		}
+		lock, err := flake.ParseLock(doc.state.Lock)
+		if hover := flakeHoverAt(model, lock, err == nil, pos); hover != nil {
+			return hover, nil
 		}
 	}
-
-	// Path-literal hover reports where a static path expression resolves. A path
-	// literal never coincides with a package select, option path, or bound
-	// identifier, so its position among those hovers is behavior-neutral; it sits
-	// just after the root-flake input hover so the one genuine overlap (a path used
-	// as an input url on the root flake.nix) still resolves to the input hover.
-	if hover := h.pathHover(ctx, decoded.TextDocument.URI, pos); hover != nil {
+	file, err := doc.file.Scopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if hover := h.pathHover(doc, pos); hover != nil {
 		return hover, nil
 	}
-
-	// Package-version hover for a `pkgs.<attr>` select, then NixOS
-	// option-documentation hover. The two cannot both match a position: option
-	// paths never start at a `pkgs` select base.
-	if hover := h.packageHover(ctx, decoded.TextDocument.URI, pos); hover != nil {
+	if hover := h.packageHover(doc, file, pos); hover != nil {
 		return hover, nil
 	}
-	if hover := h.optionHover(ctx, decoded.TextDocument.URI, pos); hover != nil {
+	if hover := h.optionHover(doc, pos); hover != nil {
 		return hover, nil
 	}
-	if hover := h.builtinHover(ctx, decoded.TextDocument.URI, pos); hover != nil {
-		return hover, nil
+	if use, ok := file.BuiltinAt(doc.tree, pos); ok {
+		return wrapValueHover(builtinMarkdown(file.Dialect, use.Builtin, use.Name), use.Range), nil
 	}
-	// Binding-value hover is the final fallback: it shows what a locally bound
-	// identifier is bound to. It must run last so the flake, package, and option
-	// hovers above always win a shared position.
-	if hover := h.valueHover(ctx, decoded.TextDocument.URI, pos); hover != nil {
+	if hover := valueHoverAt(file, pos); hover != nil {
 		return hover, nil
 	}
 	return nil, nil
-}
-
-// flakeDefinition resolves gd on a follows target or an outputs formal in the
-// root flake.nix to the matching input's declaration, or nil.
-func (h *Handler) flakeDefinition(ctx context.Context, fileID, uri string, pos syntax.Position) *Location {
-	if !h.isRootFlakeURI(uri) {
-		return nil
-	}
-	model, err := facts.FlakeModel(ctx, h.memo, fileID)
-	if err != nil || model == nil {
-		return nil
-	}
-	return flakeDefinitionAt(model, uri, pos)
-}
-
-// rootFlakeInputForURI resolves uri, registers its file input on the memo
-// engine, and returns the fileID only when the file is the workspace root
-// flake.nix. It returns ok=false for any other file so flake features never fire
-// elsewhere.
-func (h *Handler) rootFlakeInputForURI(uri string) (string, bool) {
-	path, err := vfs.URIToPath(uri)
-	if err != nil {
-		return "", false
-	}
-	file, err := h.vfs.Snapshot().ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	if !h.isRootFlakePath(file.Path) {
-		return "", false
-	}
-	return facts.FileInputFor(h.memo, file.Path, file.Hash, file.Content), true
-}
-
-// isRootFlakeURI reports whether uri resolves to the workspace root flake.nix.
-func (h *Handler) isRootFlakeURI(uri string) bool {
-	path, err := vfs.URIToPath(uri)
-	if err != nil {
-		return false
-	}
-	file, err := h.vfs.Snapshot().ReadFile(path)
-	if err != nil {
-		return false
-	}
-	return h.isRootFlakePath(file.Path)
-}
-
-// isRootFlakePath reports whether the (normalized) path is the workspace root
-// flake.nix, mirroring the same check the diagnostics query applies.
-func (h *Handler) isRootFlakePath(path string) bool {
-	workspace, ok := h.Workspace()
-	if !ok || workspace.Root == "" {
-		return false
-	}
-	return path == filepath.Join(workspace.Root, "flake.nix")
 }
 
 // flakeHoverAt returns the hover for the input under pos, or nil. It matches an

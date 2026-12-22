@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/links"
+	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
@@ -21,35 +21,25 @@ type DocumentLink struct {
 // documentLink answers textDocument/documentLink with the paths that exist and
 // the URLs of a file.
 func (h *Handler) documentLink(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded struct {
-		TextDocument textDocumentIdentifier `json:"textDocument"`
-	}
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
-	}
-	uri := decoded.TextDocument.URI
-	fileID, ok := h.optionFileInputForURI(uri)
-	if !ok {
-		return nil, nil
-	}
-	path, err := vfs.URIToPath(uri)
+	decoded, err := decode[textDocumentParams](lsp.MethodTextDocumentDocumentLink, params)
 	if err != nil {
-		return nil, nil
-	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil, nil
+		return nil, err
 	}
 	result := []DocumentLink{}
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil || !doc.isNix() {
+		return result, err
+	}
 	targets := map[string]string{}
-	for _, link := range links.Links(tree) {
+	for _, link := range links.Links(doc.tree) {
 		target := link.URL
 		if link.Path != "" {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if target, ok = targets[link.Path]; !ok {
-				target = pathTarget(filepath.Dir(path), link.Path)
+			known, ok := targets[link.Path]
+			if target = known; !ok {
+				target = pathTarget(filepath.Dir(doc.path), link.Path)
 				targets[link.Path] = target
 			}
 		}

@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/edit"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -22,30 +21,12 @@ const maxFollowsDistance = 2
 
 // flakeCodeActions builds the edit-based quick fixes for the workspace root
 // flake.nix: remove an unused input, add it to the outputs formals, and
-// did-you-mean replacements for a dangling follows target. Each action is gated
-// on the exact diagnostic it fixes, so it appears only where that diagnostic is.
-// Any non-root file, missing model, or diagnostics error yields no actions.
-func (h *Handler) flakeCodeActions(ctx context.Context, fileID, uri string, requested syntax.Range) []CodeAction {
-	if !h.isRootFlakeURI(uri) {
-		return nil
-	}
-	model, err := facts.FlakeModel(ctx, h.memo, fileID)
-	if err != nil || model == nil {
-		return nil
-	}
-	diagnostics, err := facts.FileDiagnostics(ctx, h.memo, fileID)
-	if err != nil {
-		return nil
-	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil
-	}
-
-	var actions []CodeAction
-	actions = append(actions, unusedInputActions(ctx, model, diagnostics, tree, uri, requested)...)
-	actions = append(actions, danglingFollowsActions(ctx, model, diagnostics, tree, uri, requested)...)
-	return actions
+// did-you-mean replacements for a dangling follows target.
+func flakeCodeActions(ctx context.Context, doc *document, model *flake.File, requested syntax.Range) []CodeAction {
+	lock, err := flake.ParseLock(doc.state.Lock)
+	diagnostics := flake.Diagnostics(model, lock, err == nil)
+	actions := unusedInputActions(ctx, model, diagnostics, doc.tree, doc.uri, requested)
+	return append(actions, danglingFollowsActions(ctx, model, diagnostics, doc.tree, doc.uri, requested)...)
 }
 
 // unusedInputActions offers, for each unused-input diagnostic overlapping the
@@ -203,16 +184,9 @@ func levenshtein(a, b string) int {
 			if ar[i-1] == br[j-1] {
 				cost = 0
 			}
-			curr[j] = minInt(minInt(prev[j]+1, curr[j-1]+1), prev[j-1]+cost)
+			curr[j] = min(prev[j]+1, curr[j-1]+1, prev[j-1]+cost)
 		}
 		prev = curr
 	}
 	return prev[len(br)]
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

@@ -25,7 +25,7 @@ func valueHoverWorkspace(t *testing.T, handler *Handler, src string) string {
 }
 
 func TestHandlerValueHoverLetBinding(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	src := `let system = "x86_64-linux"; in { s = "prefix-${system}"; }`
@@ -57,7 +57,7 @@ func TestHandlerValueHoverLetBinding(t *testing.T) {
 }
 
 func TestHandlerValueHoverFunctionParameter(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	src := `{ pkgs, ... }: pkgs`
@@ -78,7 +78,7 @@ func TestHandlerValueHoverFunctionParameter(t *testing.T) {
 }
 
 func TestHandlerValueHoverFormalDefault(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	src := `{ x ? 42 }: x`
@@ -99,7 +99,7 @@ func TestHandlerValueHoverFormalDefault(t *testing.T) {
 }
 
 func TestHandlerValueHoverUndefinedReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	src := `{ s = nope; }`
@@ -112,7 +112,7 @@ func TestHandlerValueHoverUndefinedReturnsNull(t *testing.T) {
 }
 
 func TestHandlerHoverShadowedBuiltin(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	src := `let toString = 7; in { s = toString 1; }`
@@ -125,7 +125,7 @@ func TestHandlerHoverShadowedBuiltin(t *testing.T) {
 }
 
 func TestHandlerValueHoverMultiLineTruncates(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// A 12-element list, one element per line: the value spans 12 lines, so the
@@ -158,7 +158,7 @@ func TestHandlerValueHoverMultiLineTruncates(t *testing.T) {
 }
 
 func TestHandlerHoverOptionWinsOverValue(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -358,7 +358,7 @@ func TestRenderBindingHoverBashFenceTruncates(t *testing.T) {
 }
 
 func TestHandlerValueHoverShellHookBashFence(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// Mirrors the root flake's mkShell shape: shellHook bound to an indented

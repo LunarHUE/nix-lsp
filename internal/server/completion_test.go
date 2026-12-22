@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // initWithDatasets initializes handler with rootUri plus explicit options and
@@ -28,11 +27,7 @@ func initWithDatasets(t *testing.T, handler *Handler, root, optionsPath, package
 	if _, err := handler.Handle(context.Background(), "initialize", mustJSON(t, params)); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := handler.WaitForWorkspace(ctx); err != nil {
-		t.Fatalf("WaitForWorkspace error = %v", err)
-	}
+	settle(t, handler)
 }
 
 // completionModule writes src as a non-flake module file in a fresh workspace,
@@ -101,7 +96,7 @@ func listLabels(list *CompletionList) []string {
 }
 
 func TestHandlerCompletionOptionPathGroup(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ config, pkgs, ... }: { networking. }"
 	uri := completionModule(t, handler, src)
@@ -120,7 +115,7 @@ func TestHandlerCompletionOptionPathGroup(t *testing.T) {
 }
 
 func TestHandlerCompletionOptionPathPartialReplace(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ config, pkgs, ... }: { networking.fire }"
 	uri := completionModule(t, handler, src)
@@ -144,7 +139,7 @@ func TestHandlerCompletionOptionPathPartialReplace(t *testing.T) {
 }
 
 func TestHandlerCompletionOptionPathLeaf(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ config, pkgs, ... }: { networking.firewall.e }"
 	uri := completionModule(t, handler, src)
@@ -174,7 +169,7 @@ func TestHandlerCompletionOptionPathLeaf(t *testing.T) {
 }
 
 func TestHandlerCompletionOptionEmptyAttrsetBody(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	// Cursor inside the empty braces of a wildcard-instance submodule value: the
 	// enclosing binding path resolves through <name> and its options complete
@@ -205,7 +200,7 @@ func TestHandlerCompletionOptionEmptyAttrsetBody(t *testing.T) {
 }
 
 func TestHandlerCompletionOptionPathNilIndexReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	// Options disabled: an option-path context must degrade to null.
 	root := t.TempDir()
@@ -223,7 +218,7 @@ func TestHandlerCompletionOptionPathNilIndexReturnsNull(t *testing.T) {
 }
 
 func TestHandlerCompletionPkgAttr(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ pkgs, ... }: { x = pkgs.cl; }"
 	uri := completionModule(t, handler, src)
@@ -258,7 +253,7 @@ func TestHandlerCompletionPkgAttr(t *testing.T) {
 }
 
 func TestHandlerCompletionPkgAttrNestedLeaf(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ pkgs, ... }: [ pkgs.python312Packages. ]"
 	uri := completionModule(t, handler, src)
@@ -273,7 +268,7 @@ func TestHandlerCompletionPkgAttrNestedLeaf(t *testing.T) {
 }
 
 func TestHandlerCompletionPkgAttrSegmentDedupe(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ pkgs, ... }: { x = pkgs.p; }"
 	uri := completionModule(t, handler, src)
@@ -297,7 +292,7 @@ func TestHandlerCompletionPkgAttrSegmentDedupe(t *testing.T) {
 }
 
 func TestHandlerCompletionWithPkgsName(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ pkgs, ... }: with pkgs; [ ht ]"
 	uri := completionModule(t, handler, src)
@@ -312,7 +307,7 @@ func TestHandlerCompletionWithPkgsName(t *testing.T) {
 }
 
 func TestHandlerCompletionWithPkgsSingleCharReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ pkgs, ... }: with pkgs; [ h ]"
 	uri := completionModule(t, handler, src)
@@ -324,7 +319,7 @@ func TestHandlerCompletionWithPkgsSingleCharReturnsNull(t *testing.T) {
 }
 
 func TestHandlerCompletionWithPkgsWellknownMerge(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ pkgs, ... }: with pkgs; [ mkS ]"
 	uri := completionModule(t, handler, src)
@@ -349,7 +344,7 @@ func TestHandlerCompletionWithPkgsWellknownMerge(t *testing.T) {
 }
 
 func TestHandlerCompletionLocalName(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "let foobar = 1; in foo"
 	uri := completionModule(t, handler, src)
@@ -392,7 +387,7 @@ func requestResolve(t *testing.T, handler *Handler, item CompletionItem) Complet
 }
 
 func TestHandlerCompletionResolveOption(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ config, pkgs, ... }: { networking.firewall.e }"
 	uri := completionModule(t, handler, src)
@@ -413,7 +408,7 @@ func TestHandlerCompletionResolveOption(t *testing.T) {
 }
 
 func TestHandlerCompletionResolvePackageProvenance(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ pkgs, ... }: { x = pkgs.cl; }"
 	uri := completionModule(t, handler, src)
@@ -434,7 +429,7 @@ func TestHandlerCompletionResolvePackageProvenance(t *testing.T) {
 }
 
 func TestHandlerCompletionResolveWellknown(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "{ pkgs, ... }: with pkgs; [ mkS ]"
 	uri := completionModule(t, handler, src)
@@ -452,7 +447,7 @@ func TestHandlerCompletionResolveWellknown(t *testing.T) {
 }
 
 func TestHandlerCompletionResolveNoDataRoundTrips(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := "let foobar = 1; in foo"
 	uri := completionModule(t, handler, src)
@@ -471,7 +466,7 @@ func TestHandlerCompletionResolveNoDataRoundTrips(t *testing.T) {
 }
 
 func TestHandlerCompletionResolveUnknownAttrRoundTrips(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	// Datasets are loaded, but the attr names no known package.
 	src := "{ pkgs, ... }: { x = pkgs.cl; }"
@@ -488,7 +483,7 @@ func TestHandlerCompletionResolveUnknownAttrRoundTrips(t *testing.T) {
 }
 
 func TestHandlerCompletionResolveNilIndexRoundTrips(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	// No initialize: both indexes are nil. Resolve must degrade to round-trip.
 	item := CompletionItem{
@@ -502,7 +497,7 @@ func TestHandlerCompletionResolveNilIndexRoundTrips(t *testing.T) {
 }
 
 func TestHandlerCompletionValueStringEnum(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := `{ config, pkgs, ... }: { services.openssh.settings.PermitRootLogin = "pro"; }`
 	uri := completionModule(t, handler, src)
@@ -530,7 +525,7 @@ func TestHandlerCompletionValueStringEnum(t *testing.T) {
 }
 
 func TestHandlerCompletionValueStringUnclosed(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	// Mid-edit: the quote is open and there is no closing quote or semicolon.
 	src := `{ config, pkgs, ... }: { services.openssh.settings.PermitRootLogin = "pro`
@@ -542,7 +537,7 @@ func TestHandlerCompletionValueStringUnclosed(t *testing.T) {
 }
 
 func TestHandlerCompletionValueStringEmptyOffersAll(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := `{ config, pkgs, ... }: { services.openssh.settings.PermitRootLogin = ""; }`
 	uri := completionModule(t, handler, src)
@@ -557,7 +552,7 @@ func TestHandlerCompletionValueStringEmptyOffersAll(t *testing.T) {
 }
 
 func TestHandlerCompletionValueStringNonEnumNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	// system.stateVersion is a plain string, not an enum: no value completion.
 	src := `{ config, pkgs, ... }: { system.stateVersion = "24"; }`

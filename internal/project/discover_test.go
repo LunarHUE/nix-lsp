@@ -1,30 +1,27 @@
 package project
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/testkit/fifo"
 )
 
-func discoverForTest(t *testing.T, start string) Workspace {
+func discoverForTest(t *testing.T, start string) *State {
 	t.Helper()
-	workspace, err := Discover(start)
+	state, err := discover(context.Background(), start)
 	if err != nil {
-		t.Fatalf("Discover(%s) error = %v", start, err)
+		t.Fatalf("discover(%s) error = %v", start, err)
 	}
-	return workspace
+	return state
 }
 
-func tracked(workspace Workspace, path string) bool {
-	for _, file := range workspace.Files {
-		if file.Path == path {
-			return file.GitTracked
-		}
-	}
-	return false
+func tracked(state *State, path string) bool {
+	return newProber(state).status(path) == imports.Tracked
 }
 
 func TestSymlinkRootIndexes(t *testing.T) {
@@ -36,11 +33,11 @@ func TestSymlinkRootIndexes(t *testing.T) {
 	link := filepath.Join(base, "link")
 	symlink(t, "real", link)
 
-	workspace := discoverForTest(t, link)
-	if workspace.Root != link || len(workspace.Files) != 2 {
-		t.Fatalf("root = %s with %d files, want %s with 2", workspace.Root, len(workspace.Files), link)
+	state := discoverForTest(t, link)
+	if state.Root != link || len(state.Files) != 2 {
+		t.Fatalf("root = %s with %d files, want %s with 2", state.Root, len(state.Files), link)
 	}
-	if !tracked(workspace, filepath.Join(link, "lib.nix")) {
+	if !tracked(state, filepath.Join(link, "lib.nix")) {
 		t.Fatal("lib.nix under the opened spelling is not tracked")
 	}
 }
@@ -64,9 +61,9 @@ func TestNonASCIITracked(t *testing.T) {
 	tree(t, root, "módulos/lib.nix", "{}", "a\nb.nix", "{}")
 	runGit(t, root, "init", "-q")
 	runGit(t, root, "add", ".")
-	workspace := discoverForTest(t, root)
+	state := discoverForTest(t, root)
 	for _, name := range []string{"módulos/lib.nix", "a\nb.nix"} {
-		if !tracked(workspace, filepath.Join(root, name)) {
+		if !tracked(state, filepath.Join(root, name)) {
 			t.Errorf("%q is not tracked", name)
 		}
 	}
@@ -80,8 +77,8 @@ func TestCorruptIndexUnknown(t *testing.T) {
 	runGit(t, root, "init", "-q")
 	runGit(t, root, "add", ".")
 	writeFile(t, filepath.Join(root, ".git", "index"), "DIRC junk junk junk junk junk junk")
-	if discoverForTest(t, root).HasGit {
-		t.Fatal("HasGit = true with an unreadable index")
+	if discoverForTest(t, root).repo.tracked != nil {
+		t.Fatal("files are tracked with an unreadable index")
 	}
 }
 
@@ -122,7 +119,7 @@ func TestCrawlOnlyRegularFiles(t *testing.T) {
 	files := discoverForTest(t, root).Files
 	got := relativePaths(t, root, files)
 	if len(got) != 3 || got[0] != "a.nix" || got[1] != "d/default.nix" || got[2] != "link.nix" {
-		t.Fatalf("Discover() = %v, want a.nix d/default.nix link.nix", got)
+		t.Fatalf("discover() = %v, want a.nix d/default.nix link.nix", got)
 	}
 	_ = os.Remove(filepath.Join(root, "pipe.nix"))
 }

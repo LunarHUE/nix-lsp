@@ -54,10 +54,7 @@ rec {
 // path that lspcheck reports, without the list indexes. Do not add to it to make
 // a change pass. An entry that no longer happens fails the test, so the list can
 // only get shorter.
-var knownProblems = map[string]bool{
-	// A file with nothing to report gets null where the protocol wants a list.
-	"textDocument/publishDiagnostics diagnostics": true,
-}
+var knownProblems = map[string]bool{}
 
 var listIndex = regexp.MustCompile(`\[\d+\]`)
 

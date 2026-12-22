@@ -15,20 +15,20 @@ func TestFIFORejected(t *testing.T) {
 	fifo.Make(t, pipe)
 	done := make(chan error, 1)
 	go func() {
-		_, err := New().Snapshot().ReadFile(pipe)
+		_, err := ReadRegular(pipe)
 		done <- err
 	}()
 	select {
 	case err := <-done:
 		if err == nil {
-			t.Fatal("ReadFile(fifo) error = nil")
+			t.Fatal("ReadRegular(fifo) error = nil")
 		}
 	case <-time.After(5 * time.Second):
 		// Release the blocked reader so the failure does not leak it.
 		if w, err := os.OpenFile(pipe, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 			w.Close()
 		}
-		t.Fatal("ReadFile(fifo) blocked")
+		t.Fatal("ReadRegular(fifo) blocked")
 	}
 }
 
@@ -40,7 +40,7 @@ func TestHugeFileRejected(t *testing.T) {
 	if err := os.Truncate(path, 65<<20); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New().Snapshot().ReadFile(path); err == nil {
-		t.Fatal("ReadFile() of a 65 MiB file error = nil")
+	if _, err := ReadRegular(path); err == nil {
+		t.Fatal("ReadRegular() of a 65 MiB file error = nil")
 	}
 }

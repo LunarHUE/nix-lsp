@@ -66,11 +66,13 @@ func TestDocumentLinks(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 
-	for _, uri := range []string{mustURI(t, filepath.Join(root, "none.nix")), "untitled:a"} {
-		result, err := handler.Handle(context.Background(), "textDocument/documentLink",
+	ask := func(uri string) (any, error) {
+		return handler.Handle(context.Background(), "textDocument/documentLink",
 			mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": uri}}))
-		if err != nil || result != nil {
-			t.Errorf("%s: got %v and error %v, want nothing", uri, result, err)
-		}
 	}
+	if result, err := ask(mustURI(t, filepath.Join(root, "none.nix"))); err != nil || string(mustJSON(t, result)) != "[]" {
+		t.Errorf("a missing file: got %v and error %v, want an empty list", result, err)
+	}
+	_, err = ask("untitled:a")
+	assertInvalidParams(t, err)
 }

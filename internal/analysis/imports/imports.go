@@ -1,28 +1,11 @@
-// Package imports extracts and resolves simple Nix import edges from the CST.
+// Package imports finds the paths a Nix file imports and names what they can lead to.
 package imports
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
-	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
-
-// Edge is a resolved or unresolved import-like path reference.
-type Edge struct {
-	SourcePath string
-	Literal    string
-	Range      syntax.Range
-	TargetPath string
-	TargetURI  string
-	Exists     bool
-	GitTracked bool
-	// ViaDefault reports that the literal named an existing directory and the
-	// target was resolved to that directory's default.nix.
-	ViaDefault bool
-}
 
 // Ref is a static relative path literal as written in a source file.
 type Ref struct {
@@ -60,6 +43,9 @@ type Target struct {
 	// ViaDefault reports that the literal named a directory and Path is that
 	// directory's default.nix.
 	ViaDefault bool
+	// Generated reports that Path is Missing but a build makes it from the template
+	// next to it, as autoconf does from defs.nix.in.
+	Generated bool
 }
 
 // Import is a Ref with its Target.
@@ -123,57 +109,6 @@ func refFor(node syntax.Node) (Ref, bool) {
 		return Ref{}, false
 	}
 	return Ref{Literal: path.Text(), Range: path.Range()}, true
-}
-
-// Analyze resolves Refs(tree) relative to sourcePath.
-func Analyze(sourcePath string, tree *syntax.Tree, tracked map[string]bool) ([]Edge, error) {
-	return edges(sourcePath, Refs(tree), tracked)
-}
-
-// AnalyzeAllPaths resolves AllRefs(tree) relative to sourcePath.
-func AnalyzeAllPaths(sourcePath string, tree *syntax.Tree, tracked map[string]bool) ([]Edge, error) {
-	return edges(sourcePath, AllRefs(tree), tracked)
-}
-
-func edges(sourcePath string, refs []Ref, tracked map[string]bool) ([]Edge, error) {
-	source, err := vfs.NormalizePath(sourcePath)
-	if err != nil {
-		return nil, err
-	}
-	var edges []Edge
-	for _, ref := range refs {
-		edge := Edge{SourcePath: source, Literal: ref.Literal, Range: ref.Range}
-		target := filepath.Join(filepath.Dir(source), filepath.FromSlash(ref.Literal))
-		edge.TargetPath, edge.Exists, edge.ViaDefault = resolveImportTarget(target)
-		if edge.Exists {
-			if edge.TargetURI, err = vfs.PathToURI(edge.TargetPath); err != nil {
-				return nil, err
-			}
-			edge.GitTracked = tracked[edge.TargetPath]
-		}
-		edges = append(edges, edge)
-	}
-	return edges, nil
-}
-
-// resolveImportTarget resolves path to a concrete file: a regular file is
-// returned as-is; an existing directory resolves to its default.nix when one
-// exists (viaDefault=true) and otherwise to the directory itself. A missing
-// path is returned unchanged with exists=false.
-func resolveImportTarget(path string) (resolved string, exists, viaDefault bool) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return path, false, false
-	}
-	if !info.IsDir() {
-		return path, true, false
-	}
-
-	defaultPath := filepath.Join(path, "default.nix")
-	if info, err := os.Stat(defaultPath); err == nil && !info.IsDir() {
-		return defaultPath, true, true
-	}
-	return path, true, false
 }
 
 func unwrapParenthesized(node syntax.Node) syntax.Node {

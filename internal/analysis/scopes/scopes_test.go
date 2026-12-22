@@ -1,6 +1,9 @@
 package scopes
 
 import (
+	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -613,6 +616,38 @@ func TestFromInheritMarksBareInheritReferences(t *testing.T) {
 		}
 		if r.Name == "c" {
 			t.Fatalf("inherit-from target c produced a reference: %+v", r)
+		}
+	}
+}
+
+// TestSyntaxErrors: a broken file gives its checked errors with their paths, and
+// the plain tree is left as it was. A clean file gives none.
+func TestSyntaxErrors(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"{ x = 1; }", "[]"},
+		{"{ x = 1 }", "[missing ';' after binding [x]]"},
+		{"{ x = 1# c\n}", "[missing ';' after binding [x]]"},
+		{"{ a.b = { x = 1 y = 2; }; }", "[missing ';' before 'y' [a b x]]"},
+		{"{ x = if 1 = 1 then 2 else 3; }", "[ []]"},
+	} {
+		tree, err := syntax.Parse([]byte(tc.src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		repair, err := syntax.Repair(context.Background(), tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, e := range SyntaxErrors(repair) {
+			message := strings.TrimPrefix(strings.TrimPrefix(e.Message, "syntax error"), ": ")
+			got = append(got, fmt.Sprintf("%s %v", message, e.Path))
+		}
+		if fmt.Sprint(got) != tc.want {
+			t.Errorf("%q: got %v, want %v", tc.src, got, tc.want)
+		}
+		if string(tree.Content()) != tc.src {
+			t.Errorf("%q: the plain tree now holds %q", tc.src, tree.Content())
 		}
 	}
 }

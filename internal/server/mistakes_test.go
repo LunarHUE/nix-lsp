@@ -23,7 +23,7 @@ func TestMistakes(t *testing.T) {
 			mistakes.CodeMixedModule, "Move", "{ config, lib, ... }: { config.networking.firewall.enable = true; config = { }; }", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			handler := NewHandler()
+			handler := newTestHandler()
 			defer handler.Close()
 			dir := t.TempDir()
 			data := ""
@@ -60,7 +60,7 @@ func TestMistakes(t *testing.T) {
 
 func TestStateVersionHover(t *testing.T) {
 	for _, data := range []string{"", optionsFixturePath(t)} {
-		handler := NewHandler()
+		handler := newTestHandler()
 		defer handler.Close()
 		dir := t.TempDir()
 		initWithDatasets(t, handler, dir, data, "")

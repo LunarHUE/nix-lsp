@@ -85,7 +85,7 @@ func startDownloading(t *testing.T, fake *fakeChannels, lock string) (*Handler, 
 		writeFile(t, filepath.Join(root, "flake.nix"), "{ outputs = _: { }; }")
 		writeFile(t, filepath.Join(root, "flake.lock"), lock)
 	}
-	handler := NewHandler()
+	handler := newTestHandler()
 	t.Cleanup(handler.Close)
 	handler.openDatasets(fake.fetch, t.TempDir())
 	initWorkspace(t, handler, root)
@@ -175,7 +175,7 @@ func TestProjectWithoutLock(t *testing.T) {
 		synctest.Wait()
 		hoverValue(t, handler, uri, datasetModule, "htop")
 		for _, code := range []string{datadiag.CodeUnknownOption, datadiag.CodeUnknownPackage} {
-			if d, ok := diagnosticWithCode(handler.Diagnostics(uri), code); ok {
+			if d, ok := diagnosticWithCode(settled(t, handler, uri), code); ok {
 				t.Errorf("unexpected %s: %s", code, d.Message)
 			}
 		}
@@ -189,8 +189,8 @@ func TestUnknownNamesInLockedProject(t *testing.T) {
 		openDocument(t, handler, uri, datasetModule)
 		synctest.Wait()
 		for _, code := range []string{datadiag.CodeUnknownOption, datadiag.CodeUnknownPackage} {
-			if _, ok := diagnosticWithCode(handler.Diagnostics(uri), code); !ok {
-				t.Errorf("no %s in %+v", code, handler.Diagnostics(uri))
+			if _, ok := diagnosticWithCode(settled(t, handler, uri), code); !ok {
+				t.Errorf("no %s in %+v", code, settled(t, handler, uri))
 			}
 		}
 	})
@@ -230,7 +230,7 @@ func TestDatasetsLoadOnFirstUse(t *testing.T) {
 // TestInitializeWithoutRoot covers a client that opens a single file.
 func TestInitializeWithoutRoot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		handler := NewHandler()
+		handler := newTestHandler()
 		defer handler.Close()
 		handler.openDatasets(newFakeChannels(t).fetch, t.TempDir())
 		if _, err := handler.Handle(t.Context(), "initialize", mustJSON(t, map[string]any{})); err != nil {
@@ -246,7 +246,7 @@ func TestInitializeWithoutRoot(t *testing.T) {
 func TestNamedDatasetsNeverDownload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := newFakeChannels(t)
-		handler := NewHandler()
+		handler := newTestHandler()
 		defer handler.Close()
 		handler.openDatasets(fake.fetch, t.TempDir())
 		initWithDatasets(t, handler, t.TempDir(), optionsFixturePath(t), "off")
@@ -265,7 +265,7 @@ func TestNamedDatasetsNeverDownload(t *testing.T) {
 
 func TestCloseAbortsDatasetDownload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		handler := NewHandler()
+		handler := newTestHandler()
 		handler.openDatasets(func(ctx context.Context, _, _ string) (io.ReadCloser, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()

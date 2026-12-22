@@ -1,12 +1,10 @@
 package server
 
 import (
-	"context"
 	"slices"
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
@@ -22,34 +20,18 @@ const (
 	withPkgsMinPartial = 2
 )
 
-// contextCompletion serves the dataset- and scope-aware completions for any
-// workspace .nix file: NixOS option paths, nixpkgs attributes, bare with-pkgs
-// names, and lexically visible local names. It resolves the file the same way
-// hover does (via the shared ParseTree/Scopes queries over the vfs snapshot, so
-// it sees the same mid-edit buffer the client just changed), classifies the
-// cursor, and dispatches on the completion kind. It returns nil (LSP null) for a
-// file it cannot resolve, an unclassifiable position, or a missing dataset.
-func (h *Handler) contextCompletion(ctx context.Context, uri string, pos syntax.Position) *CompletionList {
-	fileID, ok := h.optionFileInputForURI(uri)
-	if !ok {
-		return nil
-	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil
-	}
-	file, err := facts.Scopes(ctx, h.memo, fileID)
-	if err != nil || file == nil {
-		return nil
-	}
-
-	cctx, ok := scopes.CompletionContextAt(file, tree, pos)
+// contextCompletion serves the dataset- and scope-aware completions for any .nix
+// file: NixOS option paths, nixpkgs attributes, bare with-pkgs names, and
+// lexically visible local names. It returns nil (LSP null) for an unclassifiable
+// position or a missing dataset.
+func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax.Position) *CompletionList {
+	cctx, ok := scopes.CompletionContextAt(file, doc.tree, pos)
 	if !ok {
 		return nil
 	}
 	switch cctx.Kind {
 	case scopes.OptionPath:
-		return h.optionPathCompletion(tree, pos, cctx)
+		return h.optionPathCompletion(doc.tree, pos, cctx)
 	case scopes.PkgAttr:
 		return dropTaken(h.pkgAttrCompletion(cctx), cctx)
 	case scopes.WithPkgsName:
@@ -61,7 +43,7 @@ func (h *Handler) contextCompletion(ctx context.Context, uri string, pos syntax.
 	case scopes.SetName:
 		return setNameCompletion(cctx)
 	case scopes.PathEntry:
-		return pathCompletion(uri, cctx)
+		return pathCompletion(doc.path, cctx)
 	case scopes.ValueString:
 		return h.valueStringCompletion(cctx)
 	case scopes.BuiltinAttr:

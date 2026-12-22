@@ -60,6 +60,13 @@ type CallerHandler interface {
 	SetCaller(Caller)
 }
 
+// ArrivalHandler is implemented by handlers that answer a request from the state
+// it arrived in. The read loop calls Arrive for each request, before it reads the
+// next message, and passes the returned context to Handle. It must not block.
+type ArrivalHandler interface {
+	Arrive(ctx context.Context) context.Context
+}
+
 type HandlerFunc func(ctx context.Context, method string, params json.RawMessage) (any, error)
 
 func (f HandlerFunc) Handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
@@ -320,6 +327,9 @@ func (s *Server) startRequest(ctx context.Context, msg *Message) {
 		return
 	}
 
+	if handler, ok := s.handler.(ArrivalHandler); ok {
+		ctx = handler.Arrive(ctx)
+	}
 	s.inflight.Add(1)
 	go func() {
 		defer s.inflight.Done()

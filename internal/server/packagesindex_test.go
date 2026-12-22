@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // packagesFixturePath returns the absolute path to the RAW-shape packages.json
@@ -31,15 +30,11 @@ func initWithPackages(t *testing.T, handler *Handler, root, packagesPath string)
 	if _, err := handler.Handle(context.Background(), "initialize", mustJSON(t, params)); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := handler.WaitForWorkspace(ctx); err != nil {
-		t.Fatalf("WaitForWorkspace error = %v", err)
-	}
+	settle(t, handler)
 }
 
 func TestPackagesLoadFromFixture(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithPackages(t, handler, t.TempDir(), packagesFixturePath(t))
@@ -59,7 +54,7 @@ func TestPackagesLoadFromFixture(t *testing.T) {
 const pkgFixture = "{ pkgs, ... }: { home.packages = [ pkgs.claude-code ]; }"
 
 func TestHandlerHoverPackageDoc(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -94,7 +89,7 @@ func TestHandlerHoverPackageDoc(t *testing.T) {
 }
 
 func TestHandlerHoverPackageOffReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -114,7 +109,7 @@ func TestHandlerHoverPackageOffReturnsNull(t *testing.T) {
 // attr absent from the dataset (runtimeShell is not a derivation, so it is never
 // in packages.json) still hovers, inside a string interpolation.
 func TestHandlerHoverWellknownFallback(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	const src = `{ pkgs, ... }: { x = "${pkgs.runtimeShell}"; }`
@@ -143,7 +138,7 @@ func TestHandlerHoverWellknownFallback(t *testing.T) {
 // `with pkgs;` name that misses the dataset lands in the curated table the same
 // way a select does.
 func TestHandlerHoverWellknownUnderWithPkgs(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	const src = "{ pkgs, ... }: { shell = with pkgs; mkShell {}; }"
@@ -169,7 +164,7 @@ func TestHandlerHoverWellknownUnderWithPkgs(t *testing.T) {
 const withPkgsFixture = "{ pkgs, ... }: { corePackages = with pkgs; [ nodejs_22 go ]; }"
 
 func TestHandlerHoverWithPkgsBareIdent(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -204,7 +199,7 @@ func TestHandlerHoverWithPkgsBareIdent(t *testing.T) {
 // bound by a local `let` under `with pkgs;` resolves to that binding, so package
 // hover declines and binding-value hover answers instead.
 func TestHandlerHoverWithPkgsShadowedFallsThrough(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	const src = "{ pkgs, ... }: let go = 42; in { corePackages = with pkgs; [ go ]; }"
@@ -234,7 +229,7 @@ func TestHandlerHoverWithPkgsShadowedFallsThrough(t *testing.T) {
 // enclosing `with pkgs;` and no local binding yields null: package hover declines
 // and binding-value hover cannot resolve it.
 func TestHandlerHoverBareIdentNoWithNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	const src = "{ pkgs, ... }: { corePackages = [ go ]; }"
@@ -252,7 +247,7 @@ func TestHandlerHoverBareIdentNoWithNull(t *testing.T) {
 }
 
 func TestHandlerHoverPackageNonPkgsSelectReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	const src = "{ x = lib.claude-code; }"

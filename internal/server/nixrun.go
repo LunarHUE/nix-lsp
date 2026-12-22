@@ -8,11 +8,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/dialect"
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/nixcmd"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -53,7 +51,7 @@ type nixState struct {
 	// lock is the hash of the flake.lock the lenses were last drawn from.
 	lock [sha256.Size]byte
 	// What the editor can do.
-	versionedEdits, applyEdit, refreshLenses, refreshHints bool
+	versionedEdits, applyEdit, refreshLenses, refreshHints, progress bool
 }
 
 // configureNix reads the client capabilities in the initialize parameters.
@@ -72,6 +70,7 @@ func (h *Handler) configureNix(params json.RawMessage) {
 					RefreshSupport bool `json:"refreshSupport"`
 				} `json:"inlayHint"`
 			} `json:"workspace"`
+			Window windowClientCapabilities `json:"window"`
 		} `json:"capabilities"`
 	}
 	_ = json.Unmarshal(params, &decoded)
@@ -81,6 +80,7 @@ func (h *Handler) configureNix(params json.RawMessage) {
 	h.nix.versionedEdits = client.WorkspaceEdit.DocumentChanges
 	h.nix.applyEdit = client.ApplyEdit
 	h.nix.refreshLenses = client.CodeLens.RefreshSupport
+	h.nix.progress = decoded.Capabilities.Window.WorkDoneProgress
 	h.nix.refreshHints = client.InlayHint.RefreshSupport
 }
 
@@ -94,10 +94,10 @@ func (h *Handler) lockRefreshed(content []byte) {
 	lenses, hints := h.nix.refreshLenses, h.nix.refreshHints
 	h.nix.mu.Unlock()
 	if changed && lenses {
-		go h.callClient(lsp.MethodWorkspaceCodeLensRefresh, nil, nil)
+		h.session.Go(func(ctx context.Context) { h.callClient(ctx, lsp.MethodWorkspaceCodeLensRefresh, nil, nil) })
 	}
 	if changed && hints {
-		go h.callClient(lsp.MethodWorkspaceInlayHintRefresh, nil, nil)
+		h.session.Go(func(ctx context.Context) { h.callClient(ctx, lsp.MethodWorkspaceInlayHintRefresh, nil, nil) })
 	}
 }
 
@@ -145,31 +145,27 @@ func (h *Handler) updateFlake(ctx context.Context, command string, argument json
 	if err := json.Unmarshal(argument, &decoded); err != nil {
 		return badArguments(command, "%v", err)
 	}
-	path, err := vfs.URIToPath(decoded.URI)
+	doc, err := h.document(ctx, decoded.URI)
 	if err != nil {
-		return badArguments(command, "%v", err)
+		return err
 	}
-	if !h.isRootFlakePath(path) {
-		return badArguments(command, "not the flake.nix of the workspace: %s", path)
+	if doc == nil || !doc.isRootFlake() {
+		return badArguments(command, "not the flake.nix of the workspace: %s", decoded.URI)
 	}
 	what, title := "all inputs", "Updating all inputs"
 	if command == commandUpdateInput {
-		if !h.canUpdate(ctx, decoded.URI, decoded.Name) {
+		if !canUpdate(ctx, doc, decoded.Name) {
 			return badArguments(command, "flake.nix has no input %q to update", decoded.Name)
 		}
 		what, title = decoded.Name, "Updating "+decoded.Name
 	}
 	// Nix reads the file on disk.
-	file, err := h.vfs.Snapshot().ReadFile(path)
-	if err != nil {
-		return badArguments(command, "%v", err)
-	}
-	if saved, err := vfs.ReadRegular(path); err != nil || !bytes.Equal(saved, file.Content) {
+	if saved, err := vfs.ReadRegular(doc.path); err != nil || !bytes.Equal(saved, doc.file.Content()) {
 		h.notifyClient("window/showMessage", messageWarning, "Save flake.nix first. Nix updates the inputs of the saved file.")
 		return nil
 	}
 
-	root := filepath.Dir(path)
+	root := filepath.Dir(doc.path)
 	h.runNix(ctx, title, func(ctx context.Context) (string, error) {
 		update, err := nixcmd.UpdateInputs(root)
 		if command == commandUpdateInput {
@@ -191,23 +187,20 @@ func (h *Handler) updateFlake(ctx context.Context, command string, argument json
 			return "flake.lock is already up to date for " + what + ".", nil
 		}
 		// The editor may not watch the file.
-		h.tasks.Submit(context.Background(), lsp.LaneBackground, func(ctx context.Context) error {
-			return h.refreshWatchedFiles(ctx, root, nil)
-		})
+		h.keeper.Touch(lockPath)
 		return "Updated " + what + " in flake.lock.", nil
 	})
 	return nil
 }
 
-// canUpdate reports whether name is an input of the flake at uri with a lock
-// entry of its own to update.
-func (h *Handler) canUpdate(ctx context.Context, uri, name string) bool {
-	fileID, ok := h.rootFlakeInputForURI(uri)
-	if !ok || !syntax.IsPlainAttr(name) {
+// canUpdate reports whether name is an input of the flake doc with a lock entry of
+// its own to update.
+func canUpdate(ctx context.Context, doc *document, name string) bool {
+	if !syntax.IsPlainAttr(name) {
 		return false
 	}
-	model, err := facts.FlakeModel(ctx, h.memo, fileID)
-	if err != nil || model == nil {
+	model, err := doc.file.FlakeModel(ctx)
+	if err != nil {
 		return false
 	}
 	for _, input := range model.Inputs {
@@ -247,11 +240,11 @@ type cancellableBegin struct {
 func (h *Handler) runNix(ctx context.Context, title string, run func(context.Context) (message string, err error)) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer context.AfterFunc(h.bgCtx, cancel)()
+	defer context.AfterFunc(h.session.ctx, cancel)()
 
-	token := fmt.Sprintf("nix-lsp/run/%d", atomic.AddUint64(&h.progressSeq, 1))
+	token := fmt.Sprintf("nix-lsp/run/%d", h.progressSeq.Add(1))
 	h.nix.mu.Lock()
-	busy := h.nix.cancel != nil
+	busy, progress := h.nix.cancel != nil, h.nix.progress
 	if !busy {
 		h.nix.cancel, h.nix.token = cancel, token
 	}
@@ -266,17 +259,15 @@ func (h *Handler) runNix(ctx context.Context, title string, run func(context.Con
 		h.nix.mu.Unlock()
 	}()
 
-	h.mu.RLock()
-	supported, notifier := h.progressSupported, h.notifier
-	h.mu.RUnlock()
-	var progress *indexingProgress
-	if supported && notifier != nil &&
-		h.callClient(lsp.MethodWindowWorkDoneProgressCreate, workDoneProgressCreateParams{Token: token}, nil) {
-		progress = &indexingProgress{notifier: notifier, token: token}
+	if progress && h.callClient(ctx, lsp.MethodWindowWorkDoneProgressCreate, workDoneProgressCreateParams{Token: token}, nil) {
+		// The end has to go out even if the user cancels ctx.
+		report := func(value any) {
+			h.notify(h.session.ctx, lsp.MethodProgress, progressParams{Token: token, Value: value})
+		}
+		report(cancellableBegin{workDoneProgressBegin{Kind: "begin", Title: title}, true})
+		defer report(workDoneProgressEnd{Kind: "end"})
 	}
-	progress.notify(cancellableBegin{workDoneProgressBegin{Kind: "begin", Title: title}, true})
 	message, err := run(ctx)
-	progress.end("")
 	switch {
 	case ctx.Err() != nil:
 		// The user knows, or the server is stopping.

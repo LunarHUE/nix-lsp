@@ -140,7 +140,7 @@ func startNix(t *testing.T, files map[string]string) *nixSession {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := s.WaitForWorkspace(ctx); err != nil {
+	if err := s.WaitIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
 	return s

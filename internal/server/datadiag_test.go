@@ -3,52 +3,12 @@ package server
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
-	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
-// waitForDiagnosticCode blocks until a diagnostic with the given code is present
-// for uri, returning it, or fails loudly after a deadline. It wakes on the
-// handler's publish broadcast instead of a fixed poll so it converges as fast as
-// the recompute lands (and stays reliable under -race).
-func waitForDiagnosticCode(t *testing.T, handler *Handler, uri, code string) syntax.Diagnostic {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		// State and broadcast channel under one lock hold, else a publish between
-		// the two reads is a missed wakeup (see waitForDiagnostics).
-		handler.mu.RLock()
-		diagnostics := cloneDiagnostics(handler.diagnostics[uri])
-		ch := handler.diagPublished
-		handler.mu.RUnlock()
-		for _, d := range diagnostics {
-			if d.Code == code {
-				return d
-			}
-		}
-		select {
-		case <-ch:
-		case <-deadline:
-			t.Fatalf("timed out waiting for diagnostic code %q on %s; have %+v", code, uri, handler.Diagnostics(uri))
-			return syntax.Diagnostic{}
-		}
-	}
-}
-
-// diagnosticWithCode returns the first diagnostic with code, or ok=false.
-func diagnosticWithCode(diags []syntax.Diagnostic, code string) (syntax.Diagnostic, bool) {
-	for _, d := range diags {
-		if d.Code == code {
-			return d, true
-		}
-	}
-	return syntax.Diagnostic{}, false
-}
-
 func TestDatasetNoOptionDiagnosticsWithoutIndex(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// No optionsPath: the dataset never loads, so a module with a typo gets no
@@ -60,18 +20,14 @@ func TestDatasetNoOptionDiagnosticsWithoutIndex(t *testing.T) {
   networking.firewal.enable = true;
 }
 `
-	before := publishedGen(handler, uri)
 	openDocument(t, handler, uri, src)
-	// Wait for the didOpen recompute to actually publish, then assert none carry
-	// the dataset code (proving absence, not just checking before any compute).
-	waitForDiagnosticsGen(t, handler, uri, before+1)
-	if _, ok := diagnosticWithCode(handler.Diagnostics(uri), datadiag.CodeUnknownOption); ok {
-		t.Fatalf("unexpected unknown-option diagnostic without a loaded index: %+v", handler.Diagnostics(uri))
+	if _, ok := diagnosticWithCode(settled(t, handler, uri), datadiag.CodeUnknownOption); ok {
+		t.Fatalf("unexpected unknown-option diagnostic without a loaded index: %+v", settled(t, handler, uri))
 	}
 }
 
 func TestDatasetOptionDiagnosticAndCodeAction(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithDatasets(t, handler, t.TempDir(), optionsFixturePath(t), "")
@@ -111,7 +67,7 @@ func TestDatasetOptionDiagnosticAndCodeAction(t *testing.T) {
 }
 
 func TestDatasetPackageDiagnosticAndCodeAction(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithDatasets(t, handler, t.TempDir(), "", packagesFixturePath(t))
@@ -134,7 +90,7 @@ func TestDatasetPackageDiagnosticAndCodeAction(t *testing.T) {
 }
 
 func TestDatasetBothDiagnosticsInOneFile(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithDatasets(t, handler, t.TempDir(), optionsFixturePath(t), packagesFixturePath(t))
@@ -152,7 +108,7 @@ func TestDatasetBothDiagnosticsInOneFile(t *testing.T) {
 }
 
 func TestDatasetOptionTypeMismatchPublished(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithDatasets(t, handler, t.TempDir(), optionsFixturePath(t), "")
@@ -169,7 +125,7 @@ func TestDatasetOptionTypeMismatchPublished(t *testing.T) {
 		t.Errorf("message = %q, want %q", d.Message, want)
 	}
 	// The flagged range must cover exactly the "yes" value expression.
-	got := applyEdits(t, src, []TextEdit{{Range: toProtocolRange(d.Range), NewText: "REPL"}})
+	got := applyEdits(t, src, []TextEdit{{Range: d.Range, NewText: "REPL"}})
 	want := `{ config, ... }:
 {
   networking.firewall.enable = REPL;
@@ -181,7 +137,7 @@ func TestDatasetOptionTypeMismatchPublished(t *testing.T) {
 }
 
 func TestDatasetUserRealModuleNoDiagnostics(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithDatasets(t, handler, t.TempDir(), optionsFixturePath(t), "")
@@ -203,17 +159,14 @@ func TestDatasetUserRealModuleNoDiagnostics(t *testing.T) {
   nix.settings.auto-optimise-store = true;
 }
 `
-	before := publishedGen(handler, uri)
 	openDocument(t, handler, uri, src)
-	// Wait for the didOpen recompute to publish, then assert nothing was flagged.
-	waitForDiagnosticsGen(t, handler, uri, before+1)
-	if diags := handler.Diagnostics(uri); len(diags) != 0 {
+	if diags := settled(t, handler, uri); len(diags) != 0 {
 		t.Fatalf("diagnostics = %+v, want none", diags)
 	}
 }
 
 func TestDatasetNoOptionDiagnosticsOnParseError(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithDatasets(t, handler, t.TempDir(), optionsFixturePath(t), "")
@@ -225,19 +178,17 @@ func TestDatasetNoOptionDiagnosticsOnParseError(t *testing.T) {
 	// the parse recovers — mirroring gopls suppressing type diagnostics in
 	// unparsable files.
 	src := "{ config, ... }:\n{\n  networking.firewal.enable = true;\n  x = {\n    y = 1\n  };\n}\n"
-	before := publishedGen(handler, uri)
 	openDocument(t, handler, uri, src)
-	waitForDiagnosticsGen(t, handler, uri, before+1)
-	if _, ok := diagnosticWithCode(handler.Diagnostics(uri), datadiag.CodeUnknownOption); ok {
-		t.Fatalf("unknown-option published on a broken buffer: %+v", handler.Diagnostics(uri))
+	if _, ok := diagnosticWithCode(settled(t, handler, uri), datadiag.CodeUnknownOption); ok {
+		t.Fatalf("unknown-option published on a broken buffer: %+v", settled(t, handler, uri))
 	}
-	if _, ok := diagnosticWithCode(handler.Diagnostics(uri), datadiag.CodeOptionTypeMismatch); ok {
-		t.Fatalf("option-type-mismatch published on a broken buffer: %+v", handler.Diagnostics(uri))
+	if _, ok := diagnosticWithCode(settled(t, handler, uri), datadiag.CodeOptionTypeMismatch); ok {
+		t.Fatalf("option-type-mismatch published on a broken buffer: %+v", settled(t, handler, uri))
 	}
 }
 
 func TestDatasetNoCodeActionOnParseError(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithDatasets(t, handler, t.TempDir(), optionsFixturePath(t), "")
@@ -245,9 +196,7 @@ func TestDatasetNoCodeActionOnParseError(t *testing.T) {
 	// Same broken-plus-unknown-option buffer as above: with dataset diagnostics
 	// suppressed, no quick-fix may be offered for the (unpublished) warning either.
 	src := "{ config, ... }:\n{\n  networking.firewal.enable = true;\n  x = {\n    y = 1\n  };\n}\n"
-	before := publishedGen(handler, uri)
 	openDocument(t, handler, uri, src)
-	waitForDiagnosticsGen(t, handler, uri, before+1)
 
 	// Request over the whole document, so the absence is not an overlap artifact.
 	actions := requestCodeActions(t, handler, uri, 0, 0, 10, 0, nil)
@@ -259,7 +208,7 @@ func TestDatasetNoCodeActionOnParseError(t *testing.T) {
 }
 
 func TestDatasetSyntaxErrorOptionGuidancePublished(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithDatasets(t, handler, t.TempDir(), optionsFixturePath(t), "")
@@ -281,7 +230,7 @@ func TestDatasetSyntaxErrorOptionGuidancePublished(t *testing.T) {
 }
 
 func TestDatasetSyntaxErrorNoIndexKeepsPlainMessage(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// No options index: the same buffer publishes the classified hint with no
@@ -298,7 +247,7 @@ func TestDatasetSyntaxErrorNoIndexKeepsPlainMessage(t *testing.T) {
 }
 
 func TestDatasetRefreshOnLoadRepublishes(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// Open the module BEFORE any index exists: no dataset diagnostics yet.
@@ -309,11 +258,8 @@ func TestDatasetRefreshOnLoadRepublishes(t *testing.T) {
   networking.firewal.enable = true;
 }
 `
-	before := publishedGen(handler, uri)
 	openDocument(t, handler, uri, src)
-	// Wait for the didOpen recompute to publish, then assert no dataset code yet.
-	waitForDiagnosticsGen(t, handler, uri, before+1)
-	if _, ok := diagnosticWithCode(handler.Diagnostics(uri), datadiag.CodeUnknownOption); ok {
+	if _, ok := diagnosticWithCode(settled(t, handler, uri), datadiag.CodeUnknownOption); ok {
 		t.Fatalf("unexpected unknown-option before the index loaded")
 	}
 
@@ -324,7 +270,7 @@ func TestDatasetRefreshOnLoadRepublishes(t *testing.T) {
 }
 
 func TestDatasetEnumMismatchDidYouMean(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithDatasets(t, handler, t.TempDir(), optionsFixturePath(t), "")

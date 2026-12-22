@@ -1,10 +1,8 @@
 package server
 
 import (
-	"context"
 	"strings"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -29,29 +27,10 @@ var scriptAttrNames = map[string]bool{
 	"shellHook": true,
 }
 
-// valueHover answers a binding-value hover for an identifier in expression
-// position in any workspace .nix file. Hovering a variable use (including inside
-// a `${...}` interpolation) shows what the name is bound to, when that can be
-// answered from the same file's lexical scope: the source text of the bound
-// expression, never an evaluated value. It resolves the identifier with the same
-// scope machinery go-to-definition uses; a name that does not resolve locally (a
-// builtin, or a `with`-provided or undefined name) yields nil. valueHover runs
-// last in the hover chain, so flake-input, package, and option hovers always win.
-func (h *Handler) valueHover(ctx context.Context, uri string, pos syntax.Position) *Hover {
-	fileID, ok := h.optionFileInputForURI(uri)
-	if !ok {
-		return nil
-	}
-	file, err := facts.Scopes(ctx, h.memo, fileID)
-	if err != nil || file == nil {
-		return nil
-	}
-	return valueHoverAt(file, pos)
-}
-
-// valueHoverAt renders the binding-value hover for the identifier under pos, or
-// nil. It shows what definition jumps to, so only a locally introduced name
-// renders. The hover range is always the hovered identifier's own range.
+// valueHoverAt renders the hover for the identifier under pos, or nil: the source
+// text of the expression it is bound to, never an evaluated value. It shows what
+// definition jumps to, so only a locally introduced name renders. The hover range
+// is always the hovered identifier's own range.
 func valueHoverAt(file *scopes.File, pos syntax.Position) *Hover {
 	symbol, ok := file.SymbolAt(pos)
 	if !ok {

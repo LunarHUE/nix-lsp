@@ -184,6 +184,55 @@ func TestServerCapabilitiesSerializeFeatureProviders(t *testing.T) {
 	}
 }
 
+// arrivalHandler counts notifications. A request waits for the second one, then
+// reports the count from when it arrived.
+type arrivalHandler struct {
+	LifecycleHandler
+	count int // the read loop's
+	more  chan struct{}
+	seen  chan any
+}
+
+type arrivalKey struct{}
+
+func (h *arrivalHandler) Arrive(ctx context.Context) context.Context {
+	return context.WithValue(ctx, arrivalKey{}, h.count)
+}
+
+func (h *arrivalHandler) Handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "count":
+		h.count++
+		if h.count == 2 {
+			close(h.more)
+		}
+		return nil, nil
+	case "ask":
+		<-h.more
+		h.seen <- ctx.Value(arrivalKey{})
+		return nil, nil
+	}
+	return h.LifecycleHandler.Handle(ctx, method, params)
+}
+
+func TestRequestsArriveInOrder(t *testing.T) {
+	input := strings.Join([]string{
+		rawFrame(initializeBody),
+		rawFrame(`{"jsonrpc":"2.0","method":"count"}`),
+		rawFrame(`{"jsonrpc":"2.0","id":1,"method":"ask"}`),
+		rawFrame(`{"jsonrpc":"2.0","method":"count"}`),
+		rawFrame(`{"jsonrpc":"2.0","id":2,"method":"shutdown"}`),
+		rawFrame(`{"jsonrpc":"2.0","method":"exit"}`),
+	}, "")
+	h := &arrivalHandler{more: make(chan struct{}), seen: make(chan any, 1)}
+	if err := NewServer(strings.NewReader(input), io.Discard, h).Run(context.Background()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if got := <-h.seen; got != 1 {
+		t.Fatalf("count at arrival = %v, want 1", got)
+	}
+}
+
 func readAllMessages(t *testing.T, r io.Reader) []*Message {
 	t.Helper()
 	reader := NewReader(r)

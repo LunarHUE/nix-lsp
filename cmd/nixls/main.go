@@ -31,7 +31,8 @@ func run() int {
 	}
 
 	// Most of what indexing allocates is garbage once a file is done. Collecting it
-	// at half the usual growth took the peak on nixpkgs from 491 MB to 334 MB.
+	// at half the usual growth took the peak on nixpkgs from 353 MB to 329 MB, the
+	// means of three runs each.
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(50)
 	}

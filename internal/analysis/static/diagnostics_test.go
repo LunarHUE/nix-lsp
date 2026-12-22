@@ -1,65 +1,14 @@
 package static
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	importedges "github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
-	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
-
-func TestFileDiagnosticsMissingImport(t *testing.T) {
-	root := t.TempDir()
-	source := writeFile(t, filepath.Join(root, "default.nix"), "import ./missing.nix")
-	workspace := project.Workspace{Root: normalize(t, root)}
-
-	diagnostics, err := FileDiagnostics(workspace, source, parse(t, "import ./missing.nix"))
-	if err != nil {
-		t.Fatalf("FileDiagnostics error = %v", err)
-	}
-	if len(diagnostics) != 1 {
-		t.Fatalf("diagnostics = %d, want 1", len(diagnostics))
-	}
-	if !strings.Contains(diagnostics[0].Message, "missing import target") {
-		t.Fatalf("message = %q", diagnostics[0].Message)
-	}
-	if diagnostics[0].Code != CodeMissingImport {
-		t.Fatalf("code = %q, want %q", diagnostics[0].Code, CodeMissingImport)
-	}
-}
-
-func TestFileDiagnosticsUntrackedFlakeImport(t *testing.T) {
-	root := t.TempDir()
-	source := writeFile(t, filepath.Join(root, "default.nix"), "import ./module.nix")
-	target := writeFile(t, filepath.Join(root, "module.nix"), "{}")
-	workspace := project.Workspace{
-		Root:     normalize(t, root),
-		HasFlake: true,
-		HasGit:   true,
-		Files: []project.File{
-			{Path: normalize(t, source), GitTracked: true},
-			{Path: normalize(t, target), GitTracked: false},
-		},
-	}
-
-	diagnostics, err := FileDiagnostics(workspace, source, parse(t, "import ./module.nix"))
-	if err != nil {
-		t.Fatalf("FileDiagnostics error = %v", err)
-	}
-	if len(diagnostics) != 1 {
-		t.Fatalf("diagnostics = %d, want 1", len(diagnostics))
-	}
-	if !strings.Contains(diagnostics[0].Message, "not git-tracked") {
-		t.Fatalf("message = %q", diagnostics[0].Message)
-	}
-	if diagnostics[0].Code != CodeUntrackedImport {
-		t.Fatalf("code = %q, want %q", diagnostics[0].Code, CodeUntrackedImport)
-	}
-}
 
 // TestBindingDiagnosticCodes asserts each binding diagnostic kind carries its
 // stable machine-readable code, so the code-action handler and clients can key
@@ -422,97 +371,36 @@ func TestSyntaxErrorHintsNoFalsePositive(t *testing.T) {
 	}
 }
 
-// TestShouldWarnUntracked covers the exported predicate the code-action handler
-// reuses to decide where the quick fix applies.
-func TestShouldWarnUntracked(t *testing.T) {
-	root := normalize(t, t.TempDir())
-	target := filepath.Join(root, "lib.nix")
-	base := project.Workspace{Root: root, HasFlake: true, HasGit: true}
-
-	untracked := importedges.Edge{TargetPath: target, Exists: true, GitTracked: false}
-	if !ShouldWarnUntracked(base, untracked) {
-		t.Fatal("ShouldWarnUntracked(untracked) = false, want true")
+func TestImportDiagnostics(t *testing.T) {
+	flake := &project.State{Root: "/w", HasFlake: true}
+	tree := parse(t, "import ./a.nix")
+	for _, tc := range []struct {
+		name   string
+		state  *project.State
+		target imports.Target
+		want   string
+	}{
+		{"missing", flake, imports.Target{Path: "/w/a.nix", Exists: imports.Missing, Git: imports.Untracked}, CodeMissingImport},
+		{"untracked", flake, imports.Target{Path: "/w/a.nix", Exists: imports.Present, Git: imports.Untracked}, CodeUntrackedImport},
+		{"tracked", flake, imports.Target{Path: "/w/a.nix", Exists: imports.Present, Git: imports.Tracked}, ""},
+		{"no repository", flake, imports.Target{Path: "/w/a.nix", Exists: imports.Present}, ""},
+		{"unknown", flake, imports.Target{Path: "/w/a.nix"}, ""},
+		{"outside the workspace", flake, imports.Target{Path: "/x/a.nix", Exists: imports.Present, Git: imports.Untracked}, ""},
+		{"not Nix code", flake, imports.Target{Path: "/w/a.json", Exists: imports.Present, Git: imports.Untracked}, ""},
+		{"no flake", &project.State{Root: "/w"}, imports.Target{Path: "/w/a.nix", Exists: imports.Present, Git: imports.Untracked}, ""},
+		{"no workspace", &project.State{}, imports.Target{Path: "/w/a.nix", Exists: imports.Present, Git: imports.Untracked}, ""},
+	} {
+		got := ""
+		for _, d := range ImportDiagnostics(tc.state, tree, []imports.Import{{Ref: imports.Ref{Literal: "./a.nix"}, Target: tc.target}}) {
+			got += d.Code
+			if !strings.Contains(d.Message, "./a.nix") {
+				t.Errorf("%s: message %q does not name the path", tc.name, d.Message)
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
-
-	tracked := untracked
-	tracked.GitTracked = true
-	if ShouldWarnUntracked(base, tracked) {
-		t.Fatal("ShouldWarnUntracked(tracked) = true, want false")
-	}
-
-	noFlake := base
-	noFlake.HasFlake = false
-	if ShouldWarnUntracked(noFlake, untracked) {
-		t.Fatal("ShouldWarnUntracked(no flake) = true, want false")
-	}
-
-	outside := importedges.Edge{TargetPath: normalize(t, filepath.Join(t.TempDir(), "other.nix")), Exists: true}
-	if ShouldWarnUntracked(base, outside) {
-		t.Fatal("ShouldWarnUntracked(outside root) = true, want false")
-	}
-}
-
-func TestFileDiagnosticsNoUntrackedWarningOutsideFlakeGitWorkspace(t *testing.T) {
-	root := t.TempDir()
-	source := writeFile(t, filepath.Join(root, "default.nix"), "import ./module.nix")
-	target := writeFile(t, filepath.Join(root, "module.nix"), "{}")
-	workspace := project.Workspace{
-		Root:     normalize(t, root),
-		HasFlake: true,
-		HasGit:   false,
-		Files: []project.File{
-			{Path: normalize(t, source), GitTracked: true},
-			{Path: normalize(t, target), GitTracked: false},
-		},
-	}
-
-	diagnostics, err := FileDiagnostics(workspace, source, parse(t, "import ./module.nix"))
-	if err != nil {
-		t.Fatalf("FileDiagnostics error = %v", err)
-	}
-	if len(diagnostics) != 0 {
-		t.Fatalf("diagnostics = %+v, want none", diagnostics)
-	}
-}
-
-func TestWorkspaceDiagnosticsReadsSnapshot(t *testing.T) {
-	root := t.TempDir()
-	source := writeFile(t, filepath.Join(root, "default.nix"), "import ./missing.nix")
-	uri, err := vfs.PathToURI(source)
-	if err != nil {
-		t.Fatalf("PathToURI error = %v", err)
-	}
-	workspace := project.Workspace{
-		Root: normalize(t, root),
-		Files: []project.File{
-			{Path: normalize(t, source), URI: uri, GitTracked: true},
-		},
-	}
-
-	diagnostics := WorkspaceDiagnostics(workspace, vfs.New().Snapshot())
-	if got := len(diagnostics[uri]); got != 1 {
-		t.Fatalf("diagnostics for uri = %d, want 1", got)
-	}
-}
-
-func writeFile(t *testing.T, path, content string) string {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("MkdirAll error = %v", err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatalf("WriteFile error = %v", err)
-	}
-	return path
-}
-
-func normalize(t *testing.T, path string) string {
-	t.Helper()
-	normalized, err := vfs.NormalizePath(path)
-	if err != nil {
-		t.Fatalf("NormalizePath error = %v", err)
-	}
-	return normalized
 }
 
 func parse(t *testing.T, content string) *syntax.Tree {
@@ -527,20 +415,23 @@ func parse(t *testing.T, content string) *syntax.Tree {
 // A missing target is only a mistake when nothing says it may be missing: a test
 // for the file, or a template that a build turns into it.
 func TestMissingImportThatIsExpected(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "defs.nix.in"), "{ version = \"@version@\"; }")
-	workspace := project.Workspace{Root: normalize(t, root)}
-	for _, src := range []string{
-		"if builtins.pathExists ./local.nix then import ./local.nix else { }",
-		"import ./defs.nix",
+	const root = "/w"
+	for src, want := range map[string]int{
+		"if builtins.pathExists ./local.nix then import ./local.nix else { }": 0,
+		"import ./defs.nix":  0,
+		"import ./other.nix": 1,
 	} {
-		source := writeFile(t, filepath.Join(root, "default.nix"), src)
-		diagnostics, err := FileDiagnostics(workspace, source, parse(t, src))
-		if err != nil {
-			t.Fatal(err)
+		tree := parse(t, src)
+		var found []imports.Import
+		for _, ref := range imports.Refs(tree) {
+			target := imports.Target{Path: filepath.Join(root, ref.Literal), Exists: imports.Missing, Generated: ref.Literal == "./defs.nix"}
+			found = append(found, imports.Import{Ref: ref, Target: target})
 		}
-		if len(diagnostics) != 0 {
-			t.Errorf("%s: got %v, want none", src, diagnostics)
+		if len(found) != 1 {
+			t.Fatalf("%s: %d imports, want 1", src, len(found))
+		}
+		if got := ImportDiagnostics(&project.State{Root: root}, tree, found); len(got) != want {
+			t.Errorf("%s: got %v, want %d", src, got, want)
 		}
 	}
 }

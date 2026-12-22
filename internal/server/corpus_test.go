@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"github.com/andybalholm/brotli"
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
@@ -63,11 +62,11 @@ type corpusFinding struct {
 	syntax.Diagnostic
 }
 
-// corpusUnit is a slice of one repository's files, checked by one handler.
+// corpusUnit is a slice of one repository's files.
 type corpusUnit struct {
-	repo      string
-	workspace project.Workspace
-	files     []project.File
+	repo  string
+	disk  *project.Keeper
+	files []string
 }
 
 // TestCorpus publishes diagnostics for every file of a pinned corpus of real
@@ -90,6 +89,8 @@ func TestCorpus(t *testing.T) {
 	readCorpusJSON(t, "pins.json", &pins)
 	readCorpusJSON(t, "allow.json", &allow)
 	optionsIndex, packagesIndex := loadCorpusData(t, corpus, pins)
+	optionsData := loadedStore(optionsSpec, optionsIndex)
+	packagesData := loadedStore(packagesSpec, packagesIndex)
 	units := corpusUnits(t, corpus, pins)
 	files := 0
 	for _, unit := range units {
@@ -102,12 +103,11 @@ func TestCorpus(t *testing.T) {
 	var wrong []corpusFinding
 	var mu sync.Mutex
 	inParallel(units, func(unit corpusUnit) {
-		h := newCorpusHandler(unit.workspace, optionsIndex, packagesIndex)
-		defer h.Close()
-		for _, file := range unit.files {
-			published := publishCorpusFile(h, file)
-			bad := oracle.wrong(file.Path, published)
-			rel, _ := filepath.Rel(unit.workspace.Root, file.Path)
+		snap := &Snapshot{Disk: unit.disk.State(), Options: optionsData, Packages: packagesData}
+		for _, path := range unit.files {
+			published := corpusDiagnostics(unit.disk, snap, path)
+			bad := oracle.wrong(path, published)
+			rel, _ := snap.Disk.Rel(path)
 			mu.Lock()
 			for _, d := range published {
 				raw[d.Code]++
@@ -157,55 +157,37 @@ func TestCorpus(t *testing.T) {
 	}
 }
 
-// newCorpusHandler returns a handler that has opened workspace and loaded the
-// datasets, which all handlers share.
-func newCorpusHandler(workspace project.Workspace, optionsIndex *options.Index, packagesIndex *packages.Index) *Handler {
-	h := NewHandler()
-	h.options = loadedStore(optionsSpec, optionsIndex)
-	h.packages = loadedStore(packagesSpec, packagesIndex)
-	h.mu.Lock()
-	h.workspace = workspace
-	h.mu.Unlock()
-	facts.SetWorkspace(h.memo, workspace)
-	h.refreshFlakeLock(h.vfs.Snapshot())
-	h.refreshGitState()
-	return h
-}
-
-// loadedStore returns a store that already holds index, as if the user had named
-// its file.
-func loadedStore[T dataset.Index](spec dataset.Spec[T], index T) *dataset.Store[T] {
+// loadedStore returns what a store that holds index has loaded, as if the user had
+// named its file.
+func loadedStore[T dataset.Index](spec dataset.Spec[T], index T) *dataset.Snapshot[T] {
 	spec.Decode = func(body io.Reader) (T, error) {
 		_, err := io.Copy(io.Discard, body)
 		return index, err
 	}
 	store := dataset.New(spec, nil, "", func() {})
+	defer store.Close()
 	store.WantFile(filepath.Join(corpusTestdata, "pins.json"))
-	for store.Snapshot() == nil {
+	for {
+		if data := store.Snapshot(); data != nil {
+			return data
+		}
 		time.Sleep(time.Millisecond)
 	}
-	return store
 }
 
-// publishCorpusFile runs the publish path for one file and returns what the
-// handler stored for it. A failure comes back as a finding.
-func publishCorpusFile(h *Handler, file project.File) (published []syntax.Diagnostic) {
+// corpusDiagnostics returns what the server publishes for one closed file. A
+// failure comes back as a finding.
+func corpusDiagnostics(disk *project.Keeper, snap *Snapshot, path string) (published []syntax.Diagnostic) {
 	defer func() {
 		if r := recover(); r != nil {
 			published = []syntax.Diagnostic{{Code: "panic", Message: fmt.Sprint(r)}}
 		}
 	}()
-	err := h.computeFileDiagnostics(context.Background(), h.vfs.Snapshot(), file.URI, file.Path, h.nextGeneration(), true)
+	result, err := desired(context.Background(), disk, snap, path)
 	if err != nil {
 		return []syntax.Diagnostic{{Code: "publish-failed", Message: err.Error()}}
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	published, ok := h.diagnostics[file.URI]
-	if !ok {
-		return []syntax.Diagnostic{{Code: "publish-failed", Message: "nothing stored"}}
-	}
-	return published
+	return result.Diagnostics
 }
 
 // nixOracle asks nix-instantiate whether source parses. The parser also rejects
@@ -344,14 +326,18 @@ func corpusUnits(t *testing.T, corpus string, pins corpusPins) []corpusUnit {
 			t.Errorf("%s is not at the pinned commit (%v)", repo, err)
 			return
 		}
-		workspace, err := project.Discover(root)
-		if err != nil {
-			t.Errorf("%s: %v", repo, err)
+		// The closed Keeper still answers from its last state.
+		disk := project.NewKeeper(func(project.Change) {})
+		disk.Start(root)
+		err = disk.WaitIdle(context.Background())
+		disk.Close()
+		if err != nil || disk.State() == nil {
+			t.Errorf("%s: no files (%v)", repo, err)
 			return
 		}
-		files, seen := []project.File(nil), map[string]int{}
-		for _, file := range workspace.Files {
-			keep, rel := true, strings.TrimPrefix(file.Path, filepath.Join(corpus, "repos")+"/")
+		files, seen := []string(nil), map[string]int{}
+		for _, path := range disk.State().Files {
+			keep, rel := true, strings.TrimPrefix(path, filepath.Join(corpus, "repos")+"/")
 			for prefix, n := range pins.Sample {
 				if strings.HasPrefix(rel, prefix) {
 					keep = seen[prefix]%n == 0
@@ -359,21 +345,21 @@ func corpusUnits(t *testing.T, corpus string, pins corpusPins) []corpusUnit {
 				}
 			}
 			if keep {
-				files = append(files, file)
+				files = append(files, path)
 			}
 		}
 		mu.Lock()
 		defer mu.Unlock()
 		for part := range slices.Chunk(files, corpusUnitFiles) {
-			units = append(units, corpusUnit{repo, workspace, part})
+			units = append(units, corpusUnit{repo, disk, part})
 		}
 	})
 	if t.Failed() {
 		t.FailNow()
 	}
 	slices.SortFunc(units, func(a, b corpusUnit) int {
-		return cmp.Or(cmp.Compare(len(b.workspace.Files), len(a.workspace.Files)),
-			cmp.Compare(a.files[0].Path, b.files[0].Path))
+		return cmp.Or(cmp.Compare(len(b.disk.State().Files), len(a.disk.State().Files)),
+			cmp.Compare(a.files[0], b.files[0]))
 	})
 	return units
 }

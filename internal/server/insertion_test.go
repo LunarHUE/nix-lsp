@@ -69,7 +69,7 @@ func TestInsertedNamesQuoted(t *testing.T) {
 		{`{ x = pkgs.|; }`, "4ti2", `{ x = pkgs."4ti2"; }`},
 		{`{ x = pkgs.wit|; }`, "with", `{ x = pkgs."with"; }`},
 	} {
-		handler := NewHandler()
+		handler := newTestHandler()
 		src, line, character := atBar(t, tc.marked)
 		uri := awkwardModule(t, handler, src)
 		list := requestCompletionList(t, handler, uri, line, character)
@@ -84,7 +84,7 @@ func TestInsertedNamesQuoted(t *testing.T) {
 	}
 
 	// A bare name cannot be quoted, so it is not offered.
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src, line, character := atBar(t, `{ x = with pkgs; [ wit| ]; }`)
 	uri := awkwardModule(t, handler, src)
@@ -100,7 +100,7 @@ func TestDidYouMeanQuoted(t *testing.T) {
 		{`{ x = pkgs."4ti3"; }`, datadiag.CodeUnknownPackage,
 			`Change to '"4ti2"'`, `{ x = pkgs."4ti2"; }`},
 	} {
-		handler := NewHandler()
+		handler := newTestHandler()
 		uri := awkwardModule(t, handler, tc.src)
 		d := waitForDiagnosticCode(t, handler, uri, tc.code)
 		actions := requestCodeActions(t, handler, uri,
@@ -114,7 +114,7 @@ func TestDidYouMeanQuoted(t *testing.T) {
 
 func TestEnumValueEscaped(t *testing.T) {
 	t.Run("completion", func(t *testing.T) {
-		handler := NewHandler()
+		handler := newTestHandler()
 		defer handler.Close()
 		src, line, character := atBar(t, `{ svc.mode = "a|"; }`)
 		uri := awkwardModule(t, handler, src)
@@ -124,7 +124,7 @@ func TestEnumValueEscaped(t *testing.T) {
 		}
 	})
 	t.Run("quick fix", func(t *testing.T) {
-		handler := NewHandler()
+		handler := newTestHandler()
 		defer handler.Close()
 		src := `{ config, ... }: { svc.mode = "a{b}"; }`
 		uri := awkwardModule(t, handler, src)
@@ -142,7 +142,7 @@ const followsHead = "{\n  inputs.nixpkgs.url = \"u1\";\n  inputs.hm.url = \"u2\"
 
 func followsItemsAt(t *testing.T, marked string) (string, []CompletionItem) {
 	t.Helper()
-	handler := NewHandler()
+	handler := newTestHandler()
 	t.Cleanup(func() { handler.Close() })
 	src, line, character := atBar(t, marked)
 	uri := completionWorkspace(t, handler, src)

@@ -47,6 +47,8 @@ type Result struct {
 	URI         string
 	Version     *int // nil unless the file is open
 	Diagnostics []syntax.Diagnostic
+	// UsesPackages reports that the diagnostics depend on the packages dataset.
+	UsesPackages bool
 }
 
 // desired returns what the client should see for path: the diagnostics of the
@@ -62,13 +64,14 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 	var file *facts.File
 	if doc != nil {
 		file = doc.File
-	} else if snap.Disk != nil && inWorkspace(snap.Disk, path) {
-		content, err := vfs.ReadRegular(path)
+	} else if inWorkspace(snap.Disk, path) {
+		content, leave, err := closedFiles.read(ctx, path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return Result{}, err
 		}
 		if err == nil {
-			file = facts.NewFile(content)
+			defer leave()
+			file = facts.NewFile(content).In(snap.Dialect)
 		}
 	}
 	if file == nil {
@@ -94,14 +97,14 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 	}
 
 	var diagnostics []syntax.Diagnostic
-	broken := tree.Root().HasError()
-	if broken {
+	if tree.Root().HasError() {
 		if diagnostics, err = syntaxDiagnostics(ctx, tree, snap.Options); err != nil {
 			return Result{}, err
 		}
 	}
-	diagnostics = append(diagnostics, importDiagnostics(state, path, tree, found)...)
+	diagnostics = append(diagnostics, static.ImportDiagnostics(state, tree, found)...)
 	diagnostics = append(diagnostics, static.BindingDiagnostics(bindings, tree)...)
+	diagnostics = append(diagnostics, static.DialectDiagnostics(bindings, tree)...)
 	if rel, ok := state.Rel(path); ok && rel == "flake.nix" {
 		model, err := file.FlakeModel(ctx)
 		if err != nil {
@@ -110,19 +113,17 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		// A missing or unreadable lock turns the lock checks off.
 		lock, err := flake.ParseLock(state.Lock)
 		diagnostics = append(diagnostics, flake.Publish(tree, model, lock, err == nil)...)
+		diagnostics = append(diagnostics, flake.DialectDiagnostics(snap.Dialect, tree, model)...)
 	}
-	// Error recovery can reparent nodes and make a wrong option path, so a
-	// broken tree gets no dataset diagnostics.
-	if !broken {
-		if data := snap.Options; data != nil {
-			if data.ID.Exact {
-				diagnostics = appendDataset(diagnostics, datadiag.OptionDiagnostics(tree, data.Index))
-				diagnostics = appendDataset(diagnostics, datadiag.OptionTypeDiagnostics(tree, data.Index))
-			}
-		}
-		loaded := func() *dataset.Snapshot[*packages.Index] { return snap.Packages }
-		diagnostics = appendDataset(diagnostics, datadiag.PackageDiagnostics(tree, loaded))
-		diagnostics = appendMistakes(diagnostics, findMistakes(tree, bindings, snap.Options))
+	loaded := func() *dataset.Snapshot[*packages.Index] {
+		result.UsesPackages = true
+		return snap.Packages
+	}
+	for _, found := range datasetDiagnostics(tree, snap.Options, loaded) {
+		diagnostics = append(diagnostics, found.Diagnostic)
+	}
+	for _, found := range findMistakes(tree, bindings, snap.Options) {
+		diagnostics = append(diagnostics, found.Diagnostic)
 	}
 	result.Diagnostics = diagnostics
 	return result, ctx.Err()
@@ -150,33 +151,17 @@ func syntaxDiagnostics(ctx context.Context, tree *syntax.Tree, data *dataset.Sna
 // client used for it.
 func address(snap *Snapshot, path string) Result {
 	if doc := snap.Open[path]; doc != nil {
-		version := doc.Version
-		return Result{URI: doc.URI, Version: &version}
+		return Result{URI: doc.URI, Version: doc.Version}
 	}
 	uri, _ := vfs.PathToURI(path) // cannot fail for an absolute path
 	return Result{URI: uri}
 }
 
-// importDiagnostics hands found to static, which still takes edges. An edge
-// cannot say "unknown", so an unknown target passes as present and tracked.
-func importDiagnostics(state *project.State, path string, tree *syntax.Tree, found []imports.Import) []syntax.Diagnostic {
-	edges := make([]imports.Edge, len(found))
-	for i, target := range found {
-		edges[i] = imports.Edge{
-			SourcePath: path,
-			Literal:    target.Literal,
-			Range:      target.Range,
-			TargetPath: target.Path,
-			Exists:     target.Exists != imports.Missing,
-			GitTracked: target.Git != imports.Untracked,
-			ViaDefault: target.ViaDefault,
-		}
-	}
-	workspace := project.Workspace{Root: state.Root, HasFlake: state.HasFlake, HasGit: true}
-	return static.ImportDiagnostics(workspace, tree, edges)
-}
-
+// inWorkspace reports whether path is a workspace file. state may be nil.
 func inWorkspace(state *project.State, path string) bool {
+	if state == nil {
+		return false
+	}
 	_, found := slices.BinarySearch(state.Files, path)
 	return found
 }

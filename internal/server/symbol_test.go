@@ -25,7 +25,7 @@ func symbolFixture(t *testing.T, src string) (*Handler, string, [][2]int) {
 			char++
 		}
 	}
-	handler := NewHandler()
+	handler := newTestHandler()
 	t.Cleanup(func() { handler.Close() })
 	uri := mustURI(t, filepath.Join(t.TempDir(), "test.nix"))
 	openDocument(t, handler, uri, strings.ReplaceAll(src, "¦", ""))

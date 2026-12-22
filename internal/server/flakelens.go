@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/edit"
+	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -27,6 +27,11 @@ type InlayHint struct {
 	PaddingLeft bool             `json:"paddingLeft,omitempty"`
 }
 
+type inlayHintParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+	Range        protocolRange          `json:"range"`
+}
+
 // documentEdit is a TextDocumentEdit: the editor drops it when the document has
 // another version by then.
 type documentEdit struct {
@@ -34,37 +39,39 @@ type documentEdit struct {
 	Edits        []TextEdit                      `json:"edits"`
 }
 
-// lockedFlake returns the inputs of the root flake at uri and its lock, which is
-// nil when there is none. It returns no model for any other file.
-func (h *Handler) lockedFlake(ctx context.Context, uri string) (fileID string, model *flake.File, lock *flake.Lock) {
-	fileID, ok := h.rootFlakeInputForURI(uri)
-	if !ok {
-		return "", nil, nil
+// lockedFlake returns the inputs of doc and its lock, which is nil when there is
+// none or it cannot be read. doc may be nil. It returns no model for any file but
+// the root flake.
+func lockedFlake(ctx context.Context, doc *document) (*flake.File, *flake.Lock, error) {
+	if doc == nil || !doc.isRootFlake() {
+		return nil, nil, nil
 	}
-	model, err := facts.FlakeModel(ctx, h.memo, fileID)
+	model, err := doc.file.FlakeModel(ctx)
 	if err != nil {
-		return "", nil, nil
+		return nil, nil, err
 	}
-	lock, _, err = facts.FlakeLock(ctx, h.memo)
+	lock, err := flake.ParseLock(doc.state.Lock)
 	if err != nil {
 		lock = nil
 	}
-	return fileID, model, lock
+	return model, lock, nil
 }
 
 // codeLens answers textDocument/codeLens with the update commands.
 func (h *Handler) codeLens(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded struct {
-		TextDocument textDocumentIdentifier `json:"textDocument"`
+	decoded, err := decode[textDocumentParams](lsp.MethodTextDocumentCodeLens, params)
+	if err != nil {
+		return nil, err
 	}
-	if json.Unmarshal(params, &decoded) != nil {
-		return nil, nil
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil {
+		return nil, err
 	}
-	uri := decoded.TextDocument.URI
-	_, model, lock := h.lockedFlake(ctx, uri)
-	if model == nil || len(model.Inputs) == 0 {
-		return nil, nil
+	model, lock, err := lockedFlake(ctx, doc)
+	if err != nil || model == nil || len(model.Inputs) == 0 {
+		return []CodeLens{}, err
 	}
+	uri := doc.uri
 	lenses := []CodeLens{{
 		Range:   toProtocolRange(model.InputsRange),
 		Command: &Command{Title: "Update all inputs", Command: commandUpdateInputs, Arguments: []any{updateArguments{URI: uri}}},
@@ -90,20 +97,21 @@ func (h *Handler) codeLens(ctx context.Context, params json.RawMessage) (any, er
 // inlayHint answers textDocument/inlayHint with the lock entry of each input,
 // after its url.
 func (h *Handler) inlayHint(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded struct {
-		TextDocument textDocumentIdentifier `json:"textDocument"`
-		Range        protocolRange          `json:"range"`
+	decoded, err := decode[inlayHintParams](lsp.MethodTextDocumentInlayHint, params)
+	if err != nil {
+		return nil, err
 	}
-	if json.Unmarshal(params, &decoded) != nil {
-		return nil, nil
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil {
+		return nil, err
 	}
-	_, model, lock := h.lockedFlake(ctx, decoded.TextDocument.URI)
-	if model == nil || lock == nil {
-		return nil, nil
+	hints := []InlayHint{}
+	model, lock, err := lockedFlake(ctx, doc)
+	if err != nil || model == nil || lock == nil {
+		return hints, err
 	}
 	requested := syntax.Range{Start: syntax.Position(decoded.Range.Start), End: syntax.Position(decoded.Range.End)}
 	now := h.nix.now()
-	var hints []InlayHint
 	for _, input := range model.Inputs {
 		at := input.NameRange.End
 		if input.HasURL {
@@ -121,15 +129,12 @@ func (h *Handler) inlayHint(ctx context.Context, params json.RawMessage) (any, e
 
 // dedupeActions offers, on an input that locks its own copy of another input,
 // the follows line that makes them share it.
-func (h *Handler) dedupeActions(ctx context.Context, uri string, requested syntax.Range) []CodeAction {
-	fileID, model, lock := h.lockedFlake(ctx, uri)
-	if model == nil || lock == nil {
+func (h *Handler) dedupeActions(ctx context.Context, doc *document, requested syntax.Range) []CodeAction {
+	model, lock, err := lockedFlake(ctx, doc)
+	if err != nil || model == nil || lock == nil {
 		return nil
 	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil
-	}
+	tree := doc.tree
 	var actions []CodeAction
 	for _, d := range flake.Duplicates(model, lock) {
 		if !touchesInput(tree, d.Input, requested) {
@@ -150,7 +155,7 @@ func (h *Handler) dedupeActions(ctx context.Context, uri string, requested synta
 		actions = append(actions, CodeAction{
 			Title: "Add " + syntax.QuoteAttr(d.Input.Name) + ".inputs." + syntax.QuoteAttr(d.Child) + ".follows = " + target,
 			Kind:  "quickfix",
-			Edit:  h.editFor(tree, uri, edits),
+			Edit:  h.editFor(doc, edits),
 		})
 	}
 	return actions
@@ -169,22 +174,22 @@ func touchesInput(tree *syntax.Tree, input *flake.Input, requested syntax.Range)
 	return false
 }
 
-// editFor turns edits of tree into a workspace edit for the open version of uri,
-// when the editor knows versions and the buffer still is what tree was read from.
-func (h *Handler) editFor(tree *syntax.Tree, uri string, edits []edit.Edit) *WorkspaceEdit {
-	textEdits := toTextEdits(tree, edits)
+// editFor turns edits of doc into a workspace edit, for its version when it is open
+// and the editor knows versions.
+func (h *Handler) editFor(doc *document, edits []edit.Edit) *WorkspaceEdit {
+	textEdits := toTextEdits(doc.tree, edits)
 	h.nix.mu.Lock()
 	versioned := h.nix.versionedEdits
 	h.nix.mu.Unlock()
-	if version, open := h.openVersion(uri, tree.Content()); versioned && open {
-		return versionedEdit(uri, version, textEdits)
+	if version := address(doc.snap, doc.path).Version; versioned && version != nil {
+		return versionedEdit(doc.uri, *version, textEdits)
 	}
-	return &WorkspaceEdit{Changes: map[string][]TextEdit{uri: textEdits}}
+	return &WorkspaceEdit{Changes: map[string][]TextEdit{doc.uri: textEdits}}
 }
 
 func versionedEdit(uri string, version int, edits []TextEdit) *WorkspaceEdit {
 	return &WorkspaceEdit{DocumentChanges: []documentEdit{{
-		TextDocument: versionedTextDocumentIdentifier{URI: uri, Version: version},
+		TextDocument: versionedTextDocumentIdentifier{URI: uri, Version: &version},
 		Edits:        edits,
 	}}}
 }

@@ -52,17 +52,16 @@ type progressEvent struct {
 // progressNotifier records both publishDiagnostics and $/progress so tests can
 // assert the progress sequence without disturbing diagnostics flow.
 type progressNotifier struct {
-	mu        sync.Mutex
-	progress  []progressEvent
-	published int
+	recorder
+	mu       sync.Mutex
+	progress []progressEvent
 }
 
-func (n *progressNotifier) Notify(_ context.Context, method string, params any) error {
+func (n *progressNotifier) Notify(ctx context.Context, method string, params any) error {
+	_ = n.recorder.Notify(ctx, method, params)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch method {
-	case "textDocument/publishDiagnostics":
-		n.published++
 	case "$/progress":
 		p := params.(progressParams)
 		// Re-encode the value so the test can read the typed struct as a map.
@@ -79,10 +78,10 @@ func (n *progressNotifier) Notify(_ context.Context, method string, params any) 
 	return nil
 }
 
-func (n *progressNotifier) snapshot() ([]progressEvent, int) {
+func (n *progressNotifier) snapshot() []progressEvent {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return append([]progressEvent(nil), n.progress...), n.published
+	return append([]progressEvent(nil), n.progress...)
 }
 
 func initializeWithProgress(t *testing.T, handler *Handler, root string, workDoneProgress bool) {
@@ -96,30 +95,26 @@ func initializeWithProgress(t *testing.T, handler *Handler, root string, workDon
 	})); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if _, err := handler.WaitForWorkspace(ctx); err != nil {
-		t.Fatalf("WaitForWorkspace error = %v", err)
-	}
+	settle(t, handler)
 }
 
 func waitForProgressEnd(t *testing.T, notifier *progressNotifier) []progressEvent {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		events, _ := notifier.snapshot()
+		events := notifier.snapshot()
 		if len(events) > 0 && events[len(events)-1].value["kind"] == "end" {
 			return events
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	events, _ := notifier.snapshot()
+	events := notifier.snapshot()
 	t.Fatalf("timed out waiting for progress end; got %+v", events)
 	return nil
 }
 
 func TestHandlerIndexingProgressReportsBeginReportEnd(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &progressNotifier{}
 	caller := &captureCaller{}
@@ -146,6 +141,11 @@ func TestHandlerIndexingProgressReportsBeginReportEnd(t *testing.T) {
 	}
 	if events[0].value["title"] != "Indexing Nix workspace" {
 		t.Fatalf("begin title = %v, want Indexing Nix workspace", events[0].value["title"])
+	}
+
+	// Some clients show a percentage only if the first message has one.
+	if pct, ok := events[0].value["percentage"].(float64); !ok || pct != 0 {
+		t.Fatalf("begin percentage = %v, want 0", events[0].value["percentage"])
 	}
 
 	var reports int
@@ -181,7 +181,7 @@ func TestHandlerIndexingProgressReportsBeginReportEnd(t *testing.T) {
 }
 
 func TestHandlerNoProgressWithoutCapability(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &progressNotifier{}
 	caller := &captureCaller{}
@@ -202,14 +202,14 @@ func TestHandlerNoProgressWithoutCapability(t *testing.T) {
 	if tokens := caller.createTokens(); len(tokens) != 0 {
 		t.Fatalf("create requests = %v, want none", tokens)
 	}
-	events, _ := notifier.snapshot()
+	events := notifier.snapshot()
 	if len(events) != 0 {
 		t.Fatalf("progress events = %+v, want none", events)
 	}
 }
 
 func TestHandlerIndexingContinuesWhenCreateFails(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &progressNotifier{}
 	caller := &captureCaller{failCall: true}
@@ -229,7 +229,7 @@ func TestHandlerIndexingContinuesWhenCreateFails(t *testing.T) {
 	if tokens := caller.createTokens(); len(tokens) != 1 {
 		t.Fatalf("create requests = %v, want exactly 1 attempt", tokens)
 	}
-	events, _ := notifier.snapshot()
+	events := notifier.snapshot()
 	if len(events) != 0 {
 		t.Fatalf("progress events = %+v, want none after failed create", events)
 	}

@@ -5,7 +5,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"sync"
 )
 
 // pieceSize is the length of the pieces a long attribute set is parsed in.
@@ -43,53 +42,55 @@ func parsePieces(ctx context.Context, content []byte) []record {
 	if len(cuts) == 0 {
 		return nil
 	}
-	// The first piece is the file without the bindings after the first cut.
-	pieces := make([][]record, len(cuts))
-	var first []record
-	limit := make(chan struct{}, maxPieces)
-	var group sync.WaitGroup
-	parse := func(into *[]record, parts ...[]byte) {
-		limit <- struct{}{}
-		group.Go(func() {
-			*into, _ = parseWhole(ctx, slices.Concat(parts...))
-			<-limit
-		})
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	parse := func(parts ...[]byte) <-chan []record {
+		done := make(chan []record, 1)
+		go func() {
+			nodes, _ := parseWhole(ctx, slices.Concat(parts...))
+			done <- nodes
+		}()
+		return done
 	}
-	parse(&first, content[:cuts[0]], content[end:])
-	for i, cut := range cuts {
-		stop := end
+	stop := func(i int) int {
 		if i+1 < len(cuts) {
-			stop = cuts[i+1]
+			return cuts[i+1]
 		}
-		parse(&pieces[i], []byte("{"), content[cut:stop], []byte("}"))
+		return end
 	}
-	group.Wait()
-
+	piece := func(i int) <-chan []record {
+		return parse([]byte("{"), content[cuts[i]:stop(i)], []byte("}"))
+	}
+	// The first piece is the file without the bindings after the first cut.
+	first := <-parse(content[:cuts[0]], content[end:])
 	at := bindingsOf(first, open, cuts[0])
 	if at < 0 {
 		return nil
 	}
-	added := 0
-	for _, piece := range pieces {
+	insert := first[at].next
+	nodes := first[:insert:insert]
+
+	// Pieces are joined in order as they come, so that only a few exist beside the
+	// result.
+	var started []<-chan []record
+	for i := range cuts {
+		for next := i + len(started); next < len(cuts) && len(started) < maxPieces; next++ {
+			started = append(started, piece(next))
+		}
+		added := <-started[0]
+		started = started[1:]
 		// The set must span the piece, so that nothing in the piece closed it early.
-		if len(piece) == 0 || bindingsOf(piece, 0, int(piece[0].end)-1) != 3 || piece[0].next != piece[1].next {
+		if len(added) == 0 || bindingsOf(added, 0, int(added[0].end)-1) != 3 || added[0].next != added[1].next {
 			return nil
 		}
-		// The two braces, the root, the set and its binding_set stay out.
-		added += len(piece) - 5
-	}
-
-	nodes := make([]record, 0, len(first)+added)
-	insert := first[at].next
-	nodes = append(nodes, first[:insert]...)
-	// The set and what contains it now reach past the added bindings.
-	for i := int32(at); i >= 0; i = nodes[i].parent {
-		nodes[i].next += int32(added)
-		nodes[i].end += uint32(end - cuts[0])
-	}
-	for i, piece := range pieces {
+		if need := len(nodes) + len(added); need > cap(nodes) {
+			// Room for the rest of the file at the density seen so far.
+			whole := float64(need) * float64(end-open) / float64(stop(i)-open)
+			nodes = slices.Grow(nodes, int(whole*1.05)-len(nodes))
+		}
 		shift, offset := uint32(cuts[i]-1), int32(len(nodes)-4)
-		for _, node := range piece[4 : len(piece)-1] {
+		// The two braces, the root, the set and its binding_set stay out.
+		for _, node := range added[4 : len(added)-1] {
 			node.start += shift
 			node.end += shift
 			node.next += offset
@@ -100,14 +101,22 @@ func parsePieces(ctx context.Context, content []byte) []record {
 			}
 			nodes = append(nodes, node)
 		}
-		nodes[at].end = piece[3].end + shift
+		nodes[at].end = added[3].end + shift
+	}
+
+	// What follows the set moves, and what contains it grows.
+	more, longer := int32(len(nodes))-insert, uint32(end-cuts[0])
+	nodes[at].next += more
+	for i := nodes[at].parent; i >= 0; i = nodes[i].parent {
+		nodes[i].next += more
+		nodes[i].end += longer
 	}
 	for _, node := range first[insert:] {
-		node.start += uint32(end - cuts[0])
-		node.end += uint32(end - cuts[0])
-		node.next += int32(added)
+		node.start += longer
+		node.end += longer
+		node.next += more
 		if node.parent >= insert {
-			node.parent += int32(added)
+			node.parent += more
 		}
 		nodes = append(nodes, node)
 	}

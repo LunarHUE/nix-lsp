@@ -115,6 +115,17 @@ static record *nix_parse(nix_parser *p, const char *content, uint32_t length, in
 	return nodes;
 }
 
+// nix_keep_less makes free return the unused end of an arena from 128 KB on. By
+// default glibc raises that limit to as much as 64 MB per arena once it has freed
+// a large block, and malloc_trim does not touch the end of an arena.
+static void nix_keep_less(void) {
+#ifdef __GLIBC__
+	mallopt(M_TRIM_THRESHOLD, 128 << 10);
+	// Every thread that parses would otherwise get an arena, and keep some of it.
+	mallopt(M_ARENA_MAX, 4);
+#endif
+}
+
 // nix_trim gives freed memory back to the system. glibc keeps it otherwise.
 static void nix_trim(void) {
 #ifdef __GLIBC__
@@ -224,6 +235,8 @@ func parseWhole(ctx context.Context, content []byte) ([]record, error) {
 	defer C.free(unsafe.Pointer(nodes))
 	return slices.Clone(unsafe.Slice((*record)(unsafe.Pointer(nodes)), int(count))), nil
 }
+
+func init() { C.nix_keep_less() }
 
 func trimMemory() { C.nix_trim() }
 

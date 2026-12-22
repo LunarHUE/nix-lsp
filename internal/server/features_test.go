@@ -11,7 +11,7 @@ import (
 )
 
 func TestHandlerInitializeAdvertisesReferencesAndFoldingCapabilities(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	result, err := handler.Handle(context.Background(), "initialize", nil)
@@ -34,7 +34,7 @@ func TestHandlerInitializeAdvertisesReferencesAndFoldingCapabilities(t *testing.
 const referencesFixture = "let\n  x = 1;\n  y = x;\nin\n  x"
 
 func TestHandlerReferencesOnUseExcludesDeclarationByDefault(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := mustURI(t, filepath.Join(t.TempDir(), "test.nix"))
 	openDocument(t, handler, uri, referencesFixture)
@@ -48,7 +48,7 @@ func TestHandlerReferencesOnUseExcludesDeclarationByDefault(t *testing.T) {
 }
 
 func TestHandlerReferencesOnUseIncludesDeclarationWhenRequested(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := mustURI(t, filepath.Join(t.TempDir(), "test.nix"))
 	openDocument(t, handler, uri, referencesFixture)
@@ -61,7 +61,7 @@ func TestHandlerReferencesOnUseIncludesDeclarationWhenRequested(t *testing.T) {
 }
 
 func TestHandlerReferencesOnDeclarationNameResolves(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := mustURI(t, filepath.Join(t.TempDir(), "test.nix"))
 	openDocument(t, handler, uri, referencesFixture)
@@ -80,8 +80,8 @@ func TestHandlerReferencesOnDeclarationNameResolves(t *testing.T) {
 	assertNoDeclaration(t, withoutDecl)
 }
 
-func TestHandlerReferencesOnUnresolvedReturnsNull(t *testing.T) {
-	handler := NewHandler()
+func TestHandlerReferencesOnUnresolvedReturnsNone(t *testing.T) {
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := mustURI(t, filepath.Join(t.TempDir(), "test.nix"))
 	openDocument(t, handler, uri, referencesFixture)
@@ -91,13 +91,13 @@ func TestHandlerReferencesOnUnresolvedReturnsNull(t *testing.T) {
 	if err != nil {
 		t.Fatalf("references error = %v", err)
 	}
-	if result != nil {
-		t.Fatalf("references on unresolved = %+v, want null", result)
+	if got := string(mustJSON(t, result)); got != "[]" {
+		t.Fatalf("references on unresolved = %s, want []", got)
 	}
 }
 
 func TestHandlerReferencesOnBuiltinExcludesDeclaration(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := mustURI(t, filepath.Join(t.TempDir(), "test.nix"))
 	// A bare builtin reference: `true` at 0:0.
@@ -114,7 +114,7 @@ func TestHandlerReferencesOnBuiltinExcludesDeclaration(t *testing.T) {
 }
 
 func TestHandlerFoldingRangeReportsNestedConstructsSorted(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := mustURI(t, filepath.Join(t.TempDir(), "test.nix"))
 
@@ -160,7 +160,7 @@ func TestHandlerFoldingRangeReportsNestedConstructsSorted(t *testing.T) {
 }
 
 func TestHandlerFoldingRangeSingleLineYieldsNone(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := mustURI(t, filepath.Join(t.TempDir(), "test.nix"))
 	openDocument(t, handler, uri, "{ a = 1; b = 2; }")
@@ -172,7 +172,7 @@ func TestHandlerFoldingRangeSingleLineYieldsNone(t *testing.T) {
 }
 
 func TestHandlerFoldingRangeDedupesIdenticalParentChildSpan(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uri := mustURI(t, filepath.Join(t.TempDir(), "test.nix"))
 
@@ -193,7 +193,7 @@ func TestHandlerFoldingRangeDedupesIdenticalParentChildSpan(t *testing.T) {
 }
 
 func TestHandlerDefinitionOnImportPathJumpsToTargetFile(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -221,7 +221,7 @@ func TestHandlerDefinitionOnImportPathJumpsToTargetFile(t *testing.T) {
 }
 
 func TestHandlerDefinitionOnMissingImportPathReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()

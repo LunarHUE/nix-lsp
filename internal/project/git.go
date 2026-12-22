@@ -44,11 +44,7 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
-// GitAdd stages the regular file at path in the repository containing root.
-func GitAdd(root, path string) error {
-	return gitAdd(context.Background(), root, path)
-}
-
+// gitAdd stages the regular file at path in the repository containing dir.
 func gitAdd(ctx context.Context, dir, path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {

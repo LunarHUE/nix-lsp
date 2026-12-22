@@ -8,12 +8,10 @@ import (
 	"net/url"
 	"path/filepath"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fetchers"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/nixcmd"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
-	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 // hashupdate.go offers to download what a fetcher does and to write its hash.
@@ -50,51 +48,33 @@ type hashUpdate struct {
 	compute func(context.Context) ([]byte, error)
 }
 
-// openWorkspaceFile returns the open buffer of a .nix file in the workspace.
-func (h *Handler) openWorkspaceFile(uri string) (file vfs.File, root string, ok bool) {
-	path, err := vfs.URIToPath(uri)
-	workspace, found := h.Workspace()
-	if err != nil || !found || filepath.Ext(path) != ".nix" || !withinRoot(workspace.Root, path) {
-		return vfs.File{}, "", false
-	}
-	// Do not read a file that is not open.
-	if open, err := h.vfs.Snapshot().HasOverlay(path); err != nil || !open {
-		return vfs.File{}, "", false
-	}
-	file, err = h.vfs.Snapshot().ReadFile(path)
-	return file, workspace.Root, err == nil && file.Overlay
-}
-
-// openVersion returns the version of the open document uri if it still holds
-// content.
-func (h *Handler) openVersion(uri string, content []byte) (int, bool) {
-	path, err := vfs.URIToPath(uri)
-	if err != nil {
+// updatable returns doc if it is an open .nix file of the workspace whose version
+// the client sent, and what that version is.
+func updatable(doc *document) (version int, ok bool) {
+	if doc == nil || !doc.isNix() {
 		return 0, false
 	}
-	file, err := h.vfs.Snapshot().ReadFile(path)
-	return int(file.Version), err == nil && file.Overlay && bytes.Equal(file.Content, content)
+	open := doc.snap.Open[doc.path]
+	if _, inside := doc.state.Rel(doc.path); !inside || open == nil || open.Version == nil {
+		return 0, false
+	}
+	return *open.Version, true
 }
 
-// hashUpdateAt finds the hash to update at pos in file.
-func (h *Handler) hashUpdateAt(ctx context.Context, file vfs.File, root string, pos syntax.Position) (hashUpdate, bool) {
-	fileID := facts.FileInputFor(h.memo, file.Path, file.Hash, file.Content)
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return hashUpdate{}, false
-	}
-	if builds := h.nix.builds; builds != nil && builds.Trusted(root) {
-		if field, ok := fetchers.BuildHashAt(tree, pos); ok {
+// hashUpdateAt finds the hash to update at pos in doc.
+func (h *Handler) hashUpdateAt(ctx context.Context, doc *document, pos syntax.Position) (hashUpdate, bool) {
+	if builds := h.nix.builds; builds != nil && builds.Trusted(doc.state.Root) {
+		if field, ok := fetchers.BuildHashAt(doc.tree, pos); ok {
 			return hashUpdate{"Update " + field.Attr + " (builds the package)", field, func(ctx context.Context) ([]byte, error) {
-				return builds.BuildHash(ctx, file.Path, file.Content, field)
+				return builds.BuildHash(ctx, doc.path, doc.file.Content(), field)
 			}}, true
 		}
 	}
-	names, err := facts.Scopes(ctx, h.memo, fileID)
-	if err != nil || names == nil {
+	names, err := doc.file.Scopes(ctx)
+	if err != nil {
 		return hashUpdate{}, false
 	}
-	fetch, ok := fetchers.At(tree, names, pos)
+	fetch, ok := fetchers.At(doc.tree, names, pos)
 	if !ok || !fetch.Safe() {
 		return hashUpdate{}, false
 	}
@@ -109,18 +89,18 @@ func (h *Handler) hashUpdateAt(ctx context.Context, file vfs.File, root string, 
 
 // updateHashActions offers to update the hash at the start of requested. The
 // answer comes later as an edit for one version, so the editor must take those.
-func (h *Handler) updateHashActions(ctx context.Context, uri string, requested syntax.Range) []CodeAction {
+func (h *Handler) updateHashActions(ctx context.Context, doc *document, requested syntax.Range) []CodeAction {
 	h.nix.mu.Lock()
 	supported := h.nix.applyEdit && h.nix.versionedEdits
 	h.nix.mu.Unlock()
 	if !supported {
 		return nil
 	}
-	file, root, ok := h.openWorkspaceFile(uri)
+	version, ok := updatable(doc)
 	if !ok {
 		return nil
 	}
-	update, ok := h.hashUpdateAt(ctx, file, root, requested.Start)
+	update, ok := h.hashUpdateAt(ctx, doc, requested.Start)
 	if !ok {
 		return nil
 	}
@@ -131,7 +111,7 @@ func (h *Handler) updateHashActions(ctx context.Context, uri string, requested s
 		Command: &Command{
 			Title:     update.title,
 			Command:   commandUpdateHash,
-			Arguments: []any{updateHashArguments{URI: uri, Version: int(file.Version), Position: &at}},
+			Arguments: []any{updateHashArguments{URI: doc.uri, Version: version, Position: &at}},
 		},
 	}}
 }
@@ -145,16 +125,20 @@ func (h *Handler) updateHash(ctx context.Context, argument json.RawMessage) erro
 	if decoded.Position == nil {
 		return badArguments(commandUpdateHash, "no position")
 	}
-	file, root, ok := h.openWorkspaceFile(decoded.URI)
+	doc, err := h.document(ctx, decoded.URI)
+	if err != nil {
+		return err
+	}
+	version, ok := updatable(doc)
 	if !ok {
 		return badArguments(commandUpdateHash, "not an open file of the workspace: %s", decoded.URI)
 	}
-	name := filepath.Base(file.Path)
-	if int(file.Version) != decoded.Version {
+	name := filepath.Base(doc.path)
+	if version != decoded.Version {
 		h.notifyClient("window/showMessage", messageWarning, name+" changed, so nothing was downloaded. Try again.")
 		return nil
 	}
-	update, ok := h.hashUpdateAt(ctx, file, root, syntax.Position(*decoded.Position))
+	update, ok := h.hashUpdateAt(ctx, doc, syntax.Position(*decoded.Position))
 	if !ok {
 		return badArguments(commandUpdateHash, "no hash to update there")
 	}
@@ -170,10 +154,11 @@ func (h *Handler) updateHash(ctx context.Context, argument json.RawMessage) erro
 		if !ok {
 			return "", errors.New("the new hash is of another kind")
 		}
-		if version, open := h.openVersion(decoded.URI, file.Content); !open || version != decoded.Version {
+		now := h.session.Snapshot().Open[doc.path]
+		if now == nil || now.Version == nil || *now.Version != version || !bytes.Equal(now.File.Content(), doc.file.Content()) {
 			return "", errors.New(name + " changed meanwhile, so it was left alone")
 		}
-		return "", h.applyEdit(ctx, "Update hash", versionedEdit(decoded.URI, decoded.Version, []TextEdit{{
+		return "", h.applyEdit(ctx, "Update hash", versionedEdit(doc.uri, version, []TextEdit{{
 			Range: toProtocolRange(update.field.Range), NewText: text,
 		}}))
 	})
@@ -182,9 +167,9 @@ func (h *Handler) updateHash(ctx context.Context, argument json.RawMessage) erro
 
 // applyEdit asks the editor to make an edit. The editor checks the version.
 func (h *Handler) applyEdit(ctx context.Context, label string, change *WorkspaceEdit) error {
-	h.mu.RLock()
+	h.mu.Lock()
 	caller := h.caller
-	h.mu.RUnlock()
+	h.mu.Unlock()
 	if caller == nil {
 		return errors.New("the editor is not connected")
 	}

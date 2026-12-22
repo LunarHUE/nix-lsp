@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,7 +195,7 @@ func TestFormattingStops(t *testing.T) {
 		defer cancel()
 		waitFor(started)
 	}()
-	if edits, err := formatRequest(t, ctx, handler, uri); edits != nil || err != context.Canceled {
+	if edits, err := formatRequest(t, ctx, handler, uri); len(edits) != 0 || !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v and error %v, want only a cancelled one", edits, err)
 	}
 
@@ -208,7 +209,7 @@ func TestFormattingStops(t *testing.T) {
 		}))
 		writeFile(t, started+"3", "")
 	}()
-	if edits, err := formatRequest(t, context.Background(), handler, uri); edits != nil || err != nil {
+	if edits, err := formatRequest(t, context.Background(), handler, uri); len(edits) != 0 || err != nil {
 		t.Errorf("got %v and error %v, want nothing after an edit", edits, err)
 	}
 	if messages := messagesOf(client, 0, false); len(messages) != 0 {

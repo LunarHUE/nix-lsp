@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"unsafe"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/textpos"
 )
@@ -517,6 +518,16 @@ func (n Node) Text() string {
 		return ""
 	}
 	return string(n.content[n.StartByte():n.EndByte()])
+}
+
+// View is Text without the copy. The string keeps the whole source in memory, so
+// it is for values that live no longer than the tree.
+func (n Node) View() string {
+	if n.source == nil {
+		return ""
+	}
+	text := n.content[n.StartByte():n.EndByte()]
+	return unsafe.String(unsafe.SliceData(text), len(text))
 }
 
 // Range returns this node's LSP range.

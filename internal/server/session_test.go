@@ -169,7 +169,7 @@ func (r *rig) git(args ...string) {
 func (r *rig) open(name string, version int, text string) { r.openAs(r.uri(name), name, version, text) }
 
 func (r *rig) openAs(uri, name string, version int, text string) {
-	doc := &Document{URI: uri, Version: version, File: facts.NewFile([]byte(text))}
+	doc := &Document{URI: uri, Version: &version, File: facts.NewFile([]byte(text))}
 	r.session.Update(func(next *Snapshot) []string { next.Open[r.path(name)] = doc; return nil })
 }
 
@@ -217,8 +217,8 @@ func (r *rig) wantFresh(context string) {
 		r.t.Fatalf("%s: client shows\n%v\nwant, as a fresh session does,\n%v", context, got, want)
 	}
 	for _, doc := range snap.Open {
-		if got := r.shown[doc.URI]; len(got.Diagnostics) > 0 && (got.Version == nil || *got.Version != doc.Version) {
-			r.t.Fatalf("%s: %s shows version %v, want %d", context, doc.URI, got.Version, doc.Version)
+		if got := r.shown[doc.URI]; len(got.Diagnostics) > 0 && (got.Version == nil || *got.Version != *doc.Version) {
+			r.t.Fatalf("%s: %s shows version %v, want %d", context, doc.URI, got.Version, *doc.Version)
 		}
 	}
 }
@@ -229,6 +229,10 @@ func needGit(t *testing.T) {
 		t.Skip("git not available")
 	}
 }
+
+// The parsers are made at the first parse. A bubble that made them would keep
+// their channel to itself.
+func init() { _, _ = syntax.Parse(nil) }
 
 func bubble(t *testing.T, f func(t *testing.T, r *rig)) {
 	t.Helper()
@@ -264,7 +268,7 @@ func TestBurstPublishesEveryFile(t *testing.T) {
 		if got := len(c.messages()); got != files {
 			t.Errorf("%d files published, want %d", got, files)
 		}
-		if peak.Load() > maxBackground {
+		if int(peak.Load()) > maxBackground {
 			t.Errorf("%d closed files computed at once, want at most %d", peak.Load(), maxBackground)
 		}
 		if err := session.Close(t.Context()); err != nil {
@@ -448,14 +452,18 @@ func TestDatasetLoadOrderIrrelevant(t *testing.T) {
 // Every background slot is held by a compute that ignores cancellation, and a
 // refresh of another open file is waiting for one.
 func TestEditedFileNeverWaitsForBackground(t *testing.T) {
+	var open []string
+	for i := range maxBackground + 1 {
+		open = append(open, fmt.Sprintf("open%d.nix", i))
+	}
 	for name, others := range map[string][]string{
 		"closed files": nil,
-		// Two of these hold the background slots and one waits for a slot.
-		"open files": {"b.nix", "c.nix", "d.nix"},
+		// These hold every background slot, and one of them waits for a slot.
+		"open files": open,
 	} {
 		t.Run(name, func(t *testing.T) {
 			bubble(t, func(t *testing.T, r *rig) {
-				for i := range 20 {
+				for i := range maxBackground + 1 {
 					r.write(fmt.Sprintf("%d.nix", i), brokenNix)
 				}
 				for _, other := range append(others, "a.nix") {
@@ -613,7 +621,7 @@ func TestBlockedPublishStopsAtClose(t *testing.T) {
 			return withMessage(address(snap, path), "x"), nil
 		}, func(ctx context.Context, _ publishDiagnosticsParams) { <-ctx.Done() })
 		for version := range 3 {
-			doc := &Document{Version: version, File: facts.NewFile(nil)}
+			doc := &Document{Version: &version, File: facts.NewFile(nil)}
 			session.Update(func(next *Snapshot) []string { next.Open["/w/a.nix"] = doc; return nil })
 			synctest.Wait()
 		}
@@ -682,6 +690,20 @@ func TestStateChangeBeforeFirstTrack(t *testing.T) {
 	})
 }
 
+// entries returns how many paths the session remembers.
+func (r *rig) entries() int {
+	r.session.mu.Lock()
+	defer r.session.mu.Unlock()
+	return len(r.session.items)
+}
+
+// queued reports whether the session still holds a queue.
+func (r *rig) queued() bool {
+	r.session.mu.Lock()
+	defer r.session.mu.Unlock()
+	return r.session.queue != nil
+}
+
 // A closed file that never had diagnostics costs no publish and no memory, and a
 // file whose diagnostics are gone is cleared once and then forgotten.
 func TestCleanFilesLeaveNothing(t *testing.T) {
@@ -700,17 +722,17 @@ func TestCleanFilesLeaveNothing(t *testing.T) {
 		if err := r.session.WaitIdle(ctx); err != nil {
 			t.Error(err)
 		}
-		if r.total() != 1 || len(r.session.items) != 1 || r.session.Pending() != 0 {
+		if r.total() != 1 || r.entries() != 1 || r.session.Pending() != 0 {
 			t.Errorf("%d publishes, %d entries, %d pending, want 1, 1 and 0",
-				r.total(), len(r.session.items), r.session.Pending())
+				r.total(), r.entries(), r.session.Pending())
 		}
 		for range 2 {
 			r.write("bad.nix", "{ }")
 			r.scan("bad.nix")
 			r.settle()
 		}
-		if r.total() != 2 || len(r.session.items) != 0 || r.session.queue != nil {
-			t.Errorf("%d publishes, %d entries, want 2 and none", r.total(), len(r.session.items))
+		if r.total() != 2 || r.entries() != 0 || r.queued() {
+			t.Errorf("%d publishes, %d entries, want 2 and none", r.total(), r.entries())
 		}
 	})
 }
@@ -772,7 +794,10 @@ func TestInterleavings(t *testing.T) {
 
 func TestRandomEventsMatchFreshSession(t *testing.T) {
 	opts, pkgs := loadDatasets(t)
-	for seed := range uint64(60) {
+	// Raise this after a change to the session. A seed takes about 0.2 s, most of it
+	// spent starting git.
+	const seeds = 15
+	for seed := range uint64(seeds) {
 		root := t.TempDir()
 		synctest.Test(t, func(t *testing.T) { randomEvents(t, seed, root, opts, pkgs) })
 	}

@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -39,11 +38,7 @@ func dialectWorkspace(t *testing.T, handler *Handler, files map[string]string, p
 	if _, err := handler.Handle(context.Background(), "initialize", mustJSON(t, all)); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := handler.WaitForWorkspace(ctx); err != nil {
-		t.Fatal(err)
-	}
+	settle(t, handler)
 	return uris
 }
 
@@ -59,24 +54,29 @@ func configure(t *testing.T, handler *Handler, settings any) {
 // others.
 func waitForReports(t *testing.T, handler *Handler, uri string, want ...string) {
 	t.Helper()
-	deadline := time.After(10 * time.Second)
-	for {
-		handler.mu.RLock()
-		published := handler.diagPublished
+	messages := func() ([]string, <-chan struct{}) {
+		diagnostics, changed := shown(handler, uri)
 		var got []string
-		for _, d := range handler.diagnostics[uri] {
+		for _, d := range diagnostics {
 			got = append(got, d.Message)
 		}
-		done := handler.diagGeneration[uri] > 0
-		handler.mu.RUnlock()
-		if done && slices.EqualFunc(got, want, strings.HasSuffix) {
-			return
+		return got, changed
+	}
+	deadline := time.After(testTimeout)
+	for {
+		got, changed := messages()
+		if slices.EqualFunc(got, want, strings.HasSuffix) {
+			break
 		}
 		select {
-		case <-published:
+		case <-changed:
 		case <-deadline:
 			t.Fatalf("diagnostics = %q, want %q", got, want)
 		}
+	}
+	settle(t, handler)
+	if got, _ := messages(); !slices.EqualFunc(got, want, strings.HasSuffix) {
+		t.Fatalf("diagnostics = %q in the end, want %q", got, want)
 	}
 }
 
@@ -85,7 +85,7 @@ func setting(version string) map[string]any {
 }
 
 func TestDialectSetting(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	uris := dialectWorkspace(t, handler, map[string]string{"open.nix": dialectSource, "closed.nix": dialectSource}, setting("2.18"))
 	openDocument(t, handler, uris["open.nix"], dialectSource)
@@ -145,7 +145,7 @@ esac
 
 func TestDialectDetected(t *testing.T) {
 	calls := fakeNix(t, "nix (Nix) 2.30.1", "nix-command")
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	handler.EnableNixDetection()
 	flake := `{ outputs = { self }: { }; }`
@@ -185,7 +185,7 @@ func mustPath(t *testing.T, uri string) string {
 
 func TestDialectFlakeFeatures(t *testing.T) {
 	fakeNix(t, "nix (Nix) 2.30.1", "flakes")
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	handler.EnableNixDetection()
 	flake := func(features string) string {
@@ -201,7 +201,7 @@ func TestDialectFlakeFeatures(t *testing.T) {
 
 // configClient is a client that has the settings on its side.
 type configClient struct {
-	mu       sync.Mutex
+	recorder
 	version  any
 	asked    []string
 	messages []string
@@ -222,19 +222,19 @@ func (c *configClient) Call(_ context.Context, method string, params, result any
 	return nil
 }
 
-func (c *configClient) Notify(_ context.Context, method string, params any) error {
+func (c *configClient) Notify(ctx context.Context, method string, params any) error {
 	if method == "window/showMessage" {
 		data, _ := json.Marshal(params)
 		c.mu.Lock()
 		c.messages = append(c.messages, string(data))
 		c.mu.Unlock()
 	}
-	return nil
+	return c.recorder.Notify(ctx, method, params)
 }
 
 func TestDialectPulledFromClient(t *testing.T) {
 	client := &configClient{version: "2.18"}
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	handler.SetCaller(client)
 	handler.SetNotifier(client)
@@ -250,30 +250,24 @@ func TestDialectPulledFromClient(t *testing.T) {
 	client.mu.Unlock()
 	configure(t, handler, nil)
 	waitForReports(t, handler, uris["a.nix"])
-	// The server sends the message in the background.
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		client.mu.Lock()
-		sent := len(client.messages) > 0
-		client.mu.Unlock()
-		if sent {
-			break
-		}
-	}
 
+	// The message has its own goroutine, so it can come after the diagnostics.
+	messagesOf(client, 0, true)
+	handler.Close()
 	client.mu.Lock()
 	defer client.mu.Unlock()
+	if len(client.messages) != 1 || !strings.Contains(client.messages[0], "newest") {
+		t.Errorf("messages = %q, want one about the bad version", client.messages)
+	}
 	if !slices.ContainsFunc(client.asked, func(s string) bool {
 		return strings.HasPrefix(s, "client/registerCapability") && strings.Contains(s, `"section":"nixls"`)
 	}) {
 		t.Errorf("the server did not ask for configuration changes: %q", client.asked)
 	}
-	if len(client.messages) != 1 || !strings.Contains(client.messages[0], "newest") {
-		t.Errorf("messages = %q, want one about the bad version", client.messages)
-	}
 }
 
 func TestBuiltinHover(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := `{ a = builtins.warn "x" 1; b = toString 1; inherit (builtins) getFlake; c = lib.warn; }`
 	uris := dialectWorkspace(t, handler, map[string]string{"a.nix": src}, setting("2.18"))
@@ -309,7 +303,7 @@ func TestBuiltinHover(t *testing.T) {
 }
 
 func TestBuiltinCompletion(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	src := `{ a = builtins.wa; b = builtins.conv; c = builtins.ma; }`
 	uris := dialectWorkspace(t, handler, map[string]string{"a.nix": src}, setting("2.18"))

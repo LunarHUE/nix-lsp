@@ -10,13 +10,12 @@ import (
 // documented items (options, packages, well-known helpers) without their
 // markdown to stay lean; the client echoes the full item — including the opaque
 // Data payload — back here when one is selected, and this fills the deferred
-// Documentation. It is a purely cosmetic enrichment, so it never errors: a
-// missing Data, an unloaded index, or an unknown entry all round-trip the item
-// unchanged.
+// Documentation. It is a purely cosmetic enrichment, so a missing
+// Data, an unloaded index, or an unknown entry all round-trip the item unchanged.
 func (h *Handler) completionResolve(params json.RawMessage) (any, error) {
-	var item CompletionItem
-	if err := json.Unmarshal(params, &item); err != nil {
-		return nil, nil
+	item, err := decode[CompletionItem]("completionItem/resolve", params)
+	if err != nil {
+		return nil, err
 	}
 	if item.Data == nil {
 		return item, nil

@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -75,26 +74,30 @@ type CompletionList struct {
 // nixpkgs attributes, with-pkgs names, and lexically visible local names). Every
 // position that matches nothing returns null.
 func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded textDocumentPositionParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
+	decoded, err := decode[textDocumentPositionParams]("completion", params)
+	if err != nil {
+		return nil, err
 	}
-	pos := syntax.Position{Line: decoded.Position.Line, Character: decoded.Position.Character}
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil || !doc.isNix() {
+		return nil, err
+	}
+	pos := syntax.Position(decoded.Position)
 
-	// Root flake.nix flake completions win when they apply; their behavior and
-	// priority are unchanged, so a follows/formals position never reaches the
-	// contextual path below.
-	if fileID, ok := h.rootFlakeInputForURI(decoded.TextDocument.URI); ok {
-		if model, err := facts.FlakeModel(ctx, h.memo, fileID); err == nil && model != nil {
-			if tree, err := facts.ParseTree(ctx, h.memo, fileID); err == nil && tree != nil {
-				if items := flakeCompletionAt(model, tree, pos); len(items) > 0 {
-					return items, nil
-				}
-			}
+	if doc.isRootFlake() {
+		model, err := doc.file.FlakeModel(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if items := flakeCompletionAt(model, doc.tree, pos); len(items) > 0 {
+			return items, nil
 		}
 	}
-
-	if list := h.contextCompletion(ctx, decoded.TextDocument.URI, pos); list != nil {
+	file, err := doc.file.Scopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if list := h.contextCompletion(doc, file, pos); list != nil {
 		return list, nil
 	}
 	return nil, nil

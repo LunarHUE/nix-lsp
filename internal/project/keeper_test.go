@@ -108,6 +108,15 @@ func TestChangeListsAffectedFiles(t *testing.T) {
 	step("import created", "a.nix new.nix", "")
 	runGit(t, root, "add", "new.nix")
 	step("import staged", "a.nix", "")
+
+	// A build makes made.nix from this template, so its absence is no mistake.
+	keeper.Track(b, refs("./made.nix"))
+	tree(t, root, "made.nix.in", "{}")
+	step("template created", "b.nix", "", filepath.Join(root, "made.nix.in"))
+	if target := keeper.Resolve(b, refs("./made.nix"))[0].Target; target.Exists != imports.Missing || !target.Generated {
+		t.Errorf("target = %+v, want a missing one that is generated", target)
+	}
+	keeper.Track(b, refs("./d/c.nix"))
 	remove(t, filepath.Join(root, "d"))
 	step("directory deleted", "b.nix", "c.nix", filepath.Join(root, "d"))
 	writeFile(t, filepath.Join(root, "flake.lock"), "{}")

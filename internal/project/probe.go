@@ -64,7 +64,7 @@ func (p *prober) target(path string) imports.Target {
 	info, err := os.Stat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
-		return imports.Target{Path: path, Exists: imports.Missing}
+		return imports.Target{Path: path, Exists: imports.Missing, Generated: isFile(path + ".in")}
 	case err != nil:
 		return imports.Target{Path: path}
 	}
@@ -74,6 +74,11 @@ func (p *prober) target(path string) imports.Target {
 	}
 	target.Git = p.status(target.Path)
 	return target
+}
+
+func isFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // status reports whether git tracks the existing file or directory at path,

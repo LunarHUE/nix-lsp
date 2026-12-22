@@ -2,7 +2,7 @@
   "baseline": {
     "missing-import": 12,
     "unknown-package": 9,
-    "untracked-import": 1
+    "untracked-import": 0
   },
   "allow": [
     {"path": "NixOS__nixos-hardware/lenovo/thinkpad/z/gen2/default.nix", "code": "systemd-wrong-section", "reason": "systemd really ignores this key here, so the finding is right"},
@@ -23,7 +23,6 @@
     {"path": "NixOS__nixfmt/test/diff/idioms_pkgs_5/in.nix", "code": "missing-import", "reason": "formatter test copied from nixpkgs without the files it imports"},
     {"path": "NixOS__nixfmt/test/diff/idioms_pkgs_5/out-pure.nix", "code": "missing-import", "reason": "formatter test copied from nixpkgs without the files it imports"},
     {"path": "NixOS__nixfmt/test/diff/idioms_pkgs_5/out.nix", "code": "missing-import", "reason": "formatter test copied from nixpkgs without the files it imports"},
-    {"path": "NixOS__nixos-hardware/lenovo/thinkpad/x13-yoga/default.nix", "code": "missing-import", "reason": "the repository has no such file"},
     {"path": "divnix__digga/default.nix", "code": "missing-import", "reason": "the repository has no such file"},
     {"path": "divnix__digga/shell.nix", "code": "missing-import", "reason": "the repository has no such file"},
     {"path": "gvolpe__nix-config/home/overlays/beauty-line/default.nix", "code": "missing-import", "reason": "the repository has no such file"},

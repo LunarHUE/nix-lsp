@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // optionsFixturePath returns the absolute path to the shared decompressed
@@ -31,15 +30,11 @@ func initWithOptions(t *testing.T, handler *Handler, root, optionsPath string) {
 	if _, err := handler.Handle(context.Background(), "initialize", mustJSON(t, params)); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := handler.WaitForWorkspace(ctx); err != nil {
-		t.Fatalf("WaitForWorkspace error = %v", err)
-	}
+	settle(t, handler)
 }
 
 func TestOptionsLoadFromFixture(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithOptions(t, handler, t.TempDir(), optionsFixturePath(t))
@@ -54,7 +49,7 @@ func TestOptionsLoadFromFixture(t *testing.T) {
 }
 
 func TestOptionsPathOffStaysNil(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	initWithOptions(t, handler, t.TempDir(), "off")
@@ -65,7 +60,7 @@ func TestOptionsPathOffStaysNil(t *testing.T) {
 }
 
 func TestOptionsPathMissingFileStaysNil(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	missing := filepath.Join(t.TempDir(), "does-not-exist.json")
@@ -81,7 +76,7 @@ func TestOptionsPathMissingFileStaysNil(t *testing.T) {
 const modFixture = "{ pkgs, ... }: { networking.firewall.allowedTCPPorts = [ 22 ]; }"
 
 func TestHandlerHoverOptionDoc(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -122,7 +117,7 @@ func TestHandlerHoverOptionDoc(t *testing.T) {
 // (explicit-path) load records no channel, so the "Declared in" line stays and no
 // GitHub link is emitted.
 func TestHandlerHoverOptionFixtureNoLink(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -147,7 +142,7 @@ func TestHandlerHoverOptionFixtureNoLink(t *testing.T) {
 }
 
 func TestHandlerHoverOptionOffReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -164,7 +159,7 @@ func TestHandlerHoverOptionOffReturnsNull(t *testing.T) {
 }
 
 func TestHandlerHoverOptionOnValueReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -182,7 +177,7 @@ func TestHandlerHoverOptionOnValueReturnsNull(t *testing.T) {
 }
 
 func TestHandlerHoverOptionInstanceSegmentFallsBackToPrefix(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	const mod = "{ config, ... }: { systemd.services.demo-web.serviceConfig = {}; }"
@@ -210,7 +205,7 @@ func TestHandlerHoverOptionInstanceSegmentFallsBackToPrefix(t *testing.T) {
 }
 
 func TestHandlerHoverOptionWildcardHeaderUsesInstanceName(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	const mod = "{ config, ... }: { systemd.services.demo-web = { description = \"demo\"; }; }"

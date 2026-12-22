@@ -71,7 +71,7 @@ var intentionallyUnadvertised = []string{
 // tests do and returns the ServerCapabilities the server actually advertises.
 func initializeCapabilities(t *testing.T) lsp.ServerCapabilities {
 	t.Helper()
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	result, err := handler.Handle(context.Background(), lsp.MethodInitialize, nil)

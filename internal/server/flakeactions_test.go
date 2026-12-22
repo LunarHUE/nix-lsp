@@ -94,7 +94,7 @@ const unusedSugarFlake = "{\n" +
 	"}\n"
 
 func TestFlakeActionRemoveUnusedInputSugar(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -126,7 +126,7 @@ func TestFlakeActionRemoveUnusedInputSugar(t *testing.T) {
 }
 
 func TestFlakeActionAddUnusedInputToOutputs(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -163,7 +163,7 @@ func TestFlakeActionAddUnusedInputToOutputs(t *testing.T) {
 }
 
 func TestFlakeActionRemoveUnusedInputNested(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -196,7 +196,7 @@ func TestFlakeActionRemoveUnusedInputNested(t *testing.T) {
 }
 
 func TestFlakeActionRemoveMultipleSugarBindings(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -231,7 +231,7 @@ func TestFlakeActionRemoveMultipleSugarBindings(t *testing.T) {
 }
 
 func TestFlakeActionDidYouMeanFollows(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -271,7 +271,7 @@ func TestFlakeActionDidYouMeanFollows(t *testing.T) {
 }
 
 func TestFlakeActionDidYouMeanPreservesRemainder(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -295,7 +295,7 @@ func TestFlakeActionDidYouMeanPreservesRemainder(t *testing.T) {
 }
 
 func TestFlakeActionDidYouMeanNoSuggestionWhenFar(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -311,13 +311,13 @@ func TestFlakeActionDidYouMeanNoSuggestionWhenFar(t *testing.T) {
 	uri := flakeActionWorkspace(t, handler, src, 1)
 
 	line, char := posOf(t, src, "\"zzz\"", 0)
-	if actions := requestCodeActions(t, handler, uri, line, char, line, char+5, nil); actions != nil {
-		t.Fatalf("actions for distance-3 target = %+v, want null", actions)
+	if actions := requestCodeActions(t, handler, uri, line, char, line, char+5, nil); len(actions) != 0 {
+		t.Fatalf("actions for distance-3 target = %+v, want none", actions)
 	}
 }
 
 func TestFlakeActionUsedInputHasNoAction(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -327,13 +327,13 @@ func TestFlakeActionUsedInputHasNoAction(t *testing.T) {
 	// nixpkgs is consumed by the outputs formals, so it carries no diagnostic and
 	// no remove/add action.
 	line, char := posOf(t, unusedSugarFlake, "nixpkgs", 0)
-	if actions := requestCodeActions(t, handler, uri, line, char, line, char+7, nil); actions != nil {
-		t.Fatalf("actions on used input = %+v, want null", actions)
+	if actions := requestCodeActions(t, handler, uri, line, char, line, char+7, nil); len(actions) != 0 {
+		t.Fatalf("actions on used input = %+v, want none", actions)
 	}
 }
 
 func TestFlakeActionRangeElsewhereHasNoAction(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -341,13 +341,13 @@ func TestFlakeActionRangeElsewhereHasNoAction(t *testing.T) {
 	uri := flakeActionWorkspace(t, handler, unusedSugarFlake, 1)
 
 	// The opening `{` line does not overlap the unused-input diagnostic on `dead`.
-	if actions := requestCodeActions(t, handler, uri, 0, 0, 0, 1, nil); actions != nil {
-		t.Fatalf("actions for range elsewhere = %+v, want null", actions)
+	if actions := requestCodeActions(t, handler, uri, 0, 0, 0, 1, nil); len(actions) != 0 {
+		t.Fatalf("actions for range elsewhere = %+v, want none", actions)
 	}
 }
 
 func TestFlakeActionAbsentOnNonRootFile(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -359,8 +359,8 @@ func TestFlakeActionAbsentOnNonRootFile(t *testing.T) {
 	openDocument(t, handler, otherURI, unusedSugarFlake)
 
 	line, char := posOf(t, unusedSugarFlake, "dead", 0)
-	if actions := requestCodeActions(t, handler, otherURI, line, char, line, char+4, nil); actions != nil {
-		t.Fatalf("actions on non-root file = %+v, want null", actions)
+	if actions := requestCodeActions(t, handler, otherURI, line, char, line, char+4, nil); len(actions) != 0 {
+		t.Fatalf("actions on non-root file = %+v, want none", actions)
 	}
 }
 
@@ -369,7 +369,7 @@ func TestFlakeActionAbsentOnNonRootFile(t *testing.T) {
 // wait is needed.
 func flakeActionsAt(t *testing.T, src, needle string) (string, []CodeAction) {
 	t.Helper()
-	handler := NewHandler()
+	handler := newTestHandler()
 	t.Cleanup(handler.Close)
 	handler.SetNotifier(&captureNotifier{messages: make(chan publishDiagnosticsParams, 32)})
 	root := t.TempDir()

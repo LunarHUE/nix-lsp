@@ -7,8 +7,9 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
-	"strings"
 	"testing"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 func TestDetectRootPrefersNearestFlake(t *testing.T) {
@@ -74,7 +75,7 @@ func TestDetectRootAcceptsFileURI(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "flake.nix"), "{}")
 	start := filepath.Join(root, "nested", "default.nix")
-	uri, err := PathToURI(start)
+	uri, err := vfs.PathToURI(start)
 	if err != nil {
 		t.Fatalf("PathToURI() error = %v", err)
 	}
@@ -111,28 +112,10 @@ func TestCrawlSkipsCacheAndHiddenVCSDirs(t *testing.T) {
 		"pkg/b.nix",
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Discover() paths = %v, want %v", got, want)
+		t.Fatalf("discover() paths = %v, want %v", got, want)
 	}
 	if !sort.StringsAreSorted(got) {
-		t.Fatalf("Discover() paths are not sorted: %v", got)
-	}
-	for _, file := range files {
-		if !strings.HasPrefix(file.URI, "file://") {
-			t.Fatalf("File.URI = %q, want file:// prefix", file.URI)
-		}
-	}
-}
-
-func TestCrawlGracefullyMarksUntrackedOutsideGit(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "flake.nix"), "{}")
-
-	files := discoverForTest(t, root).Files
-	if len(files) != 1 {
-		t.Fatalf("Discover() returned %d files, want 1", len(files))
-	}
-	if files[0].GitTracked {
-		t.Fatal("Discover() GitTracked = true outside git, want false")
+		t.Fatalf("discover() paths are not sorted: %v", got)
 	}
 }
 
@@ -148,57 +131,15 @@ func TestDiscoverMarksGitTrackedFiles(t *testing.T) {
 	writeFile(t, filepath.Join(root, "untracked.nix"), "{}")
 	runGit(t, root, "add", "flake.nix", "tracked.nix")
 
-	workspace, err := Discover(root)
-	if err != nil {
-		t.Fatalf("Discover() error = %v", err)
-	}
-	if !workspace.HasFlake {
+	state := discoverForTest(t, root)
+	if !state.HasFlake {
 		t.Fatal("HasFlake = false, want true")
 	}
-	if !workspace.HasGit {
-		t.Fatal("HasGit = false, want true")
+	if !tracked(state, filepath.Join(root, "tracked.nix")) {
+		t.Fatal("tracked.nix is not tracked")
 	}
-
-	files := make(map[string]File, len(workspace.Files))
-	for _, file := range workspace.Files {
-		rel, err := filepath.Rel(root, file.Path)
-		if err != nil {
-			t.Fatalf("Rel() error = %v", err)
-		}
-		files[filepath.ToSlash(rel)] = file
-	}
-	if !files["tracked.nix"].GitTracked {
-		t.Fatal("tracked.nix GitTracked = false, want true")
-	}
-	if files["untracked.nix"].GitTracked {
-		t.Fatal("untracked.nix GitTracked = true, want false")
-	}
-}
-
-func TestURIConversionRoundTrips(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "with space.nix")
-
-	uri, err := PathToURI(path)
-	if err != nil {
-		t.Fatalf("PathToURI() error = %v", err)
-	}
-	if strings.Contains(uri, " ") {
-		t.Fatalf("PathToURI() = %q, want escaped spaces", uri)
-	}
-
-	got, err := URIToPath(uri)
-	if err != nil {
-		t.Fatalf("URIToPath() error = %v", err)
-	}
-	want := normalizeForTest(t, path)
-	if got != want {
-		t.Fatalf("URIToPath(PathToURI(path)) = %q, want %q", got, want)
-	}
-}
-
-func TestURIRejectsUnsupportedSchemes(t *testing.T) {
-	if _, err := URIToPath("https://example.com/file.nix"); err == nil {
-		t.Fatal("URIToPath() error = nil, want unsupported scheme error")
+	if tracked(state, filepath.Join(root, "untracked.nix")) {
+		t.Fatal("untracked.nix is tracked")
 	}
 }
 
@@ -214,7 +155,7 @@ func writeFile(t *testing.T, path, content string) {
 
 func normalizeForTest(t *testing.T, path string) string {
 	t.Helper()
-	normalized, err := NormalizePath(path)
+	normalized, err := vfs.NormalizePath(path)
 	if err != nil {
 		t.Fatalf("NormalizePath() error = %v", err)
 	}
@@ -230,11 +171,11 @@ func runGit(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func relativePaths(t *testing.T, root string, files []File) []string {
+func relativePaths(t *testing.T, root string, files []string) []string {
 	t.Helper()
 	paths := make([]string, 0, len(files))
 	for _, file := range files {
-		rel, err := filepath.Rel(root, file.Path)
+		rel, err := filepath.Rel(root, file)
 		if err != nil {
 			t.Fatalf("Rel() error = %v", err)
 		}

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
-	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 const (
@@ -22,13 +21,9 @@ const (
 )
 
 // pathCompletion offers the files and directories in the directory that a relative
-// path in the file at uri names so far. A name that a path literal cannot hold is
+// path in file names so far. A name that a path literal cannot hold is
 // left out, and a hidden one shows only once a dot is typed.
-func pathCompletion(uri string, cctx scopes.CompletionContext) *CompletionList {
-	file, err := vfs.URIToPath(uri)
-	if err != nil {
-		return nil
-	}
+func pathCompletion(file string, cctx scopes.CompletionContext) *CompletionList {
 	dir := filepath.Join(filepath.Dir(file), cctx.Prefix[0])
 	entries, more := readDir(dir)
 	entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool {

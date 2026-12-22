@@ -12,8 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/format"
+	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
@@ -100,44 +100,34 @@ func (f *formatterSetting) find(path string) ([]string, error) {
 // formatting answers textDocument/formatting with the edits of the formatter. When
 // that does not work it shows why and changes nothing.
 func (h *Handler) formatting(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded struct {
-		TextDocument textDocumentIdentifier `json:"textDocument"`
-	}
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
-	}
-	uri := decoded.TextDocument.URI
-	fileID, ok := h.optionFileInputForURI(uri)
-	if !ok {
-		return nil, nil
-	}
-	path, err := vfs.URIToPath(uri)
+	decoded, err := decode[textDocumentParams](lsp.MethodTextDocumentFormatting, params)
 	if err != nil {
-		return nil, nil
+		return nil, err
 	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return nil, nil
+	edits := []TextEdit{}
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil || doc == nil || !doc.isNix() {
+		return edits, err
 	}
-	formatted, err := h.runFormatter(ctx, path, tree.Content())
+	source := doc.file.Content()
+	formatted, err := h.runFormatter(ctx, doc.path, source)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if err == format.ErrNone && h.formatter.missing.Swap(true) {
-		return nil, nil // an editor that formats on save asks each time
+		return edits, nil // an editor that formats on save asks each time
 	}
 	if err != nil {
-		h.notifyClient("window/showMessage", 2, err.Error())
-		return nil, nil
+		h.notifyClient("window/showMessage", messageWarning, err.Error())
+		return edits, nil
 	}
 	// The user may have typed while the formatter ran.
-	if now, ok := h.optionFileInputForURI(uri); !ok || now != fileID {
-		return nil, nil
+	if now := h.session.Snapshot().file(doc.path); now == nil || !bytes.Equal(now.Content(), source) {
+		return edits, nil
 	}
-	edits := []TextEdit{}
-	for _, e := range format.Edits(tree.Content(), formatted) {
+	for _, e := range format.Edits(source, formatted) {
 		edits = append(edits, TextEdit{
-			Range:   toProtocolRange(syntax.Range{Start: tree.PositionAt(e.Start), End: tree.PositionAt(e.End)}),
+			Range:   toProtocolRange(syntax.Range{Start: doc.tree.PositionAt(e.Start), End: doc.tree.PositionAt(e.End)}),
 			NewText: e.Text,
 		})
 	}

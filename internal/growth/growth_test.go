@@ -28,9 +28,9 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 	"github.com/wesleybaldwin/nix-lsp/internal/format"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
-	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/server"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
+	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 // steps counts the executed function and loop bodies of the module's own code. It
@@ -159,7 +159,7 @@ func newInput(t testing.TB, source string) *input {
 		offset += i
 	}
 	in.middle = in.tree.PositionAt(offset)
-	uri, err := project.PathToURI(in.path)
+	uri, err := vfs.PathToURI(in.path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,10 +175,22 @@ func newInput(t testing.TB, source string) *input {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The document is never opened, so no background diagnostics run beside the
-	// counted request.
+	// The document is open, so its facts are kept from one request to the next, and
+	// its diagnostics are done, so nothing runs beside the counted request.
 	in.handler = server.NewHandler()
 	t.Cleanup(in.handler.Close)
+	params, err := json.Marshal(map[string]any{
+		"textDocument": map[string]any{"uri": uri, "version": 1, "text": source},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.handler.Handle(context.Background(), lsp.MethodTextDocumentDidOpen, params); err != nil {
+		t.Fatal(err)
+	}
+	if err := in.handler.WaitIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	return in
 }
 
@@ -193,8 +205,8 @@ var stages = map[string]func(in *input){
 	"mistakes": func(in *input) {
 		mistakes.Check(in.tree, in.scopes, mistakes.Options{Module: true, Data: in.options})
 	},
-	"import edges": func(in *input) { imports.Analyze(in.path, in.tree, nil) },
-	"all paths":    func(in *input) { imports.AnalyzeAllPaths(in.path, in.tree, nil) },
+	"import edges": func(in *input) { imports.Refs(in.tree) },
+	"all paths":    func(in *input) { imports.AllRefs(in.tree) },
 	"flake inputs": func(in *input) { flake.AnalyzeInputs(in.tree) },
 	"fetcher":      func(in *input) { fetchers.At(in.tree, in.scopes, in.middle) },
 	"last fetcher": func(in *input) {
@@ -361,7 +373,7 @@ func openFlake(t testing.TB, n int) (*server.Handler, json.RawMessage) {
 			t.Fatal(err)
 		}
 	}
-	uri, err := project.PathToURI(filepath.Join(dir, "flake.nix"))
+	uri, err := vfs.PathToURI(filepath.Join(dir, "flake.nix"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +418,7 @@ func index(t testing.TB, dir string) {
 // openWorkspace opens dir as a workspace and waits for the initial indexing.
 func openWorkspace(t testing.TB, dir string) *server.Handler {
 	t.Helper()
-	uri, err := project.PathToURI(dir)
+	uri, err := vfs.PathToURI(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +433,7 @@ func openWorkspace(t testing.TB, dir string) *server.Handler {
 	if _, err := handler.Handle(context.Background(), lsp.MethodInitialize, params); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := handler.WaitForWorkspace(context.Background()); err != nil {
+	if err := handler.WaitIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	return handler

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,7 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
@@ -65,14 +65,15 @@ func (h *Handler) EnableOptionsDownload() {
 // openDatasets creates the stores. A nil fetch turns downloads off.
 func (h *Handler) openDatasets(fetch dataset.Fetcher, dir string) {
 	h.download = fetch != nil
-	h.options = dataset.New(optionsSpec, fetch, dir, h.refreshOpenDiagnostics)
-	h.packages = dataset.New(packagesSpec, fetch, dir, h.refreshOpenDiagnostics)
+	h.options = dataset.New(optionsSpec, fetch, dir, h.datasetsChanged)
+	h.packages = dataset.New(packagesSpec, fetch, dir, h.datasetsChanged)
 }
 
 // configureDatasets applies the client's settings. It runs before workspace
 // discovery, whose result picks the channel for the datasets the client did not
 // set. Nothing loads until a request needs it.
 func (h *Handler) configureDatasets(params json.RawMessage) {
+	// A mistake in these settings must not keep the server from starting.
 	var settings initializeDatasetParams
 	if json.Unmarshal(params, &settings) != nil {
 		settings = initializeDatasetParams{}
@@ -89,14 +90,15 @@ func (h *Handler) configureDatasets(params json.RawMessage) {
 	}
 }
 
-// selectChannels points the downloaded datasets at the channel the current flake
-// lock names. The mutex keeps a slower caller from applying an older lock last.
-func (h *Handler) selectChannels() {
+// selectChannels points the downloaded datasets at the channel named by content,
+// the project's flake.lock. The Keeper calls it for each change, in order.
+func (h *Handler) selectChannels(content []byte) {
 	h.datasetMu.Lock()
 	defer h.datasetMu.Unlock()
-	lock, _, err := facts.FlakeLock(h.bgCtx, h.memo)
+	// Without a readable lock the channel is a guess, which the ID says.
+	lock, err := flake.ParseLock(content)
 	if err != nil {
-		return // the handler is closing
+		lock = nil
 	}
 	channels := flake.NixpkgsChannels(lock)
 	if h.autoOptions {
@@ -105,4 +107,35 @@ func (h *Handler) selectChannels() {
 	if h.autoPackages {
 		h.packages.Want(channels.Packages)
 	}
+}
+
+// datasetsChanged brings the loaded datasets into the session. It reads them
+// inside Update, so the last call always installs the newest.
+func (h *Handler) datasetsChanged() {
+	h.session.Update(func(next *Snapshot) []string {
+		next.Options, next.Packages = h.options.Loaded(), h.packages.Loaded()
+		return nil
+	})
+}
+
+// compute is desired plus the loading of the datasets that it turns out to need.
+//
+// Asking a store that is still empty starts its load and waits for a copy on this
+// machine, never for a download. By the time the wait ends, datasetsChanged has
+// marked the path, so the session drops this result and runs the path again. A
+// download that lands later marks it the same way.
+func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Result, error) {
+	closed := snap.Open[path] == nil
+	h.refreshFlakeFeatures(ctx, snap, path)
+	result, err := desired(ctx, h.keeper, snap, path)
+	if err != nil {
+		return result, err
+	}
+	if snap.Options == nil && (!closed || inWorkspace(snap.Disk, path)) {
+		h.options.Snapshot()
+	}
+	if snap.Packages == nil && result.UsesPackages {
+		h.packages.Snapshot()
+	}
+	return result, nil
 }

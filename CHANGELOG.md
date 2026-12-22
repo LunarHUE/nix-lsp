@@ -5,6 +5,24 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+### Changed (2026-12-22)
+
+- **Faster indexing.** All 46,053 files of nixpkgs take 15 to 50 seconds, depending on
+  the machine, instead of minutes. Files you have open are checked first, also while
+  the rest is still being indexed.
+- **Less work for the processor on Linux.** The release is still one static binary, but
+  with the memory allocator of glibc. Indexing takes about a third less processor time.
+
+### Fixed (2026-12-22)
+
+- **Symbolic links to directories** no longer cause false "missing import" and "not
+  git-tracked" warnings.
+- **Answers fit the text you asked about.** A rename, quick fix or hover that is still
+  running while you type no longer mixes the old and the new text.
+- **Hover on a path** no longer says that it exists when nixls could not check.
+
+## 0.0.7 - 2026-12-22
+
 ### Added (2026-12-22)
 
 - **Completion in more places.** Option names inside nested sets, on a blank line or

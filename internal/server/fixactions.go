@@ -2,10 +2,10 @@ package server
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fixes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
@@ -19,15 +19,9 @@ const kindRemoveUnused = "source.removeUnused"
 
 // fixActions returns the quick fixes for unused, duplicate, empty and undefined
 // names in the requested range.
-func (h *Handler) fixActions(ctx context.Context, uri string, requested syntax.Range) []CodeAction {
-	fileID, file, tree := h.parsedNix(ctx, uri)
-	if tree == nil {
-		return nil
-	}
-	diagnostics, err := facts.FileDiagnostics(ctx, h.memo, fileID)
-	if err != nil {
-		return nil
-	}
+func (h *Handler) fixActions(ctx context.Context, doc *document, file *scopes.File, requested syntax.Range) []CodeAction {
+	tree := doc.tree
+	diagnostics := static.BindingDiagnostics(file, tree)
 	found := fixes.Unused(file, tree, requested)
 	names := packageNames{index: sync.OnceValue(func() *packages.Index {
 		if data := h.packages.Snapshot(); data != nil {
@@ -44,7 +38,7 @@ func (h *Handler) fixActions(ctx context.Context, uri string, requested syntax.R
 		if diagnostic != nil {
 			diag = *diagnostic
 		}
-		actions = appendEditAction(ctx, actions, fix.Title, diag, tree, uri, fix.Edits)
+		actions = appendEditAction(ctx, actions, fix.Title, diag, tree, doc.uri, fix.Edits)
 		if diagnostic == nil && len(actions) > before {
 			actions[before].Diagnostics = nil
 		}
@@ -72,46 +66,32 @@ func (h *Handler) fixActions(ctx context.Context, uri string, requested syntax.R
 	return actions
 }
 
-// sourceActions returns the actions on the whole file, for an editor that asks
-// only for those.
-func (h *Handler) sourceActions(ctx context.Context, params codeActionParams) any {
-	wanted := false
-	for _, kind := range params.Context.Only {
-		wanted = wanted || kind == kindRemoveUnused || strings.HasPrefix(kindRemoveUnused, kind+".")
-	}
-	if !wanted {
-		return nil
-	}
-	uri := params.TextDocument.URI
-	_, file, tree := h.parsedNix(ctx, uri)
-	fix, ok := fixes.AllUnused(file, tree)
-	if !ok || len(fix.Edits) == 0 {
-		return nil
-	}
-	actions := appendEditAction(ctx, nil, fix.Title, syntax.Diagnostic{}, tree, uri, fix.Edits)
-	if len(actions) == 0 {
-		return nil
-	}
-	actions[0].Kind, actions[0].Diagnostics = kindRemoveUnused, nil
-	return actions
+// removeUnusedRequested reports whether an editor that asks only for some kinds
+// asks for kindRemoveUnused.
+func removeUnusedRequested(only []string) bool {
+	return slices.ContainsFunc(only, func(kind string) bool {
+		return kind == kindRemoveUnused || strings.HasPrefix(kindRemoveUnused, kind+".")
+	})
 }
 
-// parsedNix returns the scopes and the tree of a .nix file. The tree is nil when
-// there is none.
-func (h *Handler) parsedNix(ctx context.Context, uri string) (string, *scopes.File, *syntax.Tree) {
-	fileID, ok := h.optionFileInputForURI(uri)
-	if !ok {
-		return "", nil, nil
+// sourceActions returns the actions on the whole file, which is kindRemoveUnused.
+func sourceActions(ctx context.Context, doc *document) ([]CodeAction, error) {
+	if !doc.isNix() {
+		return nil, nil
 	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
-		return "", nil, nil
+	file, err := doc.file.Scopes(ctx)
+	if err != nil {
+		return nil, err
 	}
-	file, err := facts.Scopes(ctx, h.memo, fileID)
-	if err != nil || file == nil {
-		return "", nil, nil
+	fix, ok := fixes.AllUnused(file, doc.tree)
+	if !ok || len(fix.Edits) == 0 {
+		return nil, nil
 	}
-	return fileID, file, tree
+	actions := appendEditAction(ctx, nil, fix.Title, syntax.Diagnostic{}, doc.tree, doc.uri, fix.Edits)
+	for i := range actions {
+		actions[i].Kind, actions[i].Diagnostics = kindRemoveUnused, nil
+	}
+	return actions, ctx.Err()
 }
 
 // packageNames answers from the built-in list of names, and from the downloaded

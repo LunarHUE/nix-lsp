@@ -9,15 +9,14 @@ import (
 	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
-	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 // TestHandlerDidOpenVersionZeroRoundTrips proves a legitimate version 0 survives
-// the didOpen decode into the VFS, rather than being silently dropped (the
+// the didOpen decode, rather than being silently dropped (the
 // omitempty hazard the version stamping fixed).
 func TestHandlerDidOpenVersionZeroRoundTrips(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -28,15 +27,15 @@ func TestHandlerDidOpenVersionZeroRoundTrips(t *testing.T) {
 		t.Fatalf("didOpen error = %v", err)
 	}
 
-	if v, ok := handler.vfs.Version(path); !ok || v != 0 {
-		t.Fatalf("vfs.Version() = (%d, %v), want (0, true)", v, ok)
+	if v := handler.session.Snapshot().Open[path].Version; v == nil || *v != 0 {
+		t.Fatalf("version = %v, want 0", v)
 	}
 }
 
 // TestHandlerDidChangeStoresVersion confirms didChange carries the LSP document
-// version through to the VFS.
+// version through to the state.
 func TestHandlerDidChangeStoresVersion(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -48,13 +47,13 @@ func TestHandlerDidChangeStoresVersion(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("didChange error = %v", err)
 	}
-	if v, ok := handler.vfs.Version(path); !ok || v != 4 {
-		t.Fatalf("vfs.Version() after didChange = (%d, %v), want (4, true)", v, ok)
+	if v := handler.session.Snapshot().Open[path].Version; v == nil || *v != 4 {
+		t.Fatalf("version after didChange = %v, want 4", v)
 	}
 }
 
 func TestHandlerDidOpenStoresOverlayAndDiagnostics(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -71,12 +70,8 @@ func TestHandlerDidOpenStoresOverlayAndDiagnostics(t *testing.T) {
 		t.Fatalf("didOpen error = %v", err)
 	}
 
-	file, err := handler.Snapshot().ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile error = %v", err)
-	}
-	if string(file.Content) != "{" || !file.Overlay {
-		t.Fatalf("file = %q overlay=%v, want overlay content", file.Content, file.Overlay)
+	if got := string(handler.session.Snapshot().Open[path].File.Content()); got != "{" {
+		t.Fatalf("content = %q, want the buffer", got)
 	}
 	if got := waitForDiagnostics(t, handler, uri, 1); len(got) != 1 {
 		t.Fatalf("diagnostics = %v, want one syntax diagnostic", got)
@@ -84,7 +79,7 @@ func TestHandlerDidOpenStoresOverlayAndDiagnostics(t *testing.T) {
 }
 
 func TestHandlerDidChangeUpdatesOverlayAndDiagnostics(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -101,12 +96,8 @@ func TestHandlerDidChangeUpdatesOverlayAndDiagnostics(t *testing.T) {
 		t.Fatalf("didChange error = %v", err)
 	}
 
-	file, err := handler.Snapshot().ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile error = %v", err)
-	}
-	if string(file.Content) != "{ ok = true; }" {
-		t.Fatalf("content = %q, want changed text", file.Content)
+	if got := string(handler.session.Snapshot().Open[path].File.Content()); got != "{ ok = true; }" {
+		t.Fatalf("content = %q, want changed text", got)
 	}
 	if got := waitForDiagnostics(t, handler, uri, 0); len(got) != 0 {
 		t.Fatalf("diagnostics = %v, want none", got)
@@ -114,32 +105,27 @@ func TestHandlerDidChangeUpdatesOverlayAndDiagnostics(t *testing.T) {
 }
 
 func TestHandlerDidCloseRemovesOverlayAndDiagnostics(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
 
 	openDocument(t, handler, uri, "{")
+	waitForDiagnostics(t, handler, uri, 1)
 	if _, err := handler.Handle(context.Background(), lsp.MethodTextDocumentDidClose, mustJSON(t, map[string]any{
 		"textDocument": map[string]any{"uri": uri},
 	})); err != nil {
 		t.Fatalf("didClose error = %v", err)
 	}
 
-	hasOverlay, err := handler.Snapshot().HasOverlay(path)
-	if err != nil {
-		t.Fatalf("HasOverlay error = %v", err)
+	if len(handler.session.Snapshot().Open) != 0 {
+		t.Fatal("the document stayed open after didClose")
 	}
-	if hasOverlay {
-		t.Fatal("overlay remained after didClose")
-	}
-	if got := handler.Diagnostics(uri); len(got) != 0 {
-		t.Fatalf("diagnostics = %v, want none", got)
-	}
+	waitForDiagnostics(t, handler, uri, 0)
 }
 
 func TestHandlerInitialize(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	result, err := handler.Handle(context.Background(), lsp.MethodInitialize, nil)
@@ -156,7 +142,7 @@ func TestHandlerInitialize(t *testing.T) {
 }
 
 func TestHandlerInitializeDiscoversWorkspaceInBackground(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -170,25 +156,18 @@ func TestHandlerInitializeDiscoversWorkspaceInBackground(t *testing.T) {
 		t.Fatalf("initialize error = %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	workspace, err := handler.WaitForWorkspace(ctx)
-	if err != nil {
-		t.Fatalf("WaitForWorkspace error = %v", err)
+	settle(t, handler)
+	state := handler.session.Snapshot().Disk
+	if state.Root != root {
+		t.Fatalf("workspace root = %q, want %q", state.Root, root)
 	}
-	if workspace.Root != root {
-		t.Fatalf("workspace root = %q, want %q", workspace.Root, root)
-	}
-	if len(workspace.Files) != 2 {
-		t.Fatalf("workspace files = %d, want 2", len(workspace.Files))
-	}
-	if _, ok := handler.Workspace(); !ok {
-		t.Fatal("Workspace() ok = false, want true")
+	if len(state.Files) != 2 {
+		t.Fatalf("workspace files = %d, want 2", len(state.Files))
 	}
 }
 
 func TestHandlerInitializeStoresWorkspaceDiagnostics(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -203,13 +182,9 @@ func TestHandlerInitializeStoresWorkspaceDiagnostics(t *testing.T) {
 		t.Fatalf("initialize error = %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := handler.WaitForWorkspace(ctx); err != nil {
-		t.Fatalf("WaitForWorkspace error = %v", err)
-	}
+	settle(t, handler)
 
-	diagnostics := handler.Diagnostics(flakeURI)
+	diagnostics := settled(t, handler, flakeURI)
 	if len(diagnostics) != 1 {
 		t.Fatalf("diagnostics = %d, want 1", len(diagnostics))
 	}
@@ -219,7 +194,7 @@ func TestHandlerInitializeStoresWorkspaceDiagnostics(t *testing.T) {
 }
 
 func TestHandlerDidChangeRefreshesStaticDiagnostics(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -234,11 +209,7 @@ func TestHandlerDidChangeRefreshesStaticDiagnostics(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := handler.WaitForWorkspace(ctx); err != nil {
-		t.Fatalf("WaitForWorkspace error = %v", err)
-	}
+	settle(t, handler)
 
 	openDocument(t, handler, sourceURI, "{}")
 	if got := waitForDiagnostics(t, handler, sourceURI, 0); len(got) != 0 {
@@ -265,7 +236,7 @@ func TestHandlerDidChangeRefreshesStaticDiagnostics(t *testing.T) {
 }
 
 func TestHandlerPublishesDiagnosticsThroughLSP(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 1)}
 	handler.SetNotifier(notifier)
@@ -292,7 +263,7 @@ func TestHandlerPublishesDiagnosticsThroughLSP(t *testing.T) {
 }
 
 func TestSmokePublishesUnopenedWorkspaceAndDidChangeDiagnostics(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 16)}
 	handler.SetNotifier(notifier)
@@ -311,18 +282,14 @@ func TestSmokePublishesUnopenedWorkspaceAndDidChangeDiagnostics(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("initialize error = %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := handler.WaitForWorkspace(ctx); err != nil {
-		t.Fatalf("WaitForWorkspace error = %v", err)
-	}
+	settle(t, handler)
 	workspacePublish := waitForPublish(t, notifier, flakeURI, 1)
 	if workspacePublish.Diagnostics[0].Message != "missing import target ./missing.nix" {
 		t.Fatalf("workspace message = %q", workspacePublish.Diagnostics[0].Message)
 	}
 
 	openDocument(t, handler, sourceURI, "{}")
-	waitForPublish(t, notifier, sourceURI, 0)
+	settle(t, handler) // a clean file has nothing to publish
 	if _, err := handler.Handle(context.Background(), lsp.MethodTextDocumentDidChange, mustJSON(t, map[string]any{
 		"textDocument": map[string]any{"uri": sourceURI, "version": 2},
 		"contentChanges": []map[string]any{
@@ -338,7 +305,7 @@ func TestSmokePublishesUnopenedWorkspaceAndDidChangeDiagnostics(t *testing.T) {
 }
 
 func TestHandlerPublishesWarningSeverityForUnusedBinding(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 4)}
 	handler.SetNotifier(notifier)
@@ -357,7 +324,7 @@ func TestHandlerPublishesWarningSeverityForUnusedBinding(t *testing.T) {
 }
 
 func TestHandlerPublishesErrorSeverityForSyntaxDiagnostic(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 4)}
 	handler.SetNotifier(notifier)
@@ -373,7 +340,7 @@ func TestHandlerPublishesErrorSeverityForSyntaxDiagnostic(t *testing.T) {
 }
 
 func TestHandlerInitializeAdvertisesFeatureCapabilities(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	result, err := handler.Handle(context.Background(), lsp.MethodInitialize, nil)
@@ -397,7 +364,7 @@ func TestHandlerInitializeAdvertisesFeatureCapabilities(t *testing.T) {
 }
 
 func TestHandlerDocumentSymbolReturnsHierarchy(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -450,7 +417,7 @@ func TestHandlerDocumentSymbolReturnsHierarchy(t *testing.T) {
 }
 
 func TestHandlerDocumentSymbolAnswersDespiteSyntaxError(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -465,7 +432,7 @@ func TestHandlerDocumentSymbolAnswersDespiteSyntaxError(t *testing.T) {
 }
 
 func TestHandlerDefinitionOnReferenceReturnsBindingNameRange(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -493,7 +460,7 @@ func TestHandlerDefinitionOnReferenceReturnsBindingNameRange(t *testing.T) {
 }
 
 func TestHandlerDefinitionOnBindingReturnsOwnRange(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -510,7 +477,7 @@ func TestHandlerDefinitionOnBindingReturnsOwnRange(t *testing.T) {
 }
 
 func TestHandlerDefinitionOnUnresolvedReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -528,7 +495,7 @@ func TestHandlerDefinitionOnUnresolvedReturnsNull(t *testing.T) {
 }
 
 func TestHandlerDocumentHighlightOnUseReturnsWriteAndReads(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -541,7 +508,7 @@ func TestHandlerDocumentHighlightOnUseReturnsWriteAndReads(t *testing.T) {
 }
 
 func TestHandlerDocumentHighlightOnDefinitionReturnsSameSet(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	path := filepath.Join(t.TempDir(), "test.nix")
 	uri := mustURI(t, path)
@@ -553,8 +520,8 @@ func TestHandlerDocumentHighlightOnDefinitionReturnsSameSet(t *testing.T) {
 	assertHighlightSet(t, highlights)
 }
 
-func TestHandlerFeatureRequestsOnUnopenedURIReturnNull(t *testing.T) {
-	handler := NewHandler()
+func TestHandlerFeatureRequestsOnUnopenedURIAreEmpty(t *testing.T) {
+	handler := newTestHandler()
 	defer handler.Close()
 	// A URI that was never opened and does not exist on disk.
 	uri := mustURI(t, filepath.Join(t.TempDir(), "absent.nix"))
@@ -562,18 +529,19 @@ func TestHandlerFeatureRequestsOnUnopenedURIReturnNull(t *testing.T) {
 	cases := []struct {
 		method string
 		params json.RawMessage
+		want   string
 	}{
-		{lsp.MethodTextDocumentDocumentSymbol, mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": uri}})},
-		{lsp.MethodTextDocumentDefinition, positionParams(t, uri, 0, 0)},
-		{lsp.MethodTextDocumentDocumentHighlight, positionParams(t, uri, 0, 0)},
+		{lsp.MethodTextDocumentDocumentSymbol, mustJSON(t, map[string]any{"textDocument": map[string]any{"uri": uri}}), "[]"},
+		{lsp.MethodTextDocumentDefinition, positionParams(t, uri, 0, 0), "null"},
+		{lsp.MethodTextDocumentDocumentHighlight, positionParams(t, uri, 0, 0), "[]"},
 	}
 	for _, tc := range cases {
 		result, err := handler.Handle(context.Background(), tc.method, tc.params)
 		if err != nil {
 			t.Fatalf("%s error = %v, want nil", tc.method, err)
 		}
-		if result != nil {
-			t.Fatalf("%s result = %+v, want null", tc.method, result)
+		if got := string(mustJSON(t, result)); got != tc.want {
+			t.Fatalf("%s result = %s, want %s", tc.method, got, tc.want)
 		}
 	}
 }
@@ -705,155 +673,5 @@ func writeFile(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("WriteFile error = %v", err)
-	}
-}
-
-// waitForDiagnostics polls until uri's cached diagnostics reach the wanted
-// count, then returns them. It fails loudly on its deadline instead of returning
-// the last state silently, so a `want: 0` assertion can never pass merely because
-// the deadline lapsed. NOTE: for "assert absence" checks (want 0 on a buffer that
-// should stay clean) prefer waitForDiagnosticsGen — a fresh cache is empty before
-// the first compute, so this poller would return that transient empty state
-// without proving any compute ran.
-func waitForDiagnostics(t *testing.T, handler *Handler, uri string, want int) []syntax.Diagnostic {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		// Read the state and the broadcast channel under ONE lock hold: grabbing
-		// them separately lets a publish slip between the check and the wait,
-		// closing the old channel and parking us on the new one — a missed wakeup
-		// that turns an already-satisfied wait into a spurious timeout.
-		handler.mu.RLock()
-		diagnostics := cloneDiagnostics(handler.diagnostics[uri])
-		ch := handler.diagPublished
-		handler.mu.RUnlock()
-		if len(diagnostics) == want {
-			return diagnostics
-		}
-		select {
-		case <-ch:
-		case <-deadline:
-			have := handler.Diagnostics(uri)
-			t.Fatalf("timed out waiting for %d diagnostics on %s; have %d: %+v", want, uri, len(have), have)
-			return nil
-		}
-	}
-}
-
-// publishedGen returns the last published diagnostic generation for uri (0 if it
-// has never published). Baseline it before a triggering action, then wait for
-// baseline+1 to block until that action's recompute lands.
-func publishedGen(handler *Handler, uri string) uint64 {
-	handler.mu.RLock()
-	defer handler.mu.RUnlock()
-	return handler.diagGeneration[uri]
-}
-
-// currentGeneration returns the handler's global diagnostics generation counter,
-// which advances once per recompute across all URIs.
-func currentGeneration(handler *Handler) uint64 {
-	handler.mu.RLock()
-	defer handler.mu.RUnlock()
-	return handler.generation
-}
-
-// waitForDiagnosticsGen blocks until uri's published diagnostic generation
-// reaches minGen, returning the diagnostics cached as of that publish. It wakes
-// on the handler's publish broadcast (no polling) and fails loudly after 5s with
-// the last-seen state. Unlike waitForDiagnostics it proves a compute at or beyond
-// minGen actually ran, so it never passes vacuously on an as-yet-uncomputed
-// buffer.
-func waitForDiagnosticsGen(t *testing.T, handler *Handler, uri string, minGen uint64) []syntax.Diagnostic {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		handler.mu.RLock()
-		gen := handler.diagGeneration[uri]
-		ch := handler.diagPublished
-		var diagnostics []syntax.Diagnostic
-		if gen >= minGen {
-			diagnostics = cloneDiagnostics(handler.diagnostics[uri])
-		}
-		handler.mu.RUnlock()
-		if gen >= minGen {
-			return diagnostics
-		}
-		select {
-		case <-ch:
-		case <-deadline:
-			handler.mu.RLock()
-			have := handler.diagGeneration[uri]
-			snapshot := cloneDiagnostics(handler.diagnostics[uri])
-			handler.mu.RUnlock()
-			t.Fatalf("timed out waiting for %s diagnostics gen>=%d; have gen=%d diags=%+v", uri, minGen, have, snapshot)
-			return nil
-		}
-	}
-}
-
-// waitForGlobalGen blocks until the handler's global generation counter reaches
-// minGen, waking on each publish broadcast. It fails loudly after 5s. Used to
-// wait out a background refresh's inline recompute burst before checking a URI it
-// republishes last.
-func waitForGlobalGen(t *testing.T, handler *Handler, minGen uint64) {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		handler.mu.RLock()
-		gen := handler.generation
-		ch := handler.diagPublished
-		handler.mu.RUnlock()
-		if gen >= minGen {
-			return
-		}
-		select {
-		case <-ch:
-		case <-deadline:
-			t.Fatalf("timed out waiting for global generation >= %d; have %d", minGen, currentGeneration(handler))
-			return
-		}
-	}
-}
-
-// waitForDiagIdle blocks until the per-URI diagnostics coalescer has no pending
-// recompute for uri, i.e. every scheduled compute (including a background
-// refresh's reschedule) has drained and the cache holds the final content. It
-// wakes on publish broadcasts, with a short fallback tick to observe the
-// coalescer's own (unsignaled) pending-map delete, and fails loudly after 5s.
-func waitForDiagIdle(t *testing.T, handler *Handler, uri string) {
-	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		handler.diag.mu.Lock()
-		_, pending := handler.diag.pending[uri]
-		handler.diag.mu.Unlock()
-		if !pending {
-			return
-		}
-		handler.mu.RLock()
-		ch := handler.diagPublished
-		handler.mu.RUnlock()
-		select {
-		case <-ch:
-		case <-time.After(2 * time.Millisecond):
-		case <-deadline:
-			t.Fatalf("timed out waiting for coalescer to drain %s", uri)
-			return
-		}
-	}
-}
-
-func waitForPublish(t *testing.T, notifier *captureNotifier, uri string, diagnosticCount int) publishDiagnosticsParams {
-	t.Helper()
-	deadline := time.After(time.Second)
-	for {
-		select {
-		case params := <-notifier.messages:
-			if params.URI == uri && len(params.Diagnostics) == diagnosticCount {
-				return params
-			}
-		case <-deadline:
-			t.Fatalf("timed out waiting for publishDiagnostics uri=%s count=%d", uri, diagnosticCount)
-		}
 	}
 }

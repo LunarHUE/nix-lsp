@@ -65,18 +65,15 @@ func requestCodeActions(t *testing.T, handler *Handler, uri string, startLine, s
 	if err != nil {
 		t.Fatalf("codeAction error = %v", err)
 	}
-	if result == nil {
-		return nil
-	}
 	actions, ok := result.([]CodeAction)
-	if !ok {
-		t.Fatalf("codeAction result type = %T, want []CodeAction", result)
+	if !ok || actions == nil {
+		t.Fatalf("codeAction result = %#v, want a list", result)
 	}
 	return actions
 }
 
 func TestHandlerCodeActionOffersGitAddQuickfix(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -117,15 +114,15 @@ func TestHandlerCodeActionOffersGitAddQuickfix(t *testing.T) {
 }
 
 func TestHandlerCodeActionOnlyFilterRejectsNonQuickfix(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
 
 	importerURI, _, _ := untrackedImportFixture(t, handler, notifier)
 
-	if actions := requestCodeActions(t, handler, importerURI, 0, 0, 0, 100, []string{"refactor"}); actions != nil {
-		t.Fatalf("actions with only=[refactor] = %+v, want null", actions)
+	if actions := requestCodeActions(t, handler, importerURI, 0, 0, 0, 100, []string{"refactor"}); len(actions) != 0 {
+		t.Fatalf("actions with only=[refactor] = %+v, want none", actions)
 	}
 	// A quickfix request still returns the action.
 	if actions := requestCodeActions(t, handler, importerURI, 0, 0, 0, 100, []string{"quickfix"}); len(actions) != 1 {
@@ -133,8 +130,8 @@ func TestHandlerCodeActionOnlyFilterRejectsNonQuickfix(t *testing.T) {
 	}
 }
 
-func TestHandlerCodeActionRangeElsewhereReturnsNull(t *testing.T) {
-	handler := NewHandler()
+func TestHandlerCodeActionRangeElsewhereReturnsNone(t *testing.T) {
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 32)}
 	handler.SetNotifier(notifier)
@@ -142,16 +139,16 @@ func TestHandlerCodeActionRangeElsewhereReturnsNull(t *testing.T) {
 	importerURI, _, _ := untrackedImportFixture(t, handler, notifier)
 
 	// A range on a line that does not touch the import edge yields no action.
-	if actions := requestCodeActions(t, handler, importerURI, 5, 0, 5, 1, nil); actions != nil {
-		t.Fatalf("actions for range elsewhere = %+v, want null", actions)
+	if actions := requestCodeActions(t, handler, importerURI, 5, 0, 5, 1, nil); len(actions) != 0 {
+		t.Fatalf("actions for range elsewhere = %+v, want none", actions)
 	}
 }
 
-func TestHandlerCodeActionTrackedImportReturnsNull(t *testing.T) {
+func TestHandlerCodeActionTrackedImportReturnsNone(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -170,16 +167,16 @@ func TestHandlerCodeActionTrackedImportReturnsNull(t *testing.T) {
 	openDocument(t, handler, importerURI, "import ./lib.nix")
 	waitForDiagnostics(t, handler, importerURI, 0)
 
-	if actions := requestCodeActions(t, handler, importerURI, 0, 0, 0, 100, nil); actions != nil {
-		t.Fatalf("actions for tracked import = %+v, want null", actions)
+	if actions := requestCodeActions(t, handler, importerURI, 0, 0, 0, 100, nil); len(actions) != 0 {
+		t.Fatalf("actions for tracked import = %+v, want none", actions)
 	}
 }
 
-func TestHandlerCodeActionMissingImportReturnsNull(t *testing.T) {
+func TestHandlerCodeActionMissingImportReturnsNone(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -196,13 +193,13 @@ func TestHandlerCodeActionMissingImportReturnsNull(t *testing.T) {
 	// The missing-import diagnostic is present, but it is not fixable by git add.
 	waitForDiagnostics(t, handler, importerURI, 1)
 
-	if actions := requestCodeActions(t, handler, importerURI, 0, 0, 0, 100, nil); actions != nil {
-		t.Fatalf("actions for missing import = %+v, want null", actions)
+	if actions := requestCodeActions(t, handler, importerURI, 0, 0, 0, 100, nil); len(actions) != 0 {
+		t.Fatalf("actions for missing import = %+v, want none", actions)
 	}
 }
 
 func TestHandlerExecuteCommandUnknownCommandErrors(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	_, err := handler.Handle(context.Background(), "workspace/executeCommand", mustJSON(t, map[string]any{
@@ -213,7 +210,7 @@ func TestHandlerExecuteCommandUnknownCommandErrors(t *testing.T) {
 }
 
 func TestHandlerExecuteCommandBadArgumentsError(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	cases := []struct {
@@ -240,7 +237,7 @@ func TestHandlerExecuteCommandPathGuardsError(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -268,7 +265,7 @@ func TestHandlerExecuteCommandPathGuardsError(t *testing.T) {
 }
 
 func TestHandlerExecuteCommandGitAddStagesAndClearsWarning(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	notifier := &captureNotifier{messages: make(chan publishDiagnosticsParams, 64)}
 	handler.SetNotifier(notifier)

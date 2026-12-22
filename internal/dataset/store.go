@@ -132,6 +132,10 @@ func (s *Store[T]) Snapshot() *Snapshot[T] {
 	return s.snap.Load()
 }
 
+// Loaded returns the published snapshot, or nil. It neither blocks nor starts a
+// load.
+func (s *Store[T]) Loaded() *Snapshot[T] { return s.snap.Load() }
+
 // Want selects the channel to keep loaded. It does not block, and asking again
 // for the current channel does not reload it. A new channel drops the old
 // snapshot at once, because its names no longer describe the project.

@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rename"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
+	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 	"github.com/wesleybaldwin/nix-lsp/internal/textpos"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
@@ -42,9 +42,9 @@ type SelectionRange struct {
 // prepareRename answers textDocument/prepareRename: null when there is no name at
 // the position, and an error that says why when the name cannot be changed.
 func (h *Handler) prepareRename(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded textDocumentPositionParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
+	decoded, err := decode[textDocumentPositionParams](lsp.MethodTextDocumentPrepareRename, params)
+	if err != nil {
+		return nil, err
 	}
 	symbol, _, err := h.renameSymbol(ctx, decoded)
 	if err != nil || symbol == nil {
@@ -55,11 +55,11 @@ func (h *Handler) prepareRename(ctx context.Context, params json.RawMessage) (an
 
 // rename answers textDocument/rename.
 func (h *Handler) rename(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded renameParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
+	decoded, err := decode[renameParams](lsp.MethodTextDocumentRename, params)
+	if err != nil {
+		return nil, err
 	}
-	symbol, tree, err := h.renameSymbol(ctx, decoded.textDocumentPositionParams)
+	symbol, doc, err := h.renameSymbol(ctx, decoded.textDocumentPositionParams)
 	if err != nil || symbol == nil {
 		return nil, renameError(err)
 	}
@@ -69,7 +69,7 @@ func (h *Handler) rename(ctx context.Context, params json.RawMessage) (any, erro
 	}
 	files := []rename.FileEdit{}
 	if result.Argument != nil {
-		if files, err = h.renameCallers(ctx, result.Argument, decoded.TextDocument.URI); err != nil {
+		if files, err = h.renameCallers(ctx, result.Argument, doc); err != nil {
 			return nil, renameError(err)
 		}
 	}
@@ -80,58 +80,52 @@ func (h *Handler) rename(ctx context.Context, params json.RawMessage) (any, erro
 			changes[uri] = append(changes[uri], TextEdit{Range: toProtocolRange(index.RangeAt(e.Start, e.End)), NewText: e.Text})
 		}
 	}
-	add(decoded.TextDocument.URI, rename.FileEdit{Source: tree.Content(), Edits: result.Edits})
+	add(doc.uri, rename.FileEdit{Source: doc.file.Content(), Edits: result.Edits})
 	for _, file := range files {
-		uri, err := vfs.PathToURI(file.Path)
-		if err != nil {
-			return nil, err
-		}
-		add(uri, file)
+		add(address(doc.snap, file.Path).URI, file)
 	}
 	return WorkspaceEdit{Changes: changes}, nil
 }
 
-// renameSymbol finds the variable to rename, nil when there is none.
-func (h *Handler) renameSymbol(ctx context.Context, at textDocumentPositionParams) (*rename.Symbol, *syntax.Tree, error) {
-	fileID, ok := h.fileInputForURI(at.TextDocument.URI)
-	if !ok {
-		return nil, nil, nil
+// renameSymbol finds the variable to rename and its document. The symbol is nil
+// when there is none.
+func (h *Handler) renameSymbol(ctx context.Context, at textDocumentPositionParams) (*rename.Symbol, *document, error) {
+	doc, err := h.document(ctx, at.TextDocument.URI)
+	if err != nil || doc == nil {
+		return nil, nil, err
 	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
+	file, err := doc.file.Scopes(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	file, err := facts.Scopes(ctx, h.memo, fileID)
-	if err != nil {
-		return nil, nil, err
-	}
-	symbol, err := rename.Prepare(tree, file, syntax.Position(at.Position))
-	return symbol, tree, err
+	symbol, err := rename.Prepare(doc.tree, file, syntax.Position(at.Position))
+	return symbol, doc, err
 }
 
 // renameCallers returns the edits in the workspace files that pass argument to
-// the function in the file at uri.
-func (h *Handler) renameCallers(ctx context.Context, argument *rename.Argument, uri string) ([]rename.FileEdit, error) {
-	target, err := vfs.URIToPath(uri)
-	if err != nil {
-		return nil, err
+// the function in doc.
+func (h *Handler) renameCallers(ctx context.Context, argument *rename.Argument, doc *document) ([]rename.FileEdit, error) {
+	state := doc.snap.Disk
+	if state == nil {
+		// The first discovery is not done yet, and without it no caller is known.
+		if err := h.keeper.WaitIdle(ctx); err != nil {
+			return nil, err
+		}
+		if state = h.keeper.State(); state == nil {
+			state = &project.State{}
+		}
 	}
-	workspace, err := h.WaitForWorkspace(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snapshot := h.vfs.Snapshot()
-	h.dialect.mu.Lock()
-	w := rename.Workspace{Root: workspace.Root, Dialect: h.dialect.current}
-	h.dialect.mu.Unlock()
-	for _, file := range workspace.Files {
-		w.Paths = append(w.Paths, file.Path)
-	}
-	w.Read = func(path string) ([]byte, error) {
-		file, err := snapshot.ReadFile(path)
-		return file.Content, err
-	}
-	return argument.Callers(ctx, w, target)
+	return argument.Callers(ctx, rename.Workspace{
+		Root:    state.Root,
+		Paths:   state.Files,
+		Dialect: doc.snap.Dialect,
+		Read: func(path string) ([]byte, error) {
+			if open := doc.snap.Open[path]; open != nil {
+				return open.File.Content(), nil
+			}
+			return vfs.ReadRegular(path)
+		},
+	}, doc.path)
 }
 
 func renameError(err error) error {
@@ -145,25 +139,24 @@ func renameError(err error) error {
 // selectionRange answers textDocument/selectionRange with one chain of growing
 // ranges for each position.
 func (h *Handler) selectionRange(ctx context.Context, params json.RawMessage) (any, error) {
-	var decoded selectionRangeParams
-	if err := json.Unmarshal(params, &decoded); err != nil {
-		return nil, nil
-	}
-	fileID, ok := h.fileInputForURI(decoded.TextDocument.URI)
-	if !ok {
-		return nil, nil
-	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
+	decoded, err := decode[selectionRangeParams](lsp.MethodTextDocumentSelectionRange, params)
 	if err != nil {
-		return nil, nil
+		return nil, err
+	}
+	doc, err := h.document(ctx, decoded.TextDocument.URI)
+	if err != nil {
+		return nil, err
 	}
 	chains := make([]*SelectionRange, 0, len(decoded.Positions))
+	if doc == nil {
+		return chains, nil
+	}
 	for _, pos := range decoded.Positions {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		var chain *SelectionRange
-		ranges := rename.SelectionRanges(tree, syntax.Position(pos))
+		ranges := rename.SelectionRanges(doc.tree, syntax.Position(pos))
 		for i := len(ranges) - 1; i >= 0; i-- {
 			chain = &SelectionRange{Range: toProtocolRange(ranges[i]), Parent: chain}
 		}

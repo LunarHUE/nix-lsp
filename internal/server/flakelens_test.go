@@ -51,7 +51,7 @@ func TestFlakeLens(t *testing.T) {
 	if args := lastRun(t, s).Args; args[len(args)-1] != "disko" {
 		t.Errorf("clicking ran %q", args)
 	}
-	if got := lenses(s, "other.nix"); got != nil {
+	if got := lenses(s, "other.nix"); len(got) != 0 {
 		t.Errorf("a file that is not the root flake has lenses: %v", got)
 	}
 }
@@ -70,7 +70,7 @@ func TestFlakeInlayHints(t *testing.T) {
 	if got := hints(s, "flake.nix", 3, 4); len(got) != 1 {
 		t.Errorf("hints of one line = %+v", got)
 	}
-	if got := hints(s, "other.nix", 0, 99); got != nil {
+	if got := hints(s, "other.nix", 0, 99); len(got) != 0 {
 		t.Errorf("hints in another file = %+v", got)
 	}
 	if runs := s.nix.Runs(); len(runs) != 0 {
@@ -83,9 +83,10 @@ func TestFlakeInlayHints(t *testing.T) {
 func TestLockChangeRefreshesLenses(t *testing.T) {
 	s := startFlake(t)
 	waitUntil(t, "the first refresh", func() bool { return s.editor.called(lsp.MethodWorkspaceCodeLensRefresh) == 1 })
-	s.refreshFlakeLock(s.Snapshot())
+	s.keeper.Touch(s.root + "/flake.lock")
+	settle(t, s.Handler)
 	writeFile(t, s.root+"/flake.lock", strings.ReplaceAll(nixLock, "abcdef0", "7777777"))
-	s.refreshFlakeLock(s.Snapshot())
+	s.keeper.Touch(s.root + "/flake.lock")
 	waitUntil(t, "the second refresh", func() bool { return s.editor.called(lsp.MethodWorkspaceCodeLensRefresh) == 2 })
 }
 
@@ -99,7 +100,7 @@ func TestDedupeAction(t *testing.T) {
 		t.Fatalf("edit = %+v, want one versioned document", action.Edit)
 	}
 	change := action.Edit.DocumentChanges[0]
-	if change.TextDocument.URI != uri || change.TextDocument.Version != 1 {
+	if change.TextDocument.URI != uri || *change.TextDocument.Version != 1 {
 		t.Errorf("edit is for %+v", change.TextDocument)
 	}
 	want := strings.Replace(nixFlake, "/disko\";\n", "/disko\";\n    disko.inputs.nixpkgs.follows = \"nixpkgs\";\n", 1)

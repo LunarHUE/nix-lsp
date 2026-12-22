@@ -43,7 +43,7 @@ const flakeLockFixture = `{
 }`
 
 func TestHandlerInitializeAdvertisesHoverCapability(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	result, err := handler.Handle(context.Background(), "initialize", nil)
@@ -100,7 +100,7 @@ func requestHover(t *testing.T, handler *Handler, uri string, line, character in
 }
 
 func TestHandlerHoverLockedInputName(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	_, flakeURI := flakeWorkspace(t, handler, flakeLockFixture)
 
@@ -132,7 +132,7 @@ func TestHandlerHoverLockedInputName(t *testing.T) {
 }
 
 func TestHandlerHoverInputShowsOriginalRef(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// A lock whose nixpkgs node carries an original ref (the pinned channel). The
@@ -161,7 +161,7 @@ func TestHandlerHoverInputShowsOriginalRef(t *testing.T) {
 }
 
 func TestHandlerHoverUnlockedInput(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	_, flakeURI := flakeWorkspace(t, handler, flakeLockFixture)
 
@@ -177,7 +177,7 @@ func TestHandlerHoverUnlockedInput(t *testing.T) {
 }
 
 func TestHandlerHoverFollowsTargetDescribesTarget(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	_, flakeURI := flakeWorkspace(t, handler, flakeLockFixture)
 
@@ -198,7 +198,7 @@ func TestHandlerHoverFollowsTargetDescribesTarget(t *testing.T) {
 }
 
 func TestHandlerHoverFollowsRefRendersLockedViaFollows(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// A lock where the root's `nixpkgs` input is itself a follows array ref.
@@ -224,7 +224,7 @@ func TestHandlerHoverFollowsRefRendersLockedViaFollows(t *testing.T) {
 }
 
 func TestHandlerHoverNonFlakePositionReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	_, flakeURI := flakeWorkspace(t, handler, flakeLockFixture)
 
@@ -239,7 +239,7 @@ func TestHandlerHoverNonFlakePositionReturnsNull(t *testing.T) {
 }
 
 func TestHandlerHoverNonFlakeFileReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -262,7 +262,7 @@ func TestHandlerHoverNonFlakeFileReturnsNull(t *testing.T) {
 }
 
 func TestHandlerHoverNestedFlakeFileReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	root := t.TempDir()
@@ -284,7 +284,7 @@ func TestHandlerHoverNestedFlakeFileReturnsNull(t *testing.T) {
 }
 
 func TestHandlerFlakeDefinitionFollowsTargetJumpsToInput(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	_, flakeURI := flakeWorkspace(t, handler, flakeLockFixture)
 
@@ -306,7 +306,7 @@ func TestHandlerFlakeDefinitionFollowsTargetJumpsToInput(t *testing.T) {
 }
 
 func TestHandlerFlakeDefinitionOutputsFormalJumpsToInput(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	_, flakeURI := flakeWorkspace(t, handler, flakeLockFixture)
 
@@ -324,7 +324,7 @@ func TestHandlerFlakeDefinitionOutputsFormalJumpsToInput(t *testing.T) {
 }
 
 func TestHandlerFlakeDefinitionSelfFormalReturnsNull(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 	_, flakeURI := flakeWorkspace(t, handler, flakeLockFixture)
 
@@ -342,7 +342,7 @@ func TestHandlerFlakeDefinitionSelfFormalReturnsNull(t *testing.T) {
 }
 
 func TestHandlerFlakeDefinitionNonRootFileUnchanged(t *testing.T) {
-	handler := NewHandler()
+	handler := newTestHandler()
 	defer handler.Close()
 
 	// A non-flake file with the same shape: the follows target sits in a plain
