@@ -3,11 +3,12 @@ package nixpkgs
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
+	"github.com/wesleybaldwin/nix-lsp/internal/testkit/fifo"
 )
 
 func open(t *testing.T, root string) *Source {
@@ -167,7 +168,7 @@ func TestUnsafeFiles(t *testing.T) {
 	place := map[string]func(file string) error{
 		"escape": func(file string) error { return os.Symlink(outside, file) },
 		"linked": func(file string) error { return os.Symlink(inside, file) },
-		"fifo":   func(file string) error { return syscall.Mkfifo(file, 0o600) },
+		"fifo":   func(file string) error { fifo.Make(t, file); return nil },
 		"folder": func(file string) error { return os.Mkdir(file, 0o700) },
 		"huge": func(file string) error {
 			if err := os.WriteFile(file, nil, 0o600); err != nil {
@@ -175,6 +176,9 @@ func TestUnsafeFiles(t *testing.T) {
 			}
 			return os.Truncate(file, maxFile+1)
 		},
+	}
+	if runtime.GOOS == "windows" {
+		delete(place, "fifo") // it has none
 	}
 	for name, create := range place {
 		dir := filepath.Join(root, "pkgs/by-name", name[:2], name)

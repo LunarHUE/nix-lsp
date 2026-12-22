@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 const dialectSource = `{ a = builtins.warn "x" 1; b = 1 |> (x: x); }`
@@ -180,7 +182,11 @@ func TestDialectDetected(t *testing.T) {
 
 func mustPath(t *testing.T, uri string) string {
 	t.Helper()
-	return strings.TrimPrefix(uri, "file://")
+	path, err := vfs.URIToPath(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestDialectFlakeFeatures(t *testing.T) {

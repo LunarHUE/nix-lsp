@@ -2,6 +2,7 @@ package outputs
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -207,6 +208,7 @@ func TestLocate(t *testing.T) {
 		"/w/more.nix":          "{ deep = {\nf = 1; }; }",
 	}
 	open := func(path string) (string, *syntax.Tree, *scopes.File) {
+		path = filepath.ToSlash(path)
 		if _, ok := files[path]; !ok {
 			path += "/default.nix"
 		}
@@ -230,7 +232,7 @@ func TestLocate(t *testing.T) {
 	} {
 		var got []string
 		for _, at := range Locate("/w/flake.nix", split(path), open) {
-			got = append(got, strings.TrimSpace(fmt.Sprintf("%s:%d %s", at.Path, at.Range.Start.Line+1, at.Target)))
+			got = append(got, strings.TrimSpace(fmt.Sprintf("%s:%d %s", at.Path, at.Range.Start.Line+1, filepath.ToSlash(at.Target))))
 		}
 		if strings.Join(got, ", ") != want {
 			t.Errorf("%s: %q, want %q", path, got, want)
