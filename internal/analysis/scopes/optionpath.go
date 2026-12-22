@@ -182,7 +182,7 @@ func deepestNodeAt(tree *syntax.Tree, pos syntax.Position) syntax.Node {
 	}
 	for i := 0; i < maxUnwrap*maxUnwrap; i++ {
 		var next syntax.Node
-		for _, child := range node.NamedChildren() {
+		for _, child := range node.NamedChildrenWithComments() {
 			if rangeContains(child.Range(), pos) {
 				next = child
 				break

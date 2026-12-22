@@ -3,6 +3,7 @@ package syntax
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	sitter "github.com/smacker/go-tree-sitter"
@@ -478,8 +479,8 @@ func isStrayCloseAfterValue(errNode Node) bool {
 	return errNode.Parent().Kind() == "binding"
 }
 
-// Walk calls fn for every node in depth-first order. Returning false skips the
-// current node's children.
+// Walk calls fn for every named node, comments included, in depth-first order.
+// Returning false skips the current node's children.
 func (t *Tree) Walk(fn func(Node) bool) {
 	if t == nil || t.tree == nil || fn == nil {
 		return
@@ -541,8 +542,18 @@ func (n Node) ChildByFieldName(name string) Node {
 	return wrapNode(child, n.source)
 }
 
-// NamedChildren returns this node's named children.
+// NamedChildren returns this node's named children without comments, which the
+// grammar allows between any two tokens. The first child, or the child at an
+// index, is therefore always syntax.
 func (n Node) NamedChildren() []Node {
+	return slices.DeleteFunc(n.NamedChildrenWithComments(), func(child Node) bool {
+		return child.Kind() == "comment"
+	})
+}
+
+// NamedChildrenWithComments returns this node's named children including
+// comments, for code that must tell whether a position is inside one.
+func (n Node) NamedChildrenWithComments() []Node {
 	if n.node == nil {
 		return nil
 	}
@@ -647,7 +658,7 @@ func walkNode(node Node, fn func(Node) bool) {
 	if !fn(node) {
 		return
 	}
-	for _, child := range node.NamedChildren() {
+	for _, child := range node.NamedChildrenWithComments() {
 		walkNode(child, fn)
 	}
 }

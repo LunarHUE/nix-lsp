@@ -131,7 +131,7 @@ func bindingAt(start syntax.Node, pos syntax.Position) syntax.Node {
 	node := start
 	for i := 0; i < maxUnwrap*maxUnwrap; i++ {
 		var contain, endAt syntax.Node
-		for _, child := range node.NamedChildren() {
+		for _, child := range node.NamedChildrenWithComments() {
 			r := child.Range()
 			if positionBefore(pos, r.Start) || positionBefore(r.End, pos) {
 				continue

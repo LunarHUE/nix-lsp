@@ -542,7 +542,7 @@ func deepestTouching(tree *syntax.Tree, pos syntax.Position) syntax.Node {
 	}
 	for i := 0; i < maxUnwrap*maxUnwrap; i++ {
 		var contain, endAt syntax.Node
-		for _, child := range node.NamedChildren() {
+		for _, child := range node.NamedChildrenWithComments() {
 			r := child.Range()
 			if positionLess(pos, r.Start) || positionLess(r.End, pos) {
 				continue // pos is outside [start, end]
