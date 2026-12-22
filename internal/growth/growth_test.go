@@ -117,6 +117,21 @@ var shapes = map[string]func(n int) string{
 	"open-lib": func(n int) string {
 		return "{ lib }: {\n" + lines(n/2, "  a# = lib.id #;\n") + "  b = lib.\n" + lines(n/2, "  c# = lib.id #;\n") + "}\n"
 	},
+	"with-lib": func(n int) string {
+		return "{ lib, pkgs, ... }: with lib; with pkgs; {\n" + lines(n, "  a# = mkI;\n") + "}\n"
+	},
+	"open-with": func(n int) string {
+		return "{ lib, pkgs, ... }: with lib; with pkgs; {\n" + lines(n/2, "  a# = mkIf;\n") + "  b = (mkI\n" + lines(n/2, "  c# = mkIf;\n") + "}\n"
+	},
+	"inline-modules": func(n int) string {
+		return "{ outputs = { nixpkgs, ... }: { x = nixpkgs.lib.nixosSystem { modules = [\n" + lines(n, "  ({ pkgs, ... }: { a# = 1; ne })\n") + "]; }; }; }\n"
+	},
+	"open-inline": func(n int) string {
+		return "{ outputs = { nixpkgs, ... }: { x = nixpkgs.lib.nixosSystem { modules = [\n" + lines(n/2, "  { a# = 1; }\n") + "  { a = 1; ne\n" + lines(n/2, "  { b# = 1; }\n") + "]; }; }; }\n"
+	},
+	"submodules": func(n int) string {
+		return "{ config, ... }: { networking.wireguard.interfaces.wg0.peers = [\n" + lines(n, "  { a# = 1; ne }\n") + "]; }\n"
+	},
 	"fetchers": func(n int) string {
 		return "{ fetchurl }: rec {\n  v = \"1\";\n" + lines(n, "  s# = fetchurl { url = \"https://e.org/${v}\"; hash = \""+hash+"\"; };\n") + "}\n"
 	},
@@ -295,6 +310,9 @@ var stages = map[string]func(in *input){
 	"request/argument hover":      requestAt(lsp.MethodTextDocumentHover, " { "),
 	"request/lib completion":      requestAt(lsp.MethodTextDocumentCompletion, "lib."),
 	"request/lib hover":           requestAt(lsp.MethodTextDocumentHover, "lib."),
+	"request/bare completion":     requestAt(lsp.MethodTextDocumentCompletion, "mkI"),
+	"request/value completion":    requestAt(lsp.MethodTextDocumentCompletion, " = "),
+	"request/module completion":   requestAt(lsp.MethodTextDocumentCompletion, "= 1; ne"),
 
 	"request/remove unused": func(in *input) {
 		var params map[string]any
@@ -386,6 +404,8 @@ func TestCallStages(t *testing.T) {
 		{"lib", lsp.MethodTextDocumentCompletion, "lib."},
 		{"lib", lsp.MethodTextDocumentHover, "lib."},
 		{"open-lib", lsp.MethodTextDocumentCompletion, "lib."},
+		{"with-lib", lsp.MethodTextDocumentCompletion, "mkI"},
+		{"open-with", lsp.MethodTextDocumentCompletion, "mkI"},
 	} {
 		if answer, err := newInput(t, shapes[tc.shape](20)).ask(tc.method, tc.mark); answer == nil || err != nil {
 			t.Errorf("%s: %s after %q: got %v, %v", tc.shape, tc.method, tc.mark, answer, err)

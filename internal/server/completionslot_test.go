@@ -22,9 +22,22 @@ type slotTester struct {
 
 func newSlotTester(t *testing.T) *slotTester {
 	t.Helper()
+	return newSlotTesterAt(t, optionsFixturePath(t))
+}
+
+// newSlotTesterWith has the options written in optionsJSON.
+func newSlotTesterWith(t *testing.T, optionsJSON string) *slotTester {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "options.json")
+	writeFile(t, path, optionsJSON)
+	return newSlotTesterAt(t, path)
+}
+
+func newSlotTesterAt(t *testing.T, optionsPath string) *slotTester {
+	t.Helper()
 	s := &slotTester{handler: NewHandler(), root: t.TempDir()}
 	t.Cleanup(s.handler.Close)
-	initWithDatasets(t, s.handler, s.root, optionsFixturePath(t), packagesFixturePath(t))
+	initWithDatasets(t, s.handler, s.root, optionsPath, packagesFixturePath(t))
 	return s
 }
 
@@ -68,7 +81,11 @@ type slotCase struct {
 
 func runSlotCases(t *testing.T, cases []slotCase) {
 	t.Helper()
-	s := newSlotTester(t)
+	newSlotTester(t).run(t, cases)
+}
+
+func (s *slotTester) run(t *testing.T, cases []slotCase) {
+	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			list, _ := s.complete(t, tc.src)
@@ -131,7 +148,7 @@ func TestCompletionOptionNamesStayOutOfData(t *testing.T) {
 		{"plain list element", "{ config, ... }: { networking.firewall = [ { ▮ } ]; }", nil},
 		{"let binding", "{ config, ... }: let networking = { firewall = { ▮ }; }; in { }", nil},
 		{"let name", "{ config, ... }: let ne▮ in { }", nil},
-		{"value position", "{ config, ... }: { networking.firewall = { enable = ▮ }; }", nil},
+		{"value position", "{ config, ... }: { networking.firewall = { enable = ▮ }; }", []string{"false", "true"}},
 		{"value position, typed", "{ config, ... }: { networking.firewall = { enable = al▮; }; }", nil},
 		{"line comment", "{ config, ... }: { networking.firewall = { # al▮\n }; }", nil},
 		{"block comment", "{ config, ... }: { networking.firewall = { /* al▮ */ }; }", nil},

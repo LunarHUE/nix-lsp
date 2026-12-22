@@ -58,6 +58,9 @@ type Entry struct {
 type Name struct {
 	Name string
 	Kind Kind
+	// Builtin and Fallback are those of the Entry.
+	Builtin  string
+	Fallback bool
 }
 
 // Lookup returns the entry at path below lib.
@@ -111,10 +114,16 @@ func Complete(path []string, prefix string) []Name {
 	for rest := index[search(base+prefix):]; rest != "" && strings.HasPrefix(rest, base+prefix); {
 		var line string
 		line, rest, _ = strings.Cut(rest, "\n")
-		name, kind, _ := strings.Cut(line[len(base):], " ")
-		if !strings.Contains(name, ".") {
-			names = append(names, Name{name, Kind(kind[0])})
+		name, about, _ := strings.Cut(line[len(base):], " ")
+		if strings.Contains(name, ".") {
+			continue
 		}
+		n := Name{Name: name, Kind: Kind(about[0])}
+		if n.Kind == Builtin {
+			n.Builtin, about, _ = strings.Cut(about[2:], " ")
+			n.Fallback = about != ""
+		}
+		names = append(names, n)
 	}
 	return names
 }

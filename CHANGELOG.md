@@ -49,6 +49,12 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   fix finds the new hash and writes it. It needs evaluation to be on. It downloads the
   dependencies but does not build the package. If the source hash is old too, it tells
   you to update that one first.
+- **Completion under `with lib;`, in modules inside `flake.nix` and for values.** Names
+  from `with lib;`, `with lib.types;` and `with builtins;` complete with documentation.
+  Option names complete in the modules you write in `nixosSystem`, `darwinSystem` and
+  `homeManagerConfiguration`, and in lists such as `peers = [ { } ]`. After `=`, a
+  boolean or enum option offers its values, and `cfg.` completes when `cfg` is part of
+  `config`. `lib.` marks the builtins that your Nix lacks and lists them last.
 
 ### Changed (2026-12-22)
 

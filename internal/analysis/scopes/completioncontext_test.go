@@ -140,16 +140,16 @@ func TestCompletionContextAt(t *testing.T) {
 			func(t *testing.T, s string) syntax.Position { return posAtEnd(t, s, "python312Packages.", 0) },
 			true, PkgAttr, []string{"python312Packages"}, "", "", true},
 
-		// WithPkgsName and LocalName.
+		// BareName.
 		{"with pkgs list member", `with pkgs; [ ht ]`,
 			func(t *testing.T, s string) syntax.Position { return posAtEnd(t, s, "ht", 0) },
-			true, WithPkgsName, nil, "ht", "", false},
+			true, BareName, nil, "ht", "", false},
 		{"with pkgs shadowed by let", `let go = 1; in with pkgs; go`,
 			func(t *testing.T, s string) syntax.Position { return posAtEnd(t, s, "go", 1) },
-			true, LocalName, nil, "go", "", false},
+			true, BareName, nil, "go", "", false},
 		{"local name fragment", `let foo = 1; in fo`,
 			func(t *testing.T, s string) syntax.Position { return posAtEnd(t, s, "fo", 1) },
-			true, LocalName, nil, "fo", "", false},
+			true, BareName, nil, "fo", "", false},
 
 		// Empty attrset body in option-binding position: the enclosing binding
 		// path alone classifies, with nothing typed yet.
@@ -237,15 +237,10 @@ func TestCompletionContextAt(t *testing.T) {
 func TestCompletionContextEmptyListWithPkgs(t *testing.T) {
 	src := `with pkgs; [  ]`
 	tree := parse(t, src)
-	file := Analyze(tree)
-	// Cursor between the two spaces inside the brackets.
+	// Cursor between the two spaces inside the brackets, where any package could go.
 	pos := posAtByte(src, strings.Index(src, "[ ")+2)
-	got, ok := CompletionContextAt(file, tree, pos)
-	if !ok {
-		t.Fatalf("CompletionContextAt ok = false, want WithPkgsName")
-	}
-	if got.Kind != WithPkgsName || got.Partial != "" {
-		t.Fatalf("got %+v, want WithPkgsName with empty partial", got)
+	if got, ok := CompletionContextAt(Analyze(tree), tree, pos); ok {
+		t.Fatalf("got %+v, want nothing before a letter is typed", got)
 	}
 }
 

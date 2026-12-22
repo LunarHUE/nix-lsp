@@ -40,7 +40,7 @@ func TestCursorPath(t *testing.T) {
 		{"select on parens", "{ x = (f).pkgs.|; }", "none"},
 		{"function body", "{ a = { pkgs, ... }: { b.| }; }", "OptionPath b"},
 		{"call argument", "{ a = mk { b.| }; }", "OptionPath b"},
-		{"list element", "{ a = [ { b.| } ]; }", "OptionPath b"},
+		{"list element", "{ a = [ { b.| } ]; }", "OptionPath a.[].b"},
 		{"after a name without value", "{ foo\n b.| }", "OptionPath b"},
 		{"inside a binding whose neighbour lacks ;", "{ x = 1\n a = { b.| }; }", "OptionPath a.b"},
 		{"path literal", "{ x = ./foo.| }", "PathEntry ./"},

@@ -28,9 +28,9 @@ folding ranges, document highlights, workspace-wide symbol search, signature
 help, hover (flake inputs, NixOS options with full documentation, package
 versions, functions and their arguments, derivation attributes, locally bound
 values, and where a name comes from), and completion for option paths, package
-attributes, `lib` functions, `with pkgs;` names, derivation attributes, and local
-bindings. Code actions fix problems and rewrite `with`, `inherit` and nested sets
-in another form with the same meaning.
+attributes, `lib` functions, names from a `with`, option values, derivation
+attributes, and local bindings. Code actions fix problems and rewrite `with`,
+`inherit` and nested sets in another form with the same meaning.
 You can try it end-to-end
 in VS Code with the bundled development client under
 [editors/vscode](editors/vscode).
@@ -197,7 +197,10 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   official channel `options.json` (auto-downloaded for the locked nixpkgs
   channel and cached; `nixls.optionsPath` overrides or disables). Submodule
   wildcards resolve through concrete instances, and typing `networking.`
-  completes option paths with docs.
+  completes option paths with docs. That also works in modules written inside
+  `nixosSystem`, `darwinSystem` and `homeManagerConfiguration`, and in lists of
+  submodules such as `peers = [ { } ]`. After `=`, a boolean or enum option offers
+  its values.
 - Package version hover and completion: `pkgs.<attr>` selects and bare names
   under `with pkgs;` show name, version, description, and a linked homepage
   from the channel `packages.json` (145k+ packages; `nixls.packagesPath`
@@ -212,7 +215,9 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   `callPackage`, `lib` functions and common builders such as `mkDerivation`. Argument
   names complete inside the braces of the call. `lib.` completes the functions of
   nixpkgs `lib` with their documentation.
-- Completion for lexically visible local names everywhere else.
+- Completion for names without a dot: local names first, then what `with lib;`,
+  `with lib.types;` or `with builtins;` brings in, then packages from `with pkgs;`.
+  Packages need two letters.
 - Without Nix, the VS Code extension offers to install it on Linux and macOS. It shows
   the command of the official installer and runs it in a terminal after you agree.
 - Checks for the Nix you use. The server asks the `nix` on `PATH` for its version

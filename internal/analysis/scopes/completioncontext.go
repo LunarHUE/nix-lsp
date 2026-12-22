@@ -22,10 +22,9 @@ const (
 	OptionPath
 	// PkgAttr completes an attribute of the nixpkgs package set.
 	PkgAttr
-	// WithPkgsName completes a bare nixpkgs attribute name under `with pkgs;`.
-	WithPkgsName
-	// LocalName completes a lexically visible binding name.
-	LocalName
+	// BareName completes a name without a dot before it: one of Bindings, one from
+	// Withs, or a value of the option at Prefix when there is one.
+	BareName
 	// ValueString completes inside the string value of an option binding (an
 	// enum option's legal members). Prefix carries the option path, Partial the
 	// string content typed before the cursor, and Replace the content span inside
@@ -53,10 +52,8 @@ func (k CompletionKind) String() string {
 		return "OptionPath"
 	case PkgAttr:
 		return "PkgAttr"
-	case WithPkgsName:
-		return "WithPkgsName"
-	case LocalName:
-		return "LocalName"
+	case BareName:
+		return "BareName"
 	case ValueString:
 		return "ValueString"
 	case BuiltinAttr:
@@ -79,8 +76,9 @@ type CompletionContext struct {
 	// Kind is which completion applies.
 	Kind CompletionKind
 	// Prefix holds the completed segments before the one being typed. For
-	// OptionPath it is the option path so far (leading "config" stripped); for
-	// PkgAttr it is the segments after `pkgs`. It is nil for the bare-name kinds.
+	// OptionPath it is the option path so far (leading "config" stripped), where
+	// ListElement stands for an element of a list; for PkgAttr it is the segments
+	// after `pkgs`.
 	Prefix []string
 	// Partial is the partially typed segment under/before the cursor, "" right
 	// after a dot.
@@ -92,11 +90,24 @@ type CompletionContext struct {
 	// suggests an option. It applies only when the file is a module, which
 	// CompletionTrees helps to decide.
 	NeedsModule bool
+	// Home is set for an OptionPath in a module of homeManagerConfiguration.
+	Home bool
 	// Taken holds the names that the set already defines at this path.
 	Taken map[string]bool
-	// Bindings and Names are the candidates of a ScopeName and a SetName.
+	// Bindings are the candidates of a ScopeName or BareName, and Names those of a
+	// SetName.
 	Bindings []*Binding
 	Names    []string
+	// Withs holds the known sets that a `with` brings in at a BareName, innermost
+	// first.
+	Withs []WithSet
+}
+
+// WithSet is a set whose names a `with` brings in: the part at Path of lib, of the
+// package set or, for OriginGlobal, all of builtins.
+type WithSet struct {
+	Kind OriginKind
+	Path []string
 }
 
 // CompletionContextAt classifies the completion applicable at pos in a
@@ -139,6 +150,7 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 			cctx, ok := optionContext(path, partial, replace)
 			after, _ := namesAfter(content[end:], false)
 			cctx.Taken = takenBelow(c.frame.attr, c.frame.taken, after)
+			cctx.Home = c.frame.module.host == hostHome
 			return cctx, ok
 		}
 		var cctx CompletionContext
@@ -147,8 +159,9 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 			cctx, ok = classifyBase(chain[0], chain[1:], partial, replace)
 		}
 		if !ok || cctx.Kind == PkgAttr && len(cctx.Prefix) > 0 && cctx.Prefix[0] == "lib" {
-			if path, ok := libPrefix(file, tree, content, start, end, c.frame); ok {
-				return CompletionContext{Kind: LibAttr, Prefix: path, Partial: partial, Replace: replace}, true
+			if found, known := selectedContext(file, tree, content, start, end, c.frame); known {
+				found.Partial, found.Replace = partial, replace
+				return found, true
 			}
 		}
 		return cctx, ok
@@ -156,7 +169,7 @@ func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (Co
 	case c.frame.kind == frameSet && c.frame.naming() && (c.after("{") || c.after(";")):
 		return attrNameContext(content[end:], partial, replace, c.frame)
 	}
-	return bareCompletion(file, tree, pos, partial, replace)
+	return bareCompletion(file, tree, content, start, end, partial, replace, c.frame)
 }
 
 // attrNameContext classifies the start of a binding in the set f, where only a new
@@ -167,10 +180,13 @@ func attrNameContext(after []byte, partial string, replace syntax.Range, f *fram
 		return CompletionContext{}, false
 	}
 	cctx, _ := optionContext(f.module.path, partial, replace)
-	cctx.NeedsModule = true
+	inline := f.module.host != hostNone
+	cctx.NeedsModule = !inline
+	cctx.Home = f.module.host == hostHome
 	cctx.Taken = takenBelow(nil, f.taken, names)
-	// The top level has too many groups to list before anything is typed.
-	return cctx, len(cctx.Prefix) > 0 || partial != ""
+	// The top level has too many groups to list before anything is typed. In a
+	// flake.nix nothing else tells that options go here.
+	return cctx, len(cctx.Prefix) > 0 || partial != "" || inline
 }
 
 // inheritContext classifies a name in `inherit a b;` or `inherit (source) a b;`.
@@ -224,17 +240,52 @@ func inheritContext(file *File, tree *syntax.Tree, content []byte, start, end in
 	return sourceContext(cctx, file.Origin(source))
 }
 
-// libPrefix returns the path below nixpkgs' lib that the word from start to end is
-// selected from. f is the frame around the word.
-func libPrefix(file *File, tree *syntax.Tree, content []byte, start, end int, f *frame) ([]string, bool) {
+// selectedContext classifies the word from start to end by where the value it is
+// selected from comes from: nixpkgs' lib, or the configuration under another name. f
+// is the frame around the word.
+func selectedContext(file *File, tree *syntax.Tree, content []byte, start, end int, f *frame) (CompletionContext, bool) {
+	file, tree = repaired(file, tree, content, start, end, f)
 	if file == nil {
-		return nil, false
+		return CompletionContext{}, false
 	}
-	// Without a word, the select would take the next name in the file.
+	pos := tree.PositionAt(start)
+	if name, ok := file.LibraryNameAt(tree, pos); ok && name.Lib {
+		return CompletionContext{Kind: LibAttr, Prefix: name.Path[:len(name.Path)-1]}, true
+	}
+	attrpath := deepestTouching(tree, pos).Parent()
+	parent := attrpath.Parent()
+	if attrpath.Kind() != "attrpath" || parent.Kind() != "select_expression" {
+		return CompletionContext{}, false
+	}
+	o := file.Origin(parent.ChildByFieldName("expression"))
+	for _, segment := range attrpath.NamedChildren() {
+		if segment.StartByte() >= start {
+			break
+		}
+		name, ok := syntax.StaticName(segment)
+		if !ok {
+			return CompletionContext{}, false
+		}
+		o.Rest = append(slices.Clip(o.Rest), name)
+	}
+	return CompletionContext{Kind: OptionPath, Prefix: o.Rest}, o.Kind == OriginConfig
+}
+
+// repaired returns the file and tree to judge the word from start to end by, which
+// is a name in an expression in the frame f. A half-typed file is parsed again
+// without what the word cannot use, and with a name when there is no word yet.
+func repaired(file *File, tree *syntax.Tree, content []byte, start, end int, f *frame) (*File, *syntax.Tree) {
+	if file == nil {
+		return nil, nil
+	}
+	// Without a word, the expression would take the next name in the file.
 	word := string(content[start:end])
 	best, fewest := tree, tree.ErrorCount()
 	if word == "" {
 		word, best = "x", nil
+	}
+	if best != nil && fewest == 0 {
+		return file, tree
 	}
 	content = syntax.Around(content, start)
 	ending := ""
@@ -242,7 +293,13 @@ func libPrefix(file *File, tree *syntax.Tree, content []byte, start, end int, f 
 		ending = ";"
 	}
 	c := scanCursor(content[:start])
-	for _, rest := range []string{string(content[end:]), ";" + string(content[end:]), ending + c.closers()} {
+	after, closed := string(content[end:]), ending+c.closers()
+	tries := []string{after, ";" + after, closed, " else x" + closed, " then x else x" + closed}
+	// Each try costs a parse, and a missing semicolon is the usual fault.
+	if next := strings.TrimLeft(after, " \t\r\n"); ending != "" && next != "" && !strings.ContainsRune(";)]}", rune(next[0])) {
+		tries[0], tries[1] = tries[1], tries[0]
+	}
+	for _, rest := range tries {
 		if best != nil && fewest == 0 {
 			break
 		}
@@ -255,16 +312,12 @@ func libPrefix(file *File, tree *syntax.Tree, content []byte, start, end int, f 
 		}
 	}
 	if best == nil {
-		return nil, false
+		return nil, nil
 	}
 	if best != tree {
 		file = AnalyzeIn(file.Dialect, best)
 	}
-	name, ok := file.LibraryNameAt(best, best.PositionAt(start))
-	if !ok || !name.Lib {
-		return nil, false
-	}
-	return name.Path[:len(name.Path)-1], true
+	return file, best
 }
 
 // sourceContext completes the attributes of o, the source of an inherit. A source
@@ -428,8 +481,12 @@ func wordAt(content []byte, off int) (start, end int) {
 // quote only across characters a plain value may hold. With the quote still
 // open, it ends at the cursor.
 func valueStringContext(tree *syntax.Tree, content []byte, off int, f *frame) (CompletionContext, bool) {
-	cctx, _ := optionContext(f.path, string(content[f.text:off]), syntax.Range{})
-	if !f.literal || !f.direct || !f.pathOK || len(cctx.Prefix) == 0 {
+	path, ok := f.path, f.direct && f.pathOK
+	if f.module.value {
+		path, ok = f.module.path, true
+	}
+	cctx, _ := optionContext(path, string(content[f.text:off]), syntax.Range{})
+	if !ok || !f.literal || len(cctx.Prefix) == 0 {
 		return CompletionContext{}, false
 	}
 	end := off
@@ -467,42 +524,55 @@ func optionContext(prefix []string, partial string, replace syntax.Range) (Compl
 	return CompletionContext{Kind: OptionPath, Prefix: prefix, Partial: partial, Replace: replace}, true
 }
 
-// bareCompletion classifies a bare identifier (no preceding dot) in expression
-// position: a `with pkgs;`-supplied name or an ordinary visible-binding name.
-// With no identifier at all it can still classify an empty with-pkgs list slot.
-func bareCompletion(file *File, tree *syntax.Tree, pos syntax.Position, partial string, replace syntax.Range) (CompletionContext, bool) {
-	node := deepestTouching(tree, pos)
-	if node.IsZero() {
-		return CompletionContext{}, false
+// bareCompletion classifies the word from start to end, which no dot precedes, in an
+// expression in the frame f. Before anything is typed it only finds the value of an
+// option.
+func bareCompletion(file *File, tree *syntax.Tree, content []byte, start, end int, partial string, replace syntax.Range, f *frame) (CompletionContext, bool) {
+	cctx := CompletionContext{Kind: BareName, Partial: partial, Replace: replace}
+	if file == nil || f.naming() {
+		return cctx, false
 	}
-
-	// Locate the variable_expression this identifier is a use of, if any.
-	varExpr := node
-	if varExpr.Kind() == "identifier" {
-		varExpr = varExpr.Parent()
+	path, isValue := f.valueOf(content[end:])
+	if isValue {
+		cctx.Prefix = path
 	}
-	if varExpr.Kind() != "variable_expression" {
-		// Without an identifier only an empty slot inside a list still takes a
-		// with-pkgs completion.
-		if partial == "" && enclosingWithPkgs(node, pos) && inListPosition(node) {
-			return CompletionContext{Kind: WithPkgsName, Partial: "", Replace: replace}, true
+	if partial == "" {
+		return cctx, isValue
+	}
+	if file, tree = repaired(file, tree, content, start, end, f); file == nil {
+		return cctx, isValue
+	}
+	pos := tree.PositionAt(start)
+	ref := file.ReferenceAt(pos)
+	if ref == nil {
+		return cctx, false
+	}
+	cctx.Bindings = VisibleBindings(file, pos)
+	for s := ref.Scope; s != nil; s = s.Parent {
+		if s.Kind != ScopeWith {
+			continue
 		}
-		return CompletionContext{}, false
-	}
-
-	// A name that resolves lexically or to a builtin is never a nixpkgs attr; it
-	// is a local name. Resolve from the token start so an end-of-token cursor
-	// still finds the reference (half-open ranges exclude the end).
-	resolvedLocal := false
-	if file != nil {
-		if ref := file.ReferenceAt(varExpr.Range().Start); ref != nil && ref.Target != nil {
-			resolvedLocal = true
+		set, ok := file.withSet(s.Env)
+		known := func(other WithSet) bool { return other.Kind == set.Kind && slices.Equal(other.Path, set.Path) }
+		if ok && !slices.ContainsFunc(cctx.Withs, known) {
+			cctx.Withs = append(cctx.Withs, set)
 		}
 	}
-	if !resolvedLocal && enclosingWithPkgs(varExpr, pos) {
-		return CompletionContext{Kind: WithPkgsName, Partial: partial, Replace: replace}, true
+	return cctx, true
+}
+
+// withSet returns what the environment of a `with` is, when it is a known set.
+func (f *File) withSet(env syntax.Node) (WithSet, bool) {
+	if path, ok := f.LibPath(env); ok {
+		return WithSet{OriginLib, path}, true
 	}
-	return CompletionContext{Kind: LocalName, Partial: partial, Replace: replace}, true
+	if f.IsBuiltins(env) {
+		return WithSet{Kind: OriginGlobal}, true
+	}
+	if o := f.Origin(env); o.Kind == OriginPackages {
+		return WithSet{OriginPackages, o.Rest}, true
+	}
+	return WithSet{Kind: OriginPackages}, env.Kind() == "variable_expression" && env.Text() == "pkgs"
 }
 
 // VisibleBindings returns the bindings lexically visible at pos, innermost scope
@@ -578,35 +648,6 @@ func deepestTouching(tree *syntax.Tree, pos syntax.Position) syntax.Node {
 		node = next
 	}
 	return node
-}
-
-// enclosingWithPkgs reports whether some `with` enclosing node has the bare
-// identifier `pkgs` as its subject, with pos on the body side (not the subject).
-func enclosingWithPkgs(node syntax.Node, pos syntax.Position) bool {
-	for anc := node.Parent(); !anc.IsZero(); anc = anc.Parent() {
-		if anc.Kind() != "with_expression" {
-			continue
-		}
-		env := anc.ChildByFieldName("environment")
-		if env.IsZero() || rangeContains(env.Range(), pos) {
-			continue
-		}
-		if env.Kind() == "variable_expression" && env.Text() == "pkgs" {
-			return true
-		}
-	}
-	return false
-}
-
-// inListPosition reports whether node is (or is inside) a list expression, the
-// only empty slot where a bare, empty completion is offered.
-func inListPosition(node syntax.Node) bool {
-	for n := node; !n.IsZero(); n = n.Parent() {
-		if n.Kind() == "list_expression" {
-			return true
-		}
-	}
-	return false
 }
 
 // isIdentContinue reports whether b may continue a Nix identifier segment.

@@ -58,6 +58,8 @@ type frame struct {
 	from bool
 	// rec is set for `rec { ... }`, whose names are visible inside it.
 	rec bool
+	// callee is set for the argument of a function that takes modules.
+	callee moduleHost
 }
 
 // naming reports whether an attribute name is expected.
@@ -239,14 +241,25 @@ func scanCursor(prefix []byte) cursor {
 			switch text {
 			case "{":
 				f := push(frameSet)
-				f.rec = len(c.tokens) > 1 && c.text(len(c.tokens)-2) == "rec"
+				function := len(c.tokens) - 2
+				if f.rec = function >= 0 && c.text(function) == "rec"; f.rec {
+					function--
+				}
+				if function >= 0 && c.tokens[function].Kind == syntax.TokenIdent {
+					f.callee = moduleHosts[c.text(function)]
+				}
 				top.module.operand()
 			case "(":
 				top.from = top.from || top.inherit && c.text(len(c.tokens)-2) == "inherit"
 				push(frameParen)
 				top.module.operand()
 			case "[":
-				push(frameList)
+				f := push(frameList)
+				if len(c.tokens) > 1 {
+					if m, ok := top.openModules(c.text(len(c.tokens) - 2)); ok {
+						f.module = m
+					}
+				}
 				top.module.operand()
 			case "}":
 				pop(frameSet)

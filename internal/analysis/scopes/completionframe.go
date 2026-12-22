@@ -30,6 +30,42 @@ type moduleState struct {
 	// resume is set while a `with` or `assert` head at the start of the expression
 	// is read. The value follows its ';'.
 	resume bool
+	// host is set in a module that is written in the call that makes a system.
+	host moduleHost
+	// value is set for a string that is the value of the option at path.
+	value bool
+}
+
+// moduleHost is what the modules in the argument of a function configure.
+type moduleHost int
+
+const (
+	hostNone moduleHost = iota
+	hostSystem
+	hostHome
+)
+
+// moduleHosts lists the functions that take a list of modules as `modules`.
+var moduleHosts = map[string]moduleHost{
+	"nixosSystem": hostSystem, "darwinSystem": hostSystem, "homeManagerConfiguration": hostHome,
+}
+
+// ListElement stands in an option path for an element of a list. No attribute has
+// this name in practice, while an attribute called "*" is common.
+const ListElement = "[]"
+
+// openModules returns the state of a list opened at the scan position in f when the
+// list holds modules. before is the token in front of the list.
+func (f *frame) openModules(before string) (moduleState, bool) {
+	if f.kind != frameSet || !f.inValue || !f.attrOK || len(f.attr) != 1 || before != "=" && before != "++" {
+		return moduleState{}, false
+	}
+	m := moduleState{ok: true, elements: true, host: f.callee}
+	if f.callee != hostNone && f.attr[0] == "modules" {
+		return m, true
+	}
+	m.host = f.module.host
+	return m, f.module.ok && len(f.module.path) == 0 && f.attr[0] == "imports"
 }
 
 // moduleWrappers maps the functions that mark a definition without changing which
@@ -42,7 +78,7 @@ var moduleWrappers = map[string]int{
 
 // openModule returns the state of a frame opened at the scan position in f.
 func (f *frame) openModule(kind frameKind) moduleState {
-	m := moduleState{ok: f.module.ok && f.module.skip == 0, path: f.module.path}
+	m := moduleState{ok: f.module.ok && f.module.skip == 0, path: f.module.path, host: f.module.host}
 	switch f.kind {
 	case frameSet:
 		m.ok = m.ok && f.inValue && f.attrOK
@@ -51,15 +87,31 @@ func (f *frame) openModule(kind frameKind) moduleState {
 		m.ok = false
 	}
 	switch kind {
-	case frameString, frameInterp:
+	case frameString:
+		m.value, m.ok = m.ok, false
+	case frameInterp:
 		m.ok = false
 	case frameList:
-		m.ok = m.ok && f.module.merge
+		if !f.module.merge {
+			m.path = append(slices.Clip(m.path), ListElement)
+		}
 		m.elements = true
 	case frameParen:
 		m.merge = f.module.merge
 	}
 	return m
+}
+
+// valueOf returns the path of the option whose value starts at the scan position. A
+// value that is already there, with after as the text from it on, is left alone.
+func (f *frame) valueOf(after []byte) ([]string, bool) {
+	line, _, _ := strings.Cut(string(after), "\n")
+	line = strings.TrimSpace(line)
+	m := f.openModule(frameParen)
+	if len(m.path) > 0 && m.path[0] == "config" {
+		m.path = m.path[1:]
+	}
+	return m.path, m.ok && len(m.path) > 0 && (line == "" || strings.IndexByte(";})#", line[0]) >= 0)
 }
 
 // operand steps over one operand of the current expression.

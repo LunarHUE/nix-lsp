@@ -21,8 +21,8 @@ const (
 )
 
 // contextCompletion serves the dataset- and scope-aware completions for any .nix
-// file: NixOS option paths, nixpkgs attributes, bare with-pkgs names, and
-// lexically visible local names. It returns nil (LSP null) for an unclassifiable
+// file: NixOS option paths, nixpkgs attributes, bare names, and what else
+// scopes.CompletionKind lists. It returns nil (LSP null) for an unclassifiable
 // position or a missing dataset.
 func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax.Position) *CompletionList {
 	cctx, ok := scopes.CompletionContextAt(file, doc.tree, pos)
@@ -30,14 +30,20 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 		return nil
 	}
 	switch cctx.Kind {
+	case scopes.OptionPath, scopes.ValueString, scopes.BareName:
+		path, known := h.listPath(doc.path, cctx.Prefix)
+		if !known && cctx.Kind != scopes.BareName {
+			return nil
+		}
+		cctx.Prefix = path
+	}
+	switch cctx.Kind {
 	case scopes.OptionPath:
 		return h.optionPathCompletion(doc, pos, cctx)
 	case scopes.PkgAttr:
 		return dropTaken(h.pkgAttrCompletion(cctx), cctx)
-	case scopes.WithPkgsName:
-		return h.withPkgsCompletion(cctx)
-	case scopes.LocalName:
-		return h.localNameCompletion(scopes.VisibleBindings(file, pos), cctx)
+	case scopes.BareName:
+		return h.bareNameCompletion(file.Dialect, doc.path, cctx)
 	case scopes.ScopeName:
 		return h.localNameCompletion(cctx.Bindings, cctx)
 	case scopes.SetName:
@@ -49,7 +55,7 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 	case scopes.BuiltinAttr:
 		return dropTaken(h.builtinCompletion(file.Dialect, cctx), cctx)
 	case scopes.LibAttr:
-		return dropTaken(libCompletion(cctx), cctx)
+		return dropTaken(libCompletion(file.Dialect, cctx), cctx)
 	}
 	return nil
 }
@@ -97,7 +103,15 @@ func (h *Handler) valueStringCompletion(path string, cctx scopes.CompletionConte
 // returns nil when the options dataset is unloaded, nothing matches, or the
 // position needs a module and the file is none.
 func (h *Handler) optionPathCompletion(doc *document, pos syntax.Position, cctx scopes.CompletionContext) *CompletionList {
-	children, prefix := h.optionChildren(doc.path, cctx.Prefix, cctx.Partial)
+	var children []options.Child
+	var prefix []string
+	if cctx.Home {
+		// A system's options come first for a file that looks like one, such as flake.nix.
+		children, prefix = h.optionChildren(doc.path, slices.Concat(homePrefix, cctx.Prefix), cctx.Partial)
+	}
+	if children == nil {
+		children, prefix = h.optionChildren(doc.path, cctx.Prefix, cctx.Partial)
+	}
 	edit := toProtocolRange(cctx.Replace)
 	items := make([]CompletionItem, 0)
 	for _, child := range children {
@@ -187,10 +201,10 @@ func (h *Handler) pkgAttrCompletion(cctx scopes.CompletionContext) *CompletionLi
 	return pkgSegmentCompletion(data.Index, cctx.Prefix, cctx.Partial, cctx.Replace, syntax.QuoteAttr)
 }
 
-// withPkgsCompletion offers bare nixpkgs attribute names supplied by an enclosing
-// `with pkgs;`. It is the empty-prefix package completion, guarded by a minimum
-// fragment length so a one-character fragment does not flood the client, then
-// merged with the curated well-known helpers (mkShell, callPackage, ...) whose
+// withPkgsCompletion offers the names that an enclosing `with pkgs;` or `with
+// pkgs.python3Packages;` supplies. It is the package completion, guarded by a
+// minimum fragment length so a one-character fragment does not flood the client. For
+// `with pkgs;` it is merged with the curated well-known helpers (mkShell, callPackage, ...) whose
 // name carries the fragment. It returns nil when the dataset is unloaded, the
 // fragment is too short, or nothing matches.
 func (h *Handler) withPkgsCompletion(cctx scopes.CompletionContext) *CompletionList {
@@ -203,7 +217,7 @@ func (h *Handler) withPkgsCompletion(cctx scopes.CompletionContext) *CompletionL
 	}
 
 	// A bare name cannot be quoted, so a name that needs quotes is left out.
-	list := pkgSegmentCompletion(data.Index, nil, cctx.Partial, cctx.Replace, func(name string) string {
+	list := pkgSegmentCompletion(data.Index, cctx.Prefix, cctx.Partial, cctx.Replace, func(name string) string {
 		if !syntax.IsPlainAttr(name) {
 			return ""
 		}
@@ -223,7 +237,7 @@ func (h *Handler) withPkgsCompletion(cctx scopes.CompletionContext) *CompletionL
 	// Well-known attrs are not derivations, so they never appear in the dataset;
 	// merge those matching the fragment as Function-kind items with no version.
 	for _, name := range packages.WellknownNames() {
-		if !strings.HasPrefix(name, cctx.Partial) || seen[name] {
+		if len(cctx.Prefix) > 0 || !strings.HasPrefix(name, cctx.Partial) || seen[name] {
 			continue
 		}
 		seen[name] = true
@@ -279,11 +293,13 @@ func (h *Handler) localNameCompletion(bindings []*scopes.Binding, cctx scopes.Co
 	edit := toProtocolRange(cctx.Replace)
 	seen := make(map[string]bool)
 	items := make([]CompletionItem, 0)
+	incomplete := false
 	for _, b := range bindings {
 		if !strings.HasPrefix(b.Name, cctx.Partial) || seen[b.Name] || cctx.Taken[b.Name] || !syntax.IsPlainAttr(b.Name) {
 			continue
 		}
 		if len(items) >= completionItemCap {
+			incomplete = true
 			break
 		}
 		seen[b.Name] = true
@@ -297,5 +313,5 @@ func (h *Handler) localNameCompletion(bindings []*scopes.Binding, cctx scopes.Co
 	if len(items) == 0 {
 		return nil
 	}
-	return &CompletionList{Items: items}
+	return &CompletionList{IsIncomplete: incomplete, Items: items}
 }
