@@ -5,6 +5,8 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+## 0.0.9 - 2026-12-23
+
 ### Added (2026-12-22)
 
 - **Options that you declare yourself.** Hover and completion know the options in your
