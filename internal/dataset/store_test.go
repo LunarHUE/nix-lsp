@@ -457,7 +457,12 @@ func TestNothingLoadsUntilAsked(t *testing.T) {
 		writeRaw(t, dir, "cached", headerLine("cached", 3, time.Now())+goodBody)
 		src := &source{}
 		src.serve(newerBody)
-		s := New(testSpec(), src.fetch, dir, func() {})
+		cachedSeen := make(chan struct{})
+		s := New(testSpec(), func(ctx context.Context, channel, kind string) (io.ReadCloser, error) {
+			body, err := src.fetch(ctx, channel, kind)
+			<-cachedSeen
+			return body, err
+		}, dir, func() {})
 		defer s.Close()
 		s.Want(ID{Channel: "a"})
 		s.Want(ID{Channel: "b"})
@@ -469,6 +474,7 @@ func TestNothingLoadsUntilAsked(t *testing.T) {
 			t.Fatalf("%d downloads before anyone asked", src.calls.Load())
 		}
 		wantLen(t, s, 2) // the cached copy, without waiting for the refresh it needs
+		close(cachedSeen)
 		synctest.Wait()
 		wantLen(t, s, 3)
 	})
