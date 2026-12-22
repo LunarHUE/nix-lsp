@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -237,9 +239,9 @@ func (k *Keeper) run(poll time.Duration) {
 		case <-k.ctx.Done():
 			return
 		case <-ticker.C:
-			k.Poll()
+			guard(k.Poll)
 		case <-k.wake:
-			k.refresh()
+			guard(k.refresh)
 			k.mu.Lock()
 			if k.busy && !k.dirty {
 				k.busy = false
@@ -248,6 +250,17 @@ func (k *Keeper) run(poll time.Duration) {
 			k.mu.Unlock()
 		}
 	}
+}
+
+// guard logs a panic in f instead of letting it end the server. The next Touch
+// starts over.
+func guard(f func()) {
+	defer func() {
+		if value := recover(); value != nil {
+			log.Printf("nixls: refresh workspace: panic: %v\n%s", value, debug.Stack())
+		}
+	}()
+	f()
 }
 
 func (k *Keeper) refresh() {
