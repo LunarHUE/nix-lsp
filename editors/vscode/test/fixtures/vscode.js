@@ -37,6 +37,9 @@ class Uri {
   static file(path) {
     return new Uri(path);
   }
+  static from({ scheme, path }) {
+    return Object.assign(new Uri(path), { scheme });
+  }
   static joinPath(uri, ...parts) {
     return new Uri([uri.path, ...parts].join("/"));
   }
@@ -54,8 +57,9 @@ function withDefaults(known) {
 // install makes require("vscode") return the stand-in. It returns the commands
 // that the extension registered, the error messages that it showed, all messages
 // with their buttons, and the terminals that it opened. answer picks the button
-// that is clicked, and closeTerminal closes a terminal.
-function install({ config, folder }) {
+// that is clicked, and closeTerminal closes a terminal. ui may hold what else the
+// user does: trusted, answer and pick, and collects what the evaluation shows.
+function install({ config, folder, ui = {} }) {
   const commands = {};
   const errors = [];
   const messages = [];
@@ -81,6 +85,7 @@ function install({ config, folder }) {
         commands[name] = run;
         return disposable();
       },
+      executeCommand: async (...args) => void (ui.executed ??= []).push(args),
     },
     languages: withDefaults({ createDiagnosticCollection: () => collection, match: () => 1 }),
     window: withDefaults({
@@ -92,6 +97,12 @@ function install({ config, folder }) {
         return show(message, ...rest);
       },
       showInformationMessage: show,
+      showWarningMessage: async (message) => {
+        (ui.asked ??= []).push(message);
+        return ui.answer;
+      },
+      showQuickPick: async (items) => items.find((item) => item.label === ui.pick),
+      withProgress: (_, work) => work({}, { isCancellationRequested: false, onCancellationRequested: event }),
       onDidCloseTerminal: terminalClosed.event,
       createTerminal(options) {
         terminals.push({ options, show() {} });
@@ -102,7 +113,25 @@ function install({ config, folder }) {
       workspaceFolders: [{ uri: Uri.file(folder), name: "test", index: 0 }],
       textDocuments: [],
       notebookDocuments: [],
-      getConfiguration: () => ({ get: (name) => config[name] }),
+      getConfiguration: () => ({
+        get: (name) => config[name],
+        inspect: (name) => ({ globalValue: ui.userSettings?.[name] }),
+      }),
+      get isTrusted() {
+        return ui.trusted ?? true;
+      },
+      onDidGrantWorkspaceTrust: (listener) => {
+        ui.grantTrust = listener;
+        return disposable();
+      },
+      onDidChangeConfiguration: (listener) => {
+        (ui.configListeners ??= []).push(listener);
+        return disposable();
+      },
+      registerTextDocumentContentProvider: (_, provider) => {
+        ui.pages = provider;
+        return disposable();
+      },
       createFileSystemWatcher: () =>
         withDefaults({ onDidCreate: event, onDidChange: event, onDidDelete: event, dispose() {} }),
     }),

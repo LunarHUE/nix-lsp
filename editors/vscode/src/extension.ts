@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as vscode from "vscode";
 import { LanguageClientOptions } from "vscode-languageclient/node";
+import { evalSettings, registerEvaluation } from "./evaluation";
 import { NixInstaller, canInstall } from "./install";
 import { Session } from "./session";
 
@@ -56,7 +57,12 @@ function createSession(
     synchronize: {
       fileEvents: watchers,
     },
-    initializationOptions: { optionsPath, packagesPath, installNix: canInstall() },
+    initializationOptions: {
+      optionsPath,
+      packagesPath,
+      installNix: canInstall(),
+      eval: evalSettings(context),
+    },
   };
 
   // The server speaks LSP/JSON-RPC over stdio; no arguments are required to
@@ -68,7 +74,17 @@ function createSession(
   return created;
 }
 
+// The server runs git in the workspace, whose .git/config can name programs to
+// run. So nothing starts before the user trusts the workspace.
 export function activate(context: vscode.ExtensionContext): void {
+  if (vscode.workspace.isTrusted) {
+    start(context);
+    return;
+  }
+  context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => start(context)));
+}
+
+function start(context: vscode.ExtensionContext): void {
   // Watch every .nix file plus flake.lock so external changes (branch switches,
   // git operations, out-of-editor edits, `nix flake lock`) reach the server as
   // workspace/didChangeWatchedFiles and refresh diagnostics. Created once and
@@ -91,6 +107,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // channel. deactivate stops the server.
   const installer = new NixInstaller(context, () => restart());
   session = createSession(context, watchers, installer);
+  registerEvaluation(context, () => session);
 
   // restart re-reads configuration and swaps in a fresh server, so a
   // rebuilt binary or a changed nixls.serverPath takes effect without reloading

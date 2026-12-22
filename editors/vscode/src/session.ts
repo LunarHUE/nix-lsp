@@ -40,6 +40,17 @@ export class Session {
     this.started.catch(() => undefined);
   }
 
+  // execute runs a command of the server and returns its result.
+  async execute<T>(command: string, args: unknown[], token?: vscode.CancellationToken): Promise<T> {
+    await this.started;
+    // An undefined token would count as a second parameter and turn both into a list.
+    const params: [object, vscode.CancellationToken?] = [{ command, arguments: args }];
+    if (token) {
+      params.push(token);
+    }
+    return this.client.sendRequest<T>("workspace/executeCommand", ...params);
+  }
+
   // onNotification calls handler for a notification of the server's own.
   onNotification<T>(method: string, handler: (params: T) => unknown): void {
     this.client.onNotification(method, handler);

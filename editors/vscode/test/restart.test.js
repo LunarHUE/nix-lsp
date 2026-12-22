@@ -55,12 +55,13 @@ async function until(condition, what, ms = 8000) {
 }
 
 const state = {};
+const workspaceState = { get() {}, async update() {} };
 const globalState = { get: (key) => state[key], update: async (key, value) => void (state[key] = value) };
 
 function activate(serverMode) {
   fs.writeFileSync(mode, serverMode);
   const subscriptions = [];
-  extension.activate({ extensionUri: Uri.file(dir), subscriptions, globalState });
+  extension.activate({ extensionUri: Uri.file(dir), subscriptions, globalState, workspaceState });
   return subscriptions;
 }
 

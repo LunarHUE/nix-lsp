@@ -4,6 +4,8 @@
 //   hang-initialize never answers initialize
 //   hang-shutdown   never answers shutdown
 // It ignores SIGTERM and closed input, so only a forced kill stops a hung one.
+// It answers workspace/executeCommand from the JSON in NIXLS_FAKE_ANSWERS, and
+// logs what it receives to the file NIXLS_FAKE_MESSAGES.
 // Every start appends its pid to the file NIXLS_FAKE_LOG.
 const fs = require("fs");
 
@@ -36,6 +38,9 @@ process.stdin.on("data", (chunk) => {
     }
     const message = JSON.parse(input.toString("utf8", end + 4, end + 4 + length));
     input = input.subarray(end + 4 + length);
+    if (process.env.NIXLS_FAKE_MESSAGES) {
+      fs.appendFileSync(process.env.NIXLS_FAKE_MESSAGES, `${JSON.stringify(message)}\n`);
+    }
     if (message.method === "initialize" && mode !== "hang-initialize") {
       reply(message.id, { capabilities: {} });
     } else if (message.method === "initialized" && mode === "no-nix") {
@@ -44,6 +49,9 @@ process.stdin.on("data", (chunk) => {
       }
     } else if (message.method === "shutdown" && mode !== "hang-shutdown") {
       reply(message.id, null);
+    } else if (message.method === "workspace/executeCommand") {
+      const results = JSON.parse(process.env.NIXLS_FAKE_ANSWERS ?? "{}");
+      reply(message.id, results[message.params.command] ?? null);
     } else if (message.method === "exit" && answers) {
       process.exit(0);
     }

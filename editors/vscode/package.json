@@ -30,6 +30,22 @@
   "activationEvents": [
     "onLanguage:nix"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Only syntax highlighting works until you trust the workspace, because the server runs git in it.",
+      "restrictedConfigurations": [
+        "nixls.serverPath",
+        "nixls.optionsPath",
+        "nixls.packagesPath",
+        "nixls.nixVersion",
+        "nixls.formatter",
+        "nixls.eval.enable",
+        "nixls.eval.memoryLimitMB",
+        "nixls.eval.timeoutSeconds"
+      ]
+    }
+  },
   "contributes": {
     "commands": [
       {
@@ -40,6 +56,21 @@
       {
         "command": "nixls.installNix",
         "title": "Install Nix",
+        "category": "nixls"
+      },
+      {
+        "command": "nixls.selectConfiguration",
+        "title": "Select Configuration",
+        "category": "nixls"
+      },
+      {
+        "command": "nixls.previewRebuild",
+        "title": "Preview Rebuild",
+        "category": "nixls"
+      },
+      {
+        "command": "nixls.showEvaluationTrace",
+        "title": "Show Evaluation Error",
         "category": "nixls"
       }
     ],
@@ -135,6 +166,26 @@
           "scope": "machine",
           "default": "",
           "description": "Program that formats Nix files, with its arguments, such as \"nixfmt --width=80\" or [\"/path/with spaces/nixfmt\"]. It gets the file on stdin. Empty uses nixfmt, alejandra or nixpkgs-fmt from PATH. Programs inside the opened folder never run."
+        },
+        "nixls.eval.enable": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine-overridable",
+          "markdownDescription": "Evaluate this flake with the installed Nix, to show the value of an option, every place that sets it, and evaluation errors. **This runs code from the workspace**, so it also needs a trusted workspace. Nothing is built."
+        },
+        "nixls.eval.memoryLimitMB": {
+          "type": "integer",
+          "default": 4096,
+          "minimum": 256,
+          "scope": "machine-overridable",
+          "description": "Memory in MB that an evaluation may use before nixls stops it."
+        },
+        "nixls.eval.timeoutSeconds": {
+          "type": "integer",
+          "default": 180,
+          "minimum": 1,
+          "scope": "machine-overridable",
+          "description": "Seconds that one evaluation may take before nixls stops it."
         }
       }
     }
