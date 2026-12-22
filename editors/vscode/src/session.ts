@@ -3,12 +3,17 @@ import * as fs from "fs";
 import * as vscode from "vscode";
 import {
   CloseAction,
+  DocumentSelector,
+  DynamicFeature,
   ErrorCodes,
   ErrorHandler,
+  ExecuteCommandRequest,
   LanguageClient,
   LanguageClientOptions,
   ResponseError,
+  ServerCapabilities,
   State,
+  StaticFeature,
 } from "vscode-languageclient/node";
 
 // Shorter than the 5 seconds that VS Code gives deactivate.
@@ -20,11 +25,60 @@ export interface SessionEvents {
   onState(state: "starting" | "ready"): void;
   // The server does not run and will not start by itself. This comes once.
   onFailure(reason: string): void;
+  // The server has these commands.
+  onCommands(names: string[]): void;
 }
 
-// Client keeps the library's own messages about a server that does not start in
-// the output channel. They come several at a time and say nothing to do about it.
+// Client is the library's client, made fit to run next to others of its kind.
 class Client extends LanguageClient {
+  onCommands: (names: string[]) => void = () => undefined;
+  // No initializer, because the library calls registerFeature in its constructor.
+  private declare features: (StaticFeature | DynamicFeature<unknown>)[] | undefined;
+  private readonly added: DocumentSelector[] = [];
+  private capabilities: ServerCapabilities | undefined; // while the server runs
+
+  constructor(name: string, server: () => Promise<ChildProcess>, options: LanguageClientOptions) {
+    super(name, name, server, options);
+    // The last feature, so it starts after the library's own. It also starts again
+    // with a server that crashed.
+    super.registerFeature({
+      fillClientCapabilities: () => undefined,
+      initialize: (capabilities) => {
+        this.capabilities = capabilities;
+        this.added.forEach((selector) => this.apply(selector));
+      },
+      getState: () => ({ kind: "static" }),
+      clear: () => (this.capabilities = undefined),
+    });
+  }
+
+  registerFeature(feature: StaticFeature | DynamicFeature<unknown>): void {
+    if ("registrationType" in feature && feature.registrationType.method === ExecuteCommandRequest.method) {
+      // The library would add the server's commands to VS Code, which fails for the
+      // second server because the names are taken.
+      feature.register = ({ registerOptions }) =>
+        this.onCommands((registerOptions as { commands?: string[] }).commands ?? []);
+    }
+    (this.features ??= []).push(feature);
+    super.registerFeature(feature);
+  }
+
+  // serve has the server also read the files that match selector.
+  serve(selector: DocumentSelector): void {
+    this.added.push(selector);
+    this.apply(selector);
+  }
+
+  private apply(selector: DocumentSelector): void {
+    for (const feature of this.features ?? []) {
+      if (this.capabilities && feature.getState().kind === "document") {
+        feature.initialize(this.capabilities, selector);
+      }
+    }
+  }
+
+  // The library's own messages about a server that does not start stay in the
+  // output channel. They come several at a time and say nothing to do about it.
   error(message: string, data?: unknown, showNotification?: boolean | "force"): void {
     super.error(message, data, showNotification === "force" ? false : showNotification);
   }
@@ -37,18 +91,20 @@ export class Session {
   // Settles when the first start succeeds or fails, or when stop is called.
   readonly started: Promise<void>;
 
-  private readonly client: LanguageClient;
+  private readonly client: Client;
   private process: ChildProcess | undefined;
   private stopping: Promise<void> | undefined;
   private failed = false;
   private abandonStart: (reason: Error) => void = () => undefined;
 
+  // folder is the working directory of the server.
   constructor(
     command: string,
+    private readonly folder: vscode.Uri | undefined,
     options: LanguageClientOptions,
     private readonly events: SessionEvents
   ) {
-    this.client = new Client("nixls", "nixls", () => this.spawn(command), {
+    this.client = new Client("nixls", () => this.spawn(command), {
       ...options,
       errorHandler: this.errorHandler(),
       initializationFailedHandler: (error) => {
@@ -59,6 +115,7 @@ export class Session {
         return false;
       },
     });
+    this.client.onCommands = (names) => events.onCommands(names);
     this.client.onDidChangeState(({ newState }) => {
       if (!this.stopping && !this.failed && newState !== State.Stopped) {
         events.onState(newState === State.Running ? "ready" : "starting");
@@ -85,6 +142,21 @@ export class Session {
       params.push(token);
     }
     return this.client.sendRequest<T>("workspace/executeCommand", ...params);
+  }
+
+  // executeShown is execute for a command of the editor, such as a code lens. The
+  // library shows a failure, as it does for a command that it added itself.
+  async executeShown(command: string, args: unknown[]): Promise<unknown> {
+    try {
+      return await this.execute(command, args);
+    } catch (error) {
+      return this.client.handleFailedRequest(ExecuteCommandRequest.type, undefined, error, undefined);
+    }
+  }
+
+  // serve has the server also read the files that match selector.
+  serve(selector: DocumentSelector): void {
+    this.client.serve(selector);
   }
 
   // onNotification calls handler for a notification of the server's own.
@@ -141,10 +213,7 @@ export class Session {
   }
 
   private run(command: string): Promise<ChildProcess> {
-    // The working directory is the first folder, as it is for a client that
-    // starts its own process.
-    const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
-    const cwd = folder?.scheme === "file" && fs.existsSync(folder.fsPath) ? folder.fsPath : undefined;
+    const cwd = this.folder && fs.existsSync(this.folder.fsPath) ? this.folder.fsPath : undefined;
     const server = spawn(command, { cwd });
     this.process = server;
     return new Promise((resolve, reject) => {

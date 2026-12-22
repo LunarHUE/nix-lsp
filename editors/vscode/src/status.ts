@@ -18,10 +18,28 @@ export interface Host {
   name: string;
 }
 
+// EvalState is what the server sends in nixls/evalState. Until the first one,
+// evaluation is off.
+export interface EvalState {
+  enabled: boolean;
+  selected: Host | null;
+  running: boolean;
+  error: string | null;
+}
+
+interface Line {
+  text: string;
+  detail?: string;
+  busy?: boolean;
+  command?: vscode.Command;
+  warn?: boolean;
+}
+
+// Status has the two lines on the screen. They are those of one server.
 export class Status {
   private readonly server: vscode.LanguageStatusItem;
   private readonly evaluation: vscode.LanguageStatusItem;
-  private asked = 0;
+  private shown: ServerStatus | undefined;
 
   constructor(context: vscode.ExtensionContext) {
     this.server = vscode.languages.createLanguageStatusItem("nixls.server", { language: "nix" });
@@ -31,27 +49,81 @@ export class Status {
     context.subscriptions.push(this.server, this.evaluation);
   }
 
+  show(status: ServerStatus): void {
+    if (this.shown !== status) {
+      this.shown = status;
+      this.changed(status, "server");
+      this.changed(status, "evaluation");
+    }
+  }
+
+  // off is for a file or a window where no server runs.
+  off(reason: string, command?: vscode.Command): void {
+    const status = new ServerStatus(this);
+    status.off(reason, command);
+    this.show(status);
+  }
+
+  // changed shows a new line, if it is one of the server on the screen.
+  changed(status: ServerStatus, name: "server" | "evaluation"): void {
+    if (this.shown !== status) {
+      return;
+    }
+    const [item, line] = [this[name], status.lines[name]];
+    item.text = line.text;
+    item.detail = line.detail;
+    item.busy = line.busy === true;
+    item.command = line.command;
+    item.severity = line.warn
+      ? vscode.LanguageStatusSeverity.Warning
+      : vscode.LanguageStatusSeverity.Information;
+  }
+}
+
+const output: vscode.Command = { command: "nixls.showOutput", title: "Show Output" };
+const evaluationOff: Line = {
+  text: "Evaluation is off",
+  command: { command: "nixls.turnOnEvaluation", title: "Turn On" },
+};
+
+// ServerStatus keeps the lines of one server, also while another one is shown.
+export class ServerStatus {
+  readonly lines = {
+    server: { text: "nixls is starting", busy: true, command: output } as Line,
+    evaluation: evaluationOff,
+  };
+  // What the running server said last.
+  evalState: EvalState | undefined;
+
+  constructor(private readonly status: Status) {}
+
   starting(): void {
-    this.show(this.server, "nixls is starting", { busy: true, command: output });
+    this.evalState = undefined;
+    this.set("server", { text: "nixls is starting", busy: true, command: output });
   }
 
   ready(): void {
-    this.show(this.server, "nixls is ready", { command: output });
+    this.set("server", { text: "nixls is ready", command: output });
+    if (!this.evalState) {
+      // The state of a server that crashed may still show.
+      this.set("evaluation", evaluationOff);
+    }
   }
 
-  // off is for a window where the server must not or cannot run.
   off(reason: string, command?: vscode.Command): void {
-    this.show(this.server, "nixls is off", { detail: reason, command, warn: true });
-    this.evaluationOff();
+    this.set("server", { text: "nixls is off", detail: reason, command, warn: true });
+    this.set("evaluation", evaluationOff);
   }
 
   stopped(reason: string): void {
-    this.show(this.server, "nixls stopped", {
+    this.evalState = undefined;
+    this.set("server", {
+      text: "nixls stopped",
       detail: reason,
       command: { command: "nixls.restart", title: "Restart Server" },
       warn: true,
     });
-    this.evaluationOff();
+    this.set("evaluation", evaluationOff);
   }
 
   // progress reads the server's own report about indexing. The editor shows it too.
@@ -60,54 +132,45 @@ export class Status {
       if (params.kind === "end") {
         this.ready();
       } else {
-        this.show(this.server, "nixls is indexing", { detail: params.message, busy: true, command: output });
+        this.set("server", { text: "nixls is indexing", detail: params.message, busy: true, command: output });
       }
     }
     next(token, params);
   };
 
-  // evaluationOff also ends the wait for a machine.
-  evaluationOff(): void {
-    this.asked++;
-    this.show(this.evaluation, "Evaluation is off", {
-      command: { command: "nixls.turnOnEvaluation", title: "Turn On" },
-    });
+  evaluation(state: EvalState): void {
+    this.evalState = state;
+    this.set("evaluation", evaluationLine(state));
   }
 
-  // evaluationOn shows the machine that selected finds.
-  async evaluationOn(selected: () => Promise<Host>): Promise<void> {
-    const asked = ++this.asked;
-    this.show(this.evaluation, "Evaluation is on", { detail: "looking for configurations", busy: true });
-    let text = "Evaluation is on";
-    let detail: string;
-    let command: vscode.Command | undefined;
-    try {
-      const host = await selected();
-      text = `Evaluating ${host.name}`;
-      detail = kinds[host.kind] ?? host.kind;
-      command = { command: "nixls.selectConfiguration", title: "Change" };
-    } catch (err) {
-      detail = err instanceof Error ? err.message : String(err);
-    }
-    // A later question or a stop has replaced this one.
-    if (asked === this.asked) {
-      this.show(this.evaluation, text, { detail, command });
-    }
-  }
-
-  private show(
-    item: vscode.LanguageStatusItem,
-    text: string,
-    more: { detail?: string; busy?: boolean; command?: vscode.Command; warn?: boolean }
-  ): void {
-    item.text = text;
-    item.detail = more.detail;
-    item.busy = more.busy === true;
-    item.command = more.command;
-    item.severity = more.warn
-      ? vscode.LanguageStatusSeverity.Warning
-      : vscode.LanguageStatusSeverity.Information;
+  private set(name: "server" | "evaluation", line: Line): void {
+    this.lines[name] = line;
+    this.status.changed(this, name);
   }
 }
 
-const output: vscode.Command = { command: "nixls.showOutput", title: "Show Output" };
+function evaluationLine({ enabled, selected, running, error }: EvalState): Line {
+  if (!enabled) {
+    return evaluationOff;
+  }
+  const machine = selected && {
+    detail: kinds[selected.kind] ?? selected.kind,
+    command: { command: "nixls.selectConfiguration", title: "Change" },
+  };
+  if (running) {
+    return machine
+      ? { ...machine, text: `Evaluating ${selected.name}`, busy: true }
+      : { text: "Evaluating", detail: "looking for configurations", busy: true };
+  }
+  if (error !== null) {
+    return {
+      text: selected ? `Evaluation of ${selected.name} failed` : "Evaluation failed",
+      detail: error,
+      command: { command: "nixls.showEvaluationTrace", title: "Show Error" },
+      warn: true,
+    };
+  }
+  return machine
+    ? { ...machine, text: `Values from ${selected.name}` }
+    : { text: "Evaluation is on", detail: "there is no configuration here" };
+}

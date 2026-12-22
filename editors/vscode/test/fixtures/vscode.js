@@ -2,6 +2,7 @@
 // what the extension and vscode-languageclient use to start and stop a server.
 // Any other name is an empty class, so the client's feature modules load.
 const Module = require("module");
+const path = require("path");
 
 const disposable = () => ({ dispose() {} });
 const event = () => disposable();
@@ -28,11 +29,12 @@ class EventEmitter {
 class Uri {
   constructor(path) {
     this.scheme = "file";
+    this.authority = "";
     this.path = path;
     this.fsPath = path;
   }
   toString() {
-    return `file://${this.path}`;
+    return `${this.scheme}://${this.path}`;
   }
   static file(path) {
     return new Uri(path);
@@ -41,8 +43,37 @@ class Uri {
     return Object.assign(new Uri(path), { scheme });
   }
   static joinPath(uri, ...parts) {
-    return new Uri([uri.path, ...parts].join("/"));
+    return Uri.from({ scheme: uri.scheme, path: path.posix.join(uri.path, ...parts) });
   }
+  static parse(text) {
+    const [, scheme, rest] = /^(\w+):\/\/(.*)$/.exec(text);
+    return Uri.from({ scheme, path: rest });
+  }
+}
+
+class RelativePattern {
+  constructor(base, pattern) {
+    this.base = base.uri ?? base;
+    this.pattern = pattern;
+  }
+}
+
+const inside = (dir, file) => file === dir || file.startsWith(dir === "/" ? dir : `${dir}/`);
+
+// match knows the two patterns that the extension uses, ** and *.
+function match(selector, { languageId, uri }) {
+  return [selector].flat().some(({ language, scheme, pattern }) => {
+    if ((language && language !== languageId) || (scheme && scheme !== uri.scheme)) {
+      return false;
+    }
+    if (!pattern) {
+      return true;
+    }
+    const base = pattern.base.path;
+    return pattern.pattern === "**" ? inside(base, uri.path) : path.posix.dirname(uri.path) === base;
+  })
+    ? 10
+    : 0;
 }
 
 // withDefaults answers unknown names: onX is an event, anything else a function
@@ -59,8 +90,10 @@ function withDefaults(known) {
 // with their buttons, and the terminals that it opened. answer picks the button
 // that is clicked, and closeTerminal closes a terminal. status holds the language
 // status items by id, each with every text it had, and channels the output channels
-// that are open. ui may hold what else the user does: trusted, folders, answer and
-// pick, and collects what the evaluation shows.
+// that are open. ui may hold what else the user does: trusted, folders, answer (a
+// button, or a function that gets the message) and pick, and collects what the evaluation shows. ui.folderSettings has the settings
+// of a folder by its path. open, focus, setFolders and fileChanged do what a user or
+// another program does.
 function install({ config, folder, ui = {} }) {
   const commands = {};
   const errors = [];
@@ -69,6 +102,11 @@ function install({ config, folder, ui = {} }) {
   const status = {};
   const channels = [];
   const terminalClosed = new EventEmitter();
+  const opened = new EventEmitter();
+  const focused = new EventEmitter();
+  const foldersChanged = new EventEmitter();
+  const fileChanges = new EventEmitter();
+  const folders = () => ui.folders ?? [{ uri: Uri.file(folder), name: "test", index: 0 }];
   const user = { answer: () => undefined };
   const show = async (message, ...rest) => {
     const buttons = rest.filter((item) => typeof item === "string");
@@ -105,6 +143,7 @@ function install({ config, folder, ui = {} }) {
   const api = {
     EventEmitter,
     Uri,
+    RelativePattern,
     LanguageStatusSeverity: { Information: 0, Warning: 1, Error: 2 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     version: "1.90.0",
@@ -112,19 +151,33 @@ function install({ config, folder, ui = {} }) {
     extensions: { all: [] },
     commands: {
       registerCommand(name, run) {
+        // Only the server's commands, as many tests never end the extension.
+        if (name.startsWith("nix-lsp.") && commands[name]) {
+          throw new Error(`command '${name}' already exists`);
+        }
         commands[name] = run;
-        return disposable();
+        return { dispose: () => name.startsWith("nix-lsp.") && delete commands[name] };
       },
       executeCommand: async (...args) => void (ui.executed ??= []).push(args),
     },
     languages: withDefaults({
       createDiagnosticCollection: () => collection,
       createLanguageStatusItem: statusItem,
-      match: () => 1,
+      match,
+      registerDocumentFormattingEditProvider: (selector) => {
+        const formatters = (ui.formatters ??= new Set());
+        const formatter = { selector };
+        formatters.add(formatter);
+        return { dispose: () => formatters.delete(formatter) };
+      },
     }),
     window: withDefaults({
       createOutputChannel: openChannel,
       visibleTextEditors: [],
+      get activeTextEditor() {
+        return ui.editor;
+      },
+      onDidChangeActiveTextEditor: focused.event,
       tabGroups: { all: [], onDidChangeTabs: event },
       showErrorMessage: (message, ...rest) => {
         errors.push(message);
@@ -133,10 +186,13 @@ function install({ config, folder, ui = {} }) {
       showInformationMessage: show,
       showWarningMessage: async (message, ...rest) => {
         (ui.asked ??= []).push(message);
-        const answer = await ui.answer;
+        const answer = await (typeof ui.answer === "function" ? ui.answer(message) : ui.answer);
         return rest.includes(answer) ? answer : undefined;
       },
-      showQuickPick: async (items) => (await items).find((item) => item.label === ui.pick),
+      showQuickPick: async (items, { title }) => {
+        (ui.picks ??= []).push({ title, labels: (await items).map(({ label }) => label) });
+        return (await items).find((item) => [ui.pick].flat().includes(item.label));
+      },
       withProgress: (_, work) => work({}, { isCancellationRequested: false, onCancellationRequested: event }),
       onDidCloseTerminal: terminalClosed.event,
       createTerminal(options) {
@@ -146,23 +202,36 @@ function install({ config, folder, ui = {} }) {
     }),
     workspace: withDefaults({
       get workspaceFolders() {
-        return ui.folders ?? [{ uri: Uri.file(folder), name: "test", index: 0 }];
+        return folders();
       },
-      textDocuments: [],
+      getWorkspaceFolder: (uri) =>
+        folders()
+          .filter((one) => one.uri.scheme === uri.scheme && inside(one.uri.path, uri.path))
+          .sort((a, b) => b.uri.path.length - a.uri.path.length)[0],
+      onDidChangeWorkspaceFolders: foldersChanged.event,
+      get textDocuments() {
+        return ui.documents ?? [];
+      },
+      onDidOpenTextDocument: opened.event,
       notebookDocuments: [],
-      getConfiguration: () => ({
-        get: (name) => config[name],
+      getConfiguration: (_, resource) => ({
+        get: (name) => ui.folderSettings?.[resource?.path]?.[name] ?? config[name],
         inspect: (name) => ({
           globalValue: ui.userSettings?.[name],
           workspaceValue: ui.workspaceSettings?.[name],
+          workspaceFolderValue: ui.folderSettings?.[resource?.path]?.[name],
         }),
         update: async (name, value, target) => {
           if (ui.readOnly) {
             throw new Error("the settings are read-only");
           }
-          const settings = target === 1 ? "userSettings" : "workspaceSettings";
-          (ui[settings] ??= {})[name] = value;
-          config[name] = value;
+          if (target === 3) {
+            ((ui.folderSettings ??= {})[resource.path] ??= {})[name] = value;
+          } else {
+            const settings = target === 1 ? "userSettings" : "workspaceSettings";
+            (ui[settings] ??= {})[name] = value;
+            config[name] = value;
+          }
           for (const listener of ui.configListeners ?? []) {
             listener({ affectsConfiguration: (section) => `nixls.${name}`.startsWith(section) });
           }
@@ -183,8 +252,12 @@ function install({ config, folder, ui = {} }) {
         ui.pages = provider;
         return disposable();
       },
-      createFileSystemWatcher: () =>
-        withDefaults({ onDidCreate: event, onDidChange: event, onDidDelete: event, dispose() {} }),
+      // The patterns are all **/ and the end of a path.
+      createFileSystemWatcher: (glob) => {
+        const end = glob.replace(/^\*\*\/\*?/, "");
+        const onDidChange = (listener) => fileChanges.event((uri) => uri.path.endsWith(end) && listener(uri));
+        return withDefaults({ onDidCreate: event, onDidChange, onDidDelete: event, dispose() {} });
+      },
     }),
   };
   const vscode = new Proxy(api, {
@@ -211,6 +284,25 @@ function install({ config, folder, ui = {} }) {
     channels,
     user,
     closeTerminal: (t) => terminalClosed.fire(t),
+    // open returns the document and has it in the active editor.
+    open(uri, languageId = "nix") {
+      const text = "{ }\n";
+      const document = { uri, languageId, version: 1, getText: () => text };
+      ui.documents = [...(ui.documents ?? []), document];
+      opened.fire(document);
+      this.focus(document);
+      return document;
+    },
+    focus(document) {
+      ui.editor = document && { document };
+      focused.fire(ui.editor);
+    },
+    setFolders(now) {
+      ui.folders = now;
+      foldersChanged.fire({});
+    },
+    fileChanged: (uri) => fileChanges.fire(uri),
+    match,
     Uri,
   };
 }

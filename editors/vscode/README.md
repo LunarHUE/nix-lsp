@@ -39,7 +39,8 @@ If the settings of a repository turn it on, nixls asks you first. It does not bu
 your system.
 
 If the flake has several configurations, choose one with **nixls: Select
-Configuration**.
+Configuration**. The `{}` button in the status bar shows which one is in use, if nixls is
+evaluating it, and if that failed. **Show Error** there opens the whole error.
 
 ## When you need Nix
 
@@ -57,7 +58,9 @@ remote side, and nixls uses the Nix that is there.
   highlighting.
 - The server needs files on disk. In a virtual workspace, such as a repository that you
   opened from GitHub without a clone, you get highlighting.
-- With several folders in one window, nixls reads the first one.
+- With several folders in one window, each folder has its own server. It starts when you
+  first open a Nix file of that folder. A folder inside another one shares the server of
+  the outer one, and files outside of all folders go to the server of the first folder.
 
 ## Settings
 
@@ -78,7 +81,8 @@ The three paths, `serverPath`, `optionsPath` and `packagesPath`, take effect aft
 ## If something is wrong
 
 Click the `{}` button in the status bar. It says if the server stopped and why, and has
-a link to restart it or to show its output.
+a link to restart it or to show its output. With several folders in the window, the button
+and the commands are for the folder of the file you are editing.
 
 ## Network and privacy
 

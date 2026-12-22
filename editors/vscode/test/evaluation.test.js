@@ -178,13 +178,35 @@ test("the status names the machine and follows a change", async () => {
   config["eval.enable"] = true;
   ui.userSettings = { "eval.enable": true };
   activate();
-  await until(() => evaluation().text === "Evaluating box", "the machine shows");
+  await until(() => evaluation().text === "Values from box", "the machine shows");
   assert.strictEqual(evaluation().detail, "NixOS");
   assert.strictEqual(evaluation().command.command, "nixls.selectConfiguration");
+  assert.ok(evaluation().texts.includes("Evaluating box"));
+  ui.pick = "me";
+  await commands["nixls.selectConfiguration"]();
+  await until(() => evaluation().text === "Values from me", "the other machine shows");
+  assert.deepStrictEqual(ran("evalHosts").length, 1, "only the picker asks for the machines");
   config["eval.enable"] = false;
   ui.userSettings = {};
   changeSettings();
   await until(() => evaluation().text === "Evaluation is off", "it goes off");
+});
+
+test("the status shows a failed evaluation, with a button that opens the error", async () => {
+  const answers = process.env.NIXLS_FAKE_ANSWERS;
+  config["eval.enable"] = true;
+  ui.userSettings = { "eval.enable": true };
+  try {
+    process.env.NIXLS_FAKE_ANSWERS = JSON.stringify({ ...JSON.parse(answers), "nix-lsp.evalTrace": { trace: "no x" } });
+    activate();
+    await until(() => evaluation().text === "Evaluation of box failed", "the failure shows");
+  } finally {
+    process.env.NIXLS_FAKE_ANSWERS = answers;
+  }
+  assert.deepStrictEqual([evaluation().detail, evaluation().severity], ["no x", 1]);
+  assert.strictEqual(evaluation().command.command, "nixls.showEvaluationTrace");
+  await commands["nixls.showEvaluationTrace"]();
+  assert.deepStrictEqual([ran("evalTrace").length, errors], [1, []]);
 });
 
 test("the command turns evaluation on only after a yes", async () => {

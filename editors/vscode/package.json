@@ -104,19 +104,19 @@
         },
         {
           "command": "nixls.turnOnEvaluation",
-          "when": "isWorkspaceTrusted && !config.nixls.eval.enable"
+          "when": "isWorkspaceTrusted && (!config.nixls.eval.enable || workspaceFolderCount > 1)"
         },
         {
           "command": "nixls.selectConfiguration",
-          "when": "isWorkspaceTrusted && config.nixls.eval.enable"
+          "when": "isWorkspaceTrusted && (config.nixls.eval.enable || workspaceFolderCount > 1)"
         },
         {
           "command": "nixls.previewRebuild",
-          "when": "isWorkspaceTrusted && config.nixls.eval.enable"
+          "when": "isWorkspaceTrusted && (config.nixls.eval.enable || workspaceFolderCount > 1)"
         },
         {
           "command": "nixls.showEvaluationTrace",
-          "when": "isWorkspaceTrusted && config.nixls.eval.enable"
+          "when": "isWorkspaceTrusted && (config.nixls.eval.enable || workspaceFolderCount > 1)"
         }
       ]
     },

@@ -8,7 +8,11 @@
 //   hang-shutdown   never answers shutdown
 // It ignores SIGTERM and closed input, so only a forced kill stops a hung one.
 // It answers workspace/executeCommand from the JSON in NIXLS_FAKE_ANSWERS, and
-// logs what it receives to the file NIXLS_FAKE_MESSAGES.
+// logs what it receives to the file NIXLS_FAKE_MESSAGES, with its own pid and
+// directory. NIXLS_FAKE_CAPABILITIES is the JSON of its capabilities, and
+// NIXLS_FAKE_SAYS a message that it shows. It announces the state of an evaluation
+// that has ended, with the machine that it was told to select. That fails if the
+// answer to nix-lsp.evalTrace has a trace.
 // Every start appends its pid to the file NIXLS_FAKE_LOG.
 const fs = require("fs");
 
@@ -18,6 +22,18 @@ const answers = !mode.startsWith("hang");
 if (!answers) {
   process.on("SIGTERM", () => undefined);
   setInterval(() => undefined, 1000);
+}
+
+const results = JSON.parse(process.env.NIXLS_FAKE_ANSWERS ?? "{}");
+let selected = results["nix-lsp.evalHosts"]?.selected ?? null;
+let enabled = false;
+
+function announce() {
+  const error = results["nix-lsp.evalTrace"]?.trace ?? null;
+  const state = enabled ? { enabled, selected, error } : { enabled, selected: null, error: null };
+  for (const running of enabled ? [true, false] : [false]) {
+    send({ method: "nixls/evalState", params: { ...state, running } });
+  }
 }
 
 const reply = (id, result) => send({ id, result });
@@ -42,7 +58,16 @@ process.stdin.on("data", (chunk) => {
     const message = JSON.parse(input.toString("utf8", end + 4, end + 4 + length));
     input = input.subarray(end + 4 + length);
     if (process.env.NIXLS_FAKE_MESSAGES) {
-      fs.appendFileSync(process.env.NIXLS_FAKE_MESSAGES, `${JSON.stringify(message)}\n`);
+      fs.appendFileSync(process.env.NIXLS_FAKE_MESSAGES, `${JSON.stringify({ ...message, pid: process.pid, cwd: process.cwd() })}\n`);
+    }
+    if (message.method === "initialize") {
+      enabled = message.params.initializationOptions?.eval?.enable === true;
+    }
+    if (message.method === "initialized" && enabled) {
+      announce();
+    }
+    if (message.method === "initialized" && process.env.NIXLS_FAKE_SAYS) {
+      send({ method: "window/showMessage", params: { type: 2, message: process.env.NIXLS_FAKE_SAYS } });
     }
     if (message.method === "initialize" && mode === "refuse") {
       send({ id: message.id, error: { code: -32603, message: "no room" } });
@@ -56,7 +81,7 @@ process.stdin.on("data", (chunk) => {
       setTimeout(() => progress({ kind: "report", message: "3/9 files" }), 100);
       setTimeout(() => progress({ kind: "end", message: "Indexed 9 files" }), 400);
     } else if (message.method === "initialize" && mode !== "hang-initialize") {
-      reply(message.id, { capabilities: {} });
+      reply(message.id, { capabilities: JSON.parse(process.env.NIXLS_FAKE_CAPABILITIES ?? "{}") });
     } else if (message.method === "initialized" && mode === "no-nix") {
       for (const reason of ["", "", "Update failed: no Nix"]) {
         send({ method: "nixls/nixMissing", params: { message: reason } });
@@ -64,8 +89,15 @@ process.stdin.on("data", (chunk) => {
     } else if (message.method === "shutdown" && mode !== "hang-shutdown") {
       reply(message.id, null);
     } else if (message.method === "workspace/executeCommand") {
-      const results = JSON.parse(process.env.NIXLS_FAKE_ANSWERS ?? "{}");
-      reply(message.id, results[message.params.command] ?? null);
+      const { command, arguments: args } = message.params;
+      reply(message.id, results[command] ?? null);
+      if (command === "nix-lsp.evalConfigure" && args[0].enable !== enabled) {
+        enabled = args[0].enable;
+        announce();
+      } else if (command === "nix-lsp.evalSelectHost") {
+        selected = args[0];
+        announce();
+      }
     } else if (message.method === "exit" && answers) {
       process.exit(0);
     }

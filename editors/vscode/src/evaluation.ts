@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
-import { Session } from "./session";
-import { Host, Status } from "./status";
+import { several } from "./folders";
+import type { Server } from "./servers";
+import { Host } from "./status";
 
 // evaluation.ts is the client's part of evaluating the user's configuration. It
 // tells the server whether that is allowed, and has the commands for it.
@@ -10,6 +11,18 @@ import { Host, Status } from "./status";
 // those turn it on, the user is asked once.
 
 const allowedKey = "nixls.eval.allowed";
+
+// allowedKeyFor returns where the answer for a folder is kept. A folder that brings
+// the setting itself needs its own answer, so that a yes to one repository does not
+// count for the next.
+function allowedKeyFor(config: vscode.WorkspaceConfiguration, folder: vscode.WorkspaceFolder | undefined): string {
+  const own = config.inspect<boolean>("eval.enable")?.workspaceFolderValue === true;
+  return own && folder && several() ? folderKey(folder) : allowedKey;
+}
+
+function folderKey(folder: vscode.WorkspaceFolder): string {
+  return `${allowedKey}:${folder.uri.toString()}`;
+}
 
 // What the server reads from initializationOptions.eval and evalConfigure.
 export interface EvalSettings {
@@ -28,57 +41,99 @@ function onlyWorkspace(config: vscode.WorkspaceConfiguration): boolean {
 
 // evalSettings returns the settings for the server. Evaluation stays off while
 // the user has not answered a question that is due.
-export function evalSettings(context: vscode.ExtensionContext): EvalSettings {
-  const config = vscode.workspace.getConfiguration("nixls");
+export function evalSettings(
+  context: vscode.ExtensionContext,
+  folder: vscode.WorkspaceFolder | undefined
+): EvalSettings {
+  const config = vscode.workspace.getConfiguration("nixls", folder?.uri);
   return {
     enable:
       config.get<boolean>("eval.enable") === true &&
-      (!onlyWorkspace(config) || context.workspaceState.get<boolean>(allowedKey) === true),
+      (!onlyWorkspace(config) || context.workspaceState.get<boolean>(allowedKeyFor(config, folder)) === true),
     workspaceTrusted: vscode.workspace.isTrusted === true,
     memoryLimitMB: config.get<number>("eval.memoryLimitMB") ?? 0,
     timeoutSeconds: config.get<number>("eval.timeoutSeconds") ?? 0,
   };
 }
 
+// Questions that are open, by the key of their answer.
+const asking = new Set<string>();
+
 // askToEvaluate asks about a setting that came with the workspace, and returns
 // whether the answer was yes. It does not ask again until the setting has gone.
-async function askToEvaluate(context: vscode.ExtensionContext): Promise<boolean> {
-  const config = vscode.workspace.getConfiguration("nixls");
-  if (!onlyWorkspace(config)) {
-    if (config.get<boolean>("eval.enable") !== true) {
-      await context.workspaceState.update(allowedKey, undefined);
-    }
-    return false;
-  }
-  if (!vscode.workspace.isTrusted || context.workspaceState.get<boolean>(allowedKey) !== undefined) {
+async function askToEvaluate(
+  context: vscode.ExtensionContext,
+  folder: vscode.WorkspaceFolder | undefined
+): Promise<boolean> {
+  const config = vscode.workspace.getConfiguration("nixls", folder?.uri);
+  await forget(context, config, folder);
+  const key = allowedKeyFor(config, folder);
+  if (
+    !onlyWorkspace(config) ||
+    !vscode.workspace.isTrusted ||
+    asking.has(key) ||
+    context.workspaceState.get<boolean>(key) !== undefined
+  ) {
     return false;
   }
   const yes = "Evaluate";
-  const answer = await vscode.window.showWarningMessage(
-    "The settings of this workspace ask nixls to evaluate its Nix configuration. That runs code from this repository.",
-    yes,
-    "Don't Evaluate"
-  );
-  if (answer === undefined) {
-    return false;
+  const source = key === allowedKey ? "this workspace" : `the folder ${folder?.name}`;
+  asking.add(key);
+  try {
+    const answer = await vscode.window.showWarningMessage(
+      `The settings of ${source} ask nixls to evaluate its Nix configuration. That runs code from this repository.`,
+      yes,
+      "Don't Evaluate"
+    );
+    if (answer === undefined) {
+      return false;
+    }
+    await context.workspaceState.update(key, answer === yes);
+    return answer === yes;
+  } finally {
+    asking.delete(key);
   }
-  await context.workspaceState.update(allowedKey, answer === yes);
-  return answer === yes;
+}
+
+// forget drops an answer once the setting that it was about has gone.
+async function forget(
+  context: vscode.ExtensionContext,
+  config: vscode.WorkspaceConfiguration,
+  folder: vscode.WorkspaceFolder | undefined
+): Promise<void> {
+  const found = config.inspect<boolean>("eval.enable");
+  if (folder && several()) {
+    if (found?.workspaceFolderValue !== true) {
+      await context.workspaceState.update(folderKey(folder), undefined);
+    }
+    // The answer for the window also counts for other folders, so a folder that
+    // turns evaluation off for itself does not end it.
+    if (found?.workspaceValue !== true) {
+      await context.workspaceState.update(allowedKey, undefined);
+    }
+  } else if (config.get<boolean>("eval.enable") !== true) {
+    await context.workspaceState.update(allowedKey, undefined);
+  }
 }
 
 // turnOn asks where evaluation should be on and writes the setting. It returns
 // whether the user agreed.
-async function turnOn(context: vscode.ExtensionContext): Promise<boolean> {
-  const config = vscode.workspace.getConfiguration("nixls");
-  const here = "This Workspace";
+async function turnOn(
+  context: vscode.ExtensionContext,
+  folder: vscode.WorkspaceFolder | undefined
+): Promise<boolean> {
+  const config = vscode.workspace.getConfiguration("nixls", folder?.uri);
+  const one = folder && several() ? folder : undefined;
+  const here = one ? "This Folder" : "This Workspace";
   const everywhere = "All Trusted Workspaces";
   const choices = vscode.workspace.workspaceFolders?.length ? [here] : [];
-  // The value of a workspace wins over the user's own.
-  if (config.inspect<boolean>("eval.enable")?.workspaceValue !== false) {
+  // The value of a workspace or a folder wins over the user's own.
+  const found = config.inspect<boolean>("eval.enable");
+  if (found?.workspaceValue !== false && found?.workspaceFolderValue !== false) {
     choices.push(everywhere);
   }
   const answer = await vscode.window.showWarningMessage(
-    "Let nixls evaluate your Nix configuration?",
+    `Let nixls evaluate ${one ? `the Nix configuration in ${one.name}` : "your Nix configuration"}?`,
     {
       modal: true,
       detail:
@@ -91,12 +146,14 @@ async function turnOn(context: vscode.ExtensionContext): Promise<boolean> {
   );
   if (answer === here) {
     // The setting is now in the workspace, and this was the answer about it.
-    await context.workspaceState.update(allowedKey, true);
+    const key = one ? folderKey(one) : allowedKey;
+    const { Workspace, WorkspaceFolder } = vscode.ConfigurationTarget;
+    await context.workspaceState.update(key, true);
     try {
-      await config.update("eval.enable", true, vscode.ConfigurationTarget.Workspace);
+      await config.update("eval.enable", true, one ? WorkspaceFolder : Workspace);
     } catch (err) {
       // Without the setting, the yes must not wait for one from the repository.
-      await context.workspaceState.update(allowedKey, undefined);
+      await context.workspaceState.update(key, undefined);
       throw err;
     }
   } else if (answer === everywhere) {
@@ -105,72 +162,55 @@ async function turnOn(context: vscode.ExtensionContext): Promise<boolean> {
   return answer !== undefined;
 }
 
-// registerEvaluation adds the commands and passes on changed settings. current
-// returns the running session, which a restart replaces. The function it returns
+// registerEvaluation adds the commands and passes on changed settings. command gives
+// each command the server it is for. The function that registerEvaluation returns
 // must run each time a server is ready.
 export function registerEvaluation(
   context: vscode.ExtensionContext,
-  status: Status,
-  current: () => Session | undefined,
-  command: (name: string, work: () => Promise<void>) => vscode.Disposable
-): () => void {
-  const run = <T>(command: string, args: unknown[] = [], token?: vscode.CancellationToken) => {
-    const session = current();
-    if (!session) {
+  running: () => Server[],
+  command: (name: string, work: (server: Server) => Promise<void>) => vscode.Disposable
+): (server: Server) => void {
+  const run = <T>(server: Server, command: string, args: unknown[] = [], token?: vscode.CancellationToken) => {
+    if (!server.session) {
       throw new Error("the server is not running");
     }
-    return session.execute<T>(`nix-lsp.${command}`, args, token);
+    return server.session.execute<T>(`nix-lsp.${command}`, args, token);
   };
-  const hosts = () => run<{ hosts: Host[]; selected: Host }>("evalHosts");
-  const showMachine = () => {
-    if (evalSettings(context).enable) {
-      void status.evaluationOn(async () => (await hosts()).selected);
-    } else {
-      status.evaluationOff();
-    }
-  };
-  const configure = async () => {
-    await run("evalConfigure", [evalSettings(context)]);
-    showMachine();
-  };
-  let asking = false;
-  const ask = async () => {
-    if (asking) {
-      return;
-    }
-    asking = true;
-    try {
-      if (await askToEvaluate(context)) {
-        await configure();
-      }
-    } finally {
-      asking = false;
-    }
-  };
+  const configure = (server: Server) =>
+    run(server, "evalConfigure", [evalSettings(context, server.root.folder)]);
   // A failure to reach the server is already in the nixls output channel.
   const quietly = (work: () => Promise<unknown>) => void work().catch(() => undefined);
+  const ask = (server: Server) =>
+    quietly(async () => {
+      if (await askToEvaluate(context, server.root.folder)) {
+        // The answer may be about the settings of the window, which are for all.
+        running().forEach((one) => quietly(() => configure(one)));
+      }
+    });
 
   const pages = new Pages();
   context.subscriptions.push(
     pages,
     vscode.workspace.registerTextDocumentContentProvider(Pages.scheme, pages),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration("nixls.eval")) {
-        quietly(configure);
-        quietly(ask);
+      for (const server of running()) {
+        if (event.affectsConfiguration("nixls.eval", server.root.folder?.uri)) {
+          quietly(() => configure(server));
+          ask(server);
+        }
       }
     }),
-    command("turnOnEvaluation", async () => {
-      if (evalSettings(context).enable) {
-        vscode.window.showInformationMessage("nixls: evaluation is already on.");
-      } else if (await turnOn(context)) {
+    command("turnOnEvaluation", async (server) => {
+      if (evalSettings(context, server.root.folder).enable) {
+        vscode.window.showInformationMessage(server.says("nixls: evaluation is already on."));
+      } else if (await turnOn(context, server.root.folder)) {
         // Writing a value that was there already is no change of the settings.
-        await configure();
+        await configure(server);
       }
     }),
-    command("selectConfiguration", async () => {
+    command("selectConfiguration", async (server) => {
       // The first list can take a while, so the picker opens before it is there.
-      const items = hosts().then(({ hosts, selected }) =>
+      const items = run<{ hosts: Host[]; selected: Host }>(server, "evalHosts").then(({ hosts, selected }) =>
         hosts.map((host) => ({
           label: host.name,
           description: host.kind,
@@ -179,23 +219,22 @@ export function registerEvaluation(
         }))
       );
       const picked = await vscode.window.showQuickPick(items, {
-        title: "Configuration that nixls evaluates in this workspace",
+        title: `Configuration that nixls evaluates in ${server.name ?? "this workspace"}`,
       });
       if (picked) {
-        await run("evalSelectHost", [picked.host]);
-        showMachine();
+        await run(server, "evalSelectHost", [picked.host]);
       }
     }),
-    command("previewRebuild", async () => {
+    command("previewRebuild", async (server) => {
       const result = await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: "nixls: evaluating the package list",
+          title: server.says("nixls: evaluating the package list"),
           cancellable: true,
         },
         async (_, token) => {
           try {
-            return await run<{ markdown: string }>("evalPreview", [], token);
+            return await run<{ markdown: string }>(server, "evalPreview", [], token);
           } catch (err) {
             if (token.isCancellationRequested) {
               return undefined;
@@ -207,24 +246,25 @@ export function registerEvaluation(
       if (result) {
         await vscode.commands.executeCommand(
           "markdown.showPreview",
-          pages.set("Rebuild preview.md", result.markdown)
+          pages.set(server, "Rebuild preview.md", result.markdown)
         );
       }
     }),
-    command("showEvaluationTrace", async () => {
-      const { trace } = await run<{ trace: string }>("evalTrace");
+    command("showEvaluationTrace", async (server) => {
+      const { trace } = await run<{ trace: string }>(server, "evalTrace");
       if (!trace) {
-        vscode.window.showInformationMessage("nixls: there is no evaluation error.");
+        // Some failures have no trace, such as a limit that was reached.
+        const error = server.status.evalState?.error;
+        vscode.window.showInformationMessage(
+          server.says(`nixls: ${error ?? "there is no evaluation error"}.`)
+        );
         return;
       }
-      const page = pages.set("Evaluation error.txt", trace);
+      const page = pages.set(server, "Evaluation error.txt", trace);
       await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(page));
     })
   );
-  return () => {
-    showMachine();
-    quietly(ask);
-  };
+  return ask;
 }
 
 // Pages are read-only documents that hold a command's result.
@@ -234,8 +274,10 @@ class Pages implements vscode.TextDocumentContentProvider, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<vscode.Uri>();
   readonly onDidChange = this.changed.event;
 
-  set(name: string, text: string): vscode.Uri {
-    const uri = vscode.Uri.from({ scheme: Pages.scheme, path: `/${name}` });
+  set(server: Server, name: string, text: string): vscode.Uri {
+    // The tab shows the last part, so the folder goes before it.
+    const folder = server.name ? `/${server.name.replace(/^[\\/]+/, "")}` : "";
+    const uri = vscode.Uri.from({ scheme: Pages.scheme, path: `${folder}/${name}` });
     this.texts.set(uri.toString(), text);
     this.changed.fire(uri);
     return uri;

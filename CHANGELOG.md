@@ -14,6 +14,11 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   `pkgs.callPackage`, `pkgs.dockerTools.buildImage` and similar helpers, and on `lib` from
   `inherit (nixpkgs) lib;`. Hover explains `lib.nixosSystem`, number types such as
   `lib.types.ints.positive`, and groups of options such as `services.openssh`.
+- **Every folder of a VS Code window.** With several folders in one window, nixls now reads
+  each of them, not only the first. The server of a folder starts when you first open one
+  of its Nix files.
+- **The evaluation in the status bar.** The `{}` button shows when nixls evaluates, which
+  configuration the values come from, and if the evaluation failed, with a link to the error.
 
 ### Changed (2026-12-22)
 
