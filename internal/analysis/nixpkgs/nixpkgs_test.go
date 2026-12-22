@@ -31,6 +31,7 @@ func show(t *testing.T, s *Source, file string, r syntax.Range, ok bool) string 
 	if err != nil || !filepath.IsLocal(rel) {
 		t.Fatalf("%s is outside %s", file, s.root)
 	}
+	rel = filepath.ToSlash(rel)
 	if r == (syntax.Range{}) {
 		return rel
 	}
