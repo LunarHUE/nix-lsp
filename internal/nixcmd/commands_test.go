@@ -166,8 +166,11 @@ func TestRealNix(t *testing.T) {
 		w.Write(archive.Bytes())
 	}))
 	defer server.Close()
-	// A store of its own keeps the test out of the real one.
-	root := t.TempDir()
+	// A store of its own keeps the test out of the real one. Nix refuses a linked one.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { // the store is read-only
 		filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 			if err == nil && entry.IsDir() {
@@ -186,7 +189,7 @@ func TestRealNix(t *testing.T) {
 			t.Errorf("method %d: got %x, %v", method, digest, err)
 		}
 	}
-	_, err := nixcmd.Hash(t.Context(), nixcmd.Exec{}, fetch(fetchers.File, server.URL+"/gone", ""))
+	_, err = nixcmd.Hash(t.Context(), nixcmd.Exec{}, fetch(fetchers.File, server.URL+"/gone", ""))
 	if err == nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("got %v, want a 404", err)
 	}

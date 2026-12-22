@@ -157,7 +157,11 @@ func TestNixpkgsAppears(t *testing.T) {
 	lock := filepath.Join(root, "flake.lock")
 	writeFile(t, lock, pinnedLock)
 	writeFile(t, filepath.Join(root, "flake.nix"), "{ outputs = _: { }; }")
-	store := t.TempDir()
+	// Jumps name the real file, and a temporary folder can be a short name or a link.
+	store, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	handler := newTestHandler()
 	defer handler.Close()
 	handler.storePath = func(narHash, _ string) (string, bool) { return filepath.Join(store, narHash), true }
