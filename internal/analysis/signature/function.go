@@ -256,7 +256,7 @@ var fence = regexp.MustCompile("^\\s*([-*]|[0-9]+\\.)?\\s*```[^`]*$")
 
 // IsFence reports whether a line starts or ends a code block, also in a list item.
 func IsFence(line string) bool {
-	return fence.MatchString(line)
+	return strings.Contains(line, "```") && fence.MatchString(line)
 }
 
 // cutSection returns the text above the heading `# title`, the text below it and
