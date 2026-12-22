@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/attrset"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 	"github.com/wesleybaldwin/nix-lsp/internal/edit"
@@ -76,15 +77,15 @@ func Unused(file *scopes.File, tree *syntax.Tree, at syntax.Range) []Fix {
 }
 
 // AllUnused removes every binding of the file that is reported as unused, and
-// the bindings only those use.
+// the bindings only those use. One that a comment ignores stays.
 func AllUnused(file *scopes.File, tree *syntax.Tree) (Fix, bool) {
 	if file == nil || tree == nil || tree.Root().HasError() {
 		return Fix{}, false
 	}
 	s := newSource(file, tree, syntax.Range{})
-	r := s.newRemoval()
+	r, ignored := s.newRemoval(), ignore.Parse(tree)
 	for _, b := range file.Bindings {
-		if b.Unused() && static.ReportsUnused(b) {
+		if b.Unused() && static.ReportsUnused(b) && !ignored.Silences(syntax.Diagnostic{Code: static.CodeUnusedBinding, Range: b.NameRange}) {
 			r.binding(b)
 		}
 	}

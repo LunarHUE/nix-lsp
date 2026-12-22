@@ -351,6 +351,30 @@ func TestCloseEndsWaits(t *testing.T) {
 	}
 }
 
+func TestRegularTargets(t *testing.T) {
+	root := repoFixture(t, "flake.nix", "{}", "a.patch", "", "dir/default.nix", "{}", "unread", "")
+	if err := os.Symlink("a.patch", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	keeper := startKeeper(t, root, nil)
+	source := filepath.Join(root, "flake.nix")
+	want := []bool{true, false, false, false}
+	for i, target := range keeper.Track(source, refs("./a.patch", "./link", "./dir", "./gone")) {
+		if target.Regular != want[i] {
+			t.Errorf("%s: Regular = %v, want %v", target.Literal, target.Regular, want[i])
+		}
+	}
+	for name, want := range map[string]bool{"a.patch": true, "link": false, "dir/default.nix": false, "gone": false, "unread": false} {
+		if got := keeper.Refers(filepath.Join(root, name)); got != want {
+			t.Errorf("Refers(%s) = %v, want %v", name, got, want)
+		}
+	}
+	keeper.Track(source, nil)
+	if keeper.Refers(filepath.Join(root, "a.patch")) {
+		t.Error("Refers() = true after the reference is gone")
+	}
+}
+
 func TestTrackMatchesResolve(t *testing.T) {
 	root := repoFixture(t, "flake.nix", "{}", "a/default.nix", "{}")
 	keeper := startKeeper(t, root, nil)

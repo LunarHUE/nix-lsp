@@ -36,6 +36,15 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+func TestMaxNames(t *testing.T) {
+	for line := range strings.Lines(table()) {
+		// A dot in a quoted name only makes the count larger.
+		if path, _, _ := strings.Cut(line, "\t"); strings.Count(path, ".")+1 >= MaxNames {
+			t.Errorf("%s has too many names", path)
+		}
+	}
+}
+
 func TestReleasesOf(t *testing.T) {
 	const nixos, home = `"type":"github","owner":"NixOS","repo":"nixpkgs"`, `"type":"github","owner":"nix-community","repo":"home-manager"`
 	input := func(name, source, ref, date string) string {

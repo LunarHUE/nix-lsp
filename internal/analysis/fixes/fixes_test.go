@@ -188,6 +188,7 @@ func TestAllUnused(t *testing.T) {
 		{"let in the body of a let", "let a = 1; in let b = 2; c = 3; in c", "let c = 3; in c"},
 		{"both lets", "let a = 1; in let b = 2; in 3", "3"},
 		{"inherits", "x: let\n  inherit (x) a b c;\n  inherit (x) d e;\nin b", "x: let\n  inherit (x) b;\nin b"},
+		{"ignored", "let\n  a = 1; # nixls: ignore unused-binding\n  b = 2;\n  # deadnix: skip\n  c = 3;\nin 4", "let\n  a = 1; # nixls: ignore unused-binding\n  # deadnix: skip\n  c = 3;\nin 4"},
 		{"neighbours on a line", "let\n  a = 1; b = 2; # both\n  c = 3;\nin c", "let\n  c = 3;\nin c"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

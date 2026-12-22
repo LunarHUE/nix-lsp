@@ -21,6 +21,15 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   those options, and "Go to Definition" lists every place that sets one.
 - **Rebuild preview.** With evaluation on, "nixls: Preview Rebuild" lists the packages
   that your changes add, remove or update. It builds nothing.
+- **Renamed and removed options.** A warning on a NixOS or Home Manager option that has a
+  new name or is gone in the release your `flake.lock` names. Quick fixes change one
+  option or all of them in the file.
+- **Untracked files that Nix reads.** A warning when `readFile`, `src`, `source` or
+  `patches` names a file that git does not track, since a flake cannot see it. "Run git
+  add" fixes it.
+- **Comments that silence a diagnostic.** `# nixls: ignore unused-binding` covers its own
+  line or the next one, and `# nixls: ignore-file` at the top covers the file. The quick
+  fix "Ignore ... here" writes the comment. `# deadnix: skip` works too.
 
 ### Changed (2026-12-22)
 
@@ -41,6 +50,7 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **An installed Nix is found** when it is not on the `PATH` of the editor, as when macOS
   starts it from the Dock.
 - **Hover on a path** no longer says that it exists when nixls could not check.
+- **A long text without its comment sign** no longer slows the check of a file down.
 
 ## 0.0.7 - 2026-12-22
 

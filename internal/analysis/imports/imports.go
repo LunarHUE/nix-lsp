@@ -43,6 +43,9 @@ type Target struct {
 	// ViaDefault reports that the literal named a directory and Path is that
 	// directory's default.nix.
 	ViaDefault bool
+	// Regular reports that the literal names a regular file. A symlink to one does
+	// not count.
+	Regular bool
 	// Generated reports that Path is Missing but a build makes it from the template
 	// next to it, as autoconf does from defs.nix.in.
 	Generated bool

@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -275,16 +273,11 @@ func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, 
 	}
 	requested := syntax.Range{Start: syntax.Position(decoded.Range.Start), End: syntax.Position(decoded.Range.End)}
 
-	refs, err := doc.file.Refs(ctx)
+	untracked, err := h.gitAddActions(ctx, doc, requested)
 	if err != nil {
 		return nil, err
 	}
-	refs = slices.DeleteFunc(slices.Clone(refs), func(ref imports.Ref) bool { return !rangesOverlap(ref.Range, requested) })
-	for _, target := range h.keeper.Resolve(doc.path, refs) {
-		if static.ShouldWarnUntracked(doc.state, target) {
-			actions = append(actions, gitAddCodeAction(doc, target))
-		}
-	}
+	actions = append(actions, untracked...)
 	if doc.isRootFlake() {
 		model, err := doc.file.FlakeModel(ctx)
 		if err != nil {
@@ -303,12 +296,16 @@ func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, 
 	}
 	actions = append(actions, h.dedupeActions(ctx, doc, requested)...)
 	actions = append(actions, h.updateHashActions(ctx, doc, requested)...)
+	actions = withoutIgnored(doc.tree, actions)
+	if doc.isNix() {
+		actions = append(actions, ignoreActions(ctx, doc, decoded.Context.Diagnostics, requested)...)
+	}
 	return actions, ctx.Err()
 }
 
-// gitAddCodeAction builds the quick fix for one untracked import. The command
+// gitAddCodeAction builds the quick fix for one untracked file. The command
 // argument is the absolute path; the title shows it relative to the workspace.
-func gitAddCodeAction(doc *document, target imports.Import) CodeAction {
+func gitAddCodeAction(doc *document, target imports.Import, found []syntax.Diagnostic) CodeAction {
 	display := target.Path
 	if rel, ok := doc.state.Rel(target.Path); ok {
 		display = rel
@@ -319,7 +316,7 @@ func gitAddCodeAction(doc *document, target imports.Import) CodeAction {
 		Kind:        "quickfix",
 		IsPreferred: true,
 		Command:     &Command{Title: title, Command: commandGitAdd, Arguments: []any{target.Path}},
-		Diagnostics: toProtocolDiagnostics(static.ImportDiagnostics(doc.state, doc.tree, []imports.Import{target})),
+		Diagnostics: toProtocolDiagnostics(found),
 	}
 }
 

@@ -61,14 +61,18 @@ func sourceBase(source string) string {
 }
 
 func (p *prober) target(path string) imports.Target {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
+	regular := err == nil && info.Mode().IsRegular()
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		info, err = os.Stat(path)
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return imports.Target{Path: path, Exists: imports.Missing, Generated: isFile(path + ".in")}
 	case err != nil:
 		return imports.Target{Path: path}
 	}
-	target := imports.Target{Path: path, Exists: imports.Present}
+	target := imports.Target{Path: path, Exists: imports.Present, Regular: regular}
 	if file := filepath.Join(path, "default.nix"); info.IsDir() && fileExists(file) {
 		target.Path, target.ViaDefault = file, true
 	}

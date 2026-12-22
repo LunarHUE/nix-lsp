@@ -148,6 +148,18 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - Syntax diagnostics (tree-sitter `ERROR`/`MISSING` nodes).
 - Import diagnostics (missing / untracked `import`, `imports = [ ... ]`, and
   `callPackage` targets), with a **Run git add** quick fix for the untracked case.
+- A warning for a file in a flake that Nix code reads and git does not track
+  (`untracked-file`): the argument of `readFile`, `src`, `source` and the elements of
+  `patches`. It has the same quick fix.
+- Warnings for NixOS and Home Manager options that were renamed (`renamed-option`) or
+  removed (`removed-option`) by the release that `flake.lock` names, with quick fixes
+  that write the new name. An unknown or pinned release gets none.
+- Comments that silence diagnostics. `# nixls: ignore` covers its own line, or the next
+  line of code when it stands alone. `# nixls: ignore-file` covers the file and goes
+  above the first line of code. Both take a list of codes, as in
+  `# nixls: ignore unused-binding, bad-inherit -- why`. Syntax errors always show, and a
+  code that does not exist gets a warning (`unknown-ignore-code`). **Ignore ... here** is
+  a quick fix on every diagnostic that a comment can silence.
 - Binding diagnostics: unused bindings (warning), plus duplicate and
   bad-`inherit` bindings (error).
 - Flake diagnostics on the workspace root `flake.nix`: a `follows` target that

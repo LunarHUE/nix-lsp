@@ -74,9 +74,13 @@ func fileRefs(tree *syntax.Tree) (refs []imports.Ref, steps int) {
 	return kept, steps
 }
 
+// maxConcat bounds the climb from each list, which a long chain of `++` repeats
+// for every operand.
+const maxConcat = 16
+
 // listValue climbs from a list through `++` and parentheses.
 func listValue(n syntax.Node, steps *int) syntax.Node {
-	for range maxHops {
+	for range maxConcat {
 		*steps++
 		parent := n.Parent()
 		if parent.Kind() != "parenthesized_expression" && parent.ChildByFieldName("operator").Text() != "++" {

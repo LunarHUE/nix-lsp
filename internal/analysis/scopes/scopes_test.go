@@ -3,6 +3,7 @@ package scopes
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -616,6 +617,31 @@ func TestFromInheritMarksBareInheritReferences(t *testing.T) {
 		}
 		if r.Name == "c" {
 			t.Fatalf("inherit-from target c produced a reference: %+v", r)
+		}
+	}
+}
+
+// TestBindingPathsInAnyOrder: a path does not depend on the offsets asked before.
+func TestBindingPathsInAnyOrder(t *testing.T) {
+	for _, src := range []string{
+		"{ a.b = { x = 1; y = [ 1 2 ]; z.w = f { v = 3; }; }; c = 1; }",
+		"{ a = { b = 1; \"${c}\".d = { e = 1; }; }; f = let g = 1; in { h = g; }; }",
+		"{ a = { b = f x (y { c = 1; }) z;;; d = 2; }; e = ]; g = 1; }",
+		"a b { c = 1; } d { e.f = 2; }",
+	} {
+		tree, err := syntax.Parse([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		shared := newBindingPaths(tree)
+		for i := range 4 * len(src) {
+			offset := i % (len(src) + 1) // in order, and from the end back to the start
+			if i > 2*len(src) {
+				offset = i * 7919 % (len(src) + 1)
+			}
+			if got, want := shared.at(offset), newBindingPaths(tree).at(offset); !slices.Equal(got, want) {
+				t.Fatalf("%q at %d: got %v, want %v", src, offset, got, want)
+			}
 		}
 	}
 }

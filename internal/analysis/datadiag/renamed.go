@@ -157,7 +157,7 @@ type hit struct {
 // lookup finds the table's entry for the setting or for an option around it that
 // its attribute path names.
 func (s setting) lookup(index *options.Index, at renamed.Releases) (hit, bool) {
-	for n := len(s.path); n > len(s.prefix); n-- {
+	for n := min(len(s.path), renamed.MaxNames); n > len(s.prefix); n-- {
 		path := quotedPath(s.path[:n])
 		if entry := renamed.Lookup(renamed.HomeManager, at.HomeManager, path); entry.Kind != 0 {
 			return hit{s, n, renamed.HomeManager, entry}, true

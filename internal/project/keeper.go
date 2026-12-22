@@ -148,6 +148,18 @@ func (k *Keeper) Track(source string, refs []imports.Ref) []imports.Import {
 	}
 }
 
+// Refers reports whether a source given to Track names the regular file at path.
+func (k *Keeper) Refers(path string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, r := range k.records {
+		if slices.ContainsFunc(r.found, func(i imports.Import) bool { return i.Regular && i.Path == path }) {
+			return true
+		}
+	}
+	return false
+}
+
 // SetOpen says whether the editor has source open. Poll watches the imports of
 // open files, and records of closed files last while the workspace has them.
 func (k *Keeper) SetOpen(source string, open bool) {

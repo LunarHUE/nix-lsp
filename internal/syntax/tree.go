@@ -611,10 +611,7 @@ func (n Node) ChildrenTouching(offset int) []Node {
 	}))
 	var touching []Node
 	for last > n.index {
-		child := last
-		for n.nodes[child].parent != n.index {
-			child = n.nodes[child].parent
-		}
+		child := n.childHolding(last)
 		if int(n.nodes[child].end) < offset {
 			break
 		}
@@ -625,6 +622,20 @@ func (n Node) ChildrenTouching(offset int) []Node {
 	}
 	slices.Reverse(touching)
 	return touching
+}
+
+// childHolding returns the child of n that is or contains the descendant i. It
+// climbs from i and goes over the children at the same time and stops at the
+// first to arrive, so a descent is fast in a deep tree and in a wide one.
+func (n Node) childHolding(i int32) int32 {
+	for up, child := i, n.index+1; ; up, child = n.nodes[up].parent, n.nodes[child].next {
+		if n.nodes[up].parent == n.index {
+			return up
+		}
+		if n.nodes[child].next > i {
+			return child
+		}
+	}
 }
 
 // Parent returns the node's parent, or the zero Node at the root.

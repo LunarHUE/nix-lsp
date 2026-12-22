@@ -39,6 +39,21 @@
     {"path": "Misterio77__nix-starter-configs/minimal/nixos/configuration.nix", "code": "option-type-mismatch", "reason": "experimental-features is a list of strings, and the file gives one string"},
     {"path": "Misterio77__nix-starter-configs/standard/nixos/configuration.nix", "code": "option-type-mismatch", "reason": "experimental-features is a list of strings, and the file gives one string"},
     {"path": "EmergentMind__nix-config/modules/hosts/nixos/remote-luks-unlock/default.nix", "code": "unknown-package", "reason": "nixpkgs has iputils, not iptuils"},
-    {"path": "NotAShelf__nyx/modules/core/roles/microvm/system/os/environment.nix", "code": "unknown-package", "reason": "nixpkgs has terminus_font, not terminus-font"}
+    {"path": "NotAShelf__nyx/modules/core/roles/microvm/system/os/environment.nix", "code": "unknown-package", "reason": "nixpkgs has terminus_font, not terminus-font"},
+    {"path": "EmergentMind__nix-config/modules/hosts/nixos/remote-luks-unlock/default.nix", "code": "removed-option", "reason": "nixpkgs removed it in nixos/modules/system/boot/systemd/initrd.nix, before the locked revision"},
+    {"path": "Misterio77__nix-config/hosts/nixos/common/optional/pantheon.nix", "code": "removed-option", "reason": "nixpkgs removed it in nixos/modules/system/boot/systemd.nix, before the locked revision"},
+    {"path": "srid__nixos-config/modules/nixos/linux/passwordstore.nix", "code": "removed-option", "reason": "nixpkgs removed it in nixos/modules/programs/gnupg.nix, before the locked revision"},
+    {"path": "wimpysworld__nix-config/nixos/_mixins/server/samba/default.nix", "code": "removed-option", "reason": "nixpkgs removed it in nixos/modules/services/network-filesystems/samba.nix, before the locked revision"},
+    {"path": "wimpysworld__nix-config/nixos/_mixins/server/samba/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/services/network-filesystems/samba.nix, before the locked revision"},
+    {"path": "wimpysworld__nix-config/nixos/_mixins/hardware/framework/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/hardware/fw-fanctrl.nix, before the locked revision"},
+    {"path": "Misterio77__nix-config/hosts/nixos/common/optional/gnome.nix", "code": "renamed-option", "reason": "nixpkgs renamed them in nixos/modules/services/desktop-managers/gnome.nix and display-managers/gdm.nix, before the locked revision"},
+    {"path": "Misterio77__nix-config/hosts/nixos/common/optional/pantheon.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/services/desktop-managers/pantheon.nix, before the locked revision"},
+    {"path": "NixOS__nixos-hardware/lenovo/thinkpad/z/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/system/boot/systemd/logind.nix, before the locked revision"},
+    {"path": "NixOS__nixos-hardware/milkv/pioneer/sd-image.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/installer/sd-card/sd-image.nix, before the locked revision"},
+    {"path": "NixOS__nixos-hardware/pine64/star64/sd-image.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/installer/sd-card/sd-image.nix, before the locked revision"},
+    {"path": "NixOS__nixos-hardware/starfive/visionfive/v1/sd-image.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/installer/sd-card/sd-image.nix, before the locked revision"},
+    {"path": "NixOS__nixos-hardware/toshiba/swanky/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/system/activation/top-level.nix, before the locked revision"},
+    {"path": "jordanisaacs__dotfiles/modules/iso/desktop/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/services/audio/pulseaudio.nix, before the locked revision"},
+    {"path": "jordanisaacs__dotfiles/modules/system/services/mail-server/default.nix", "code": "renamed-option", "reason": "nixpkgs renamed it in nixos/modules/services/mail/postfix.nix, before the locked revision"}
   ]
 }

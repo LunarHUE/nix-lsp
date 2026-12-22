@@ -15,15 +15,18 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/codes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fetchers"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fixes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/links"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rename"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/renamed"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 	"github.com/wesleybaldwin/nix-lsp/internal/format"
@@ -120,6 +123,17 @@ var shapes = map[string]func(n int) string{
 	"flake": func(n int) string {
 		return "{\n  inputs.nixpkgs.url = \"github:NixOS/nixpkgs\";\n" + lines(n, "  inputs.i#.url = \"github:o/r#\";\n") + "  outputs = _: { };\n}\n"
 	},
+	"ignores": func(n int) string {
+		// lines replaces every '#', so the comment signs come after.
+		return strings.ReplaceAll("let\n"+lines(n, "  % nixls: ignore foo\n  a# = 1; % nixls: ignore unused-bindin\n")+"in 1\n", "%", "#")
+	},
+	// Text that lost its comment sign is one application, as deep as it is long.
+	"text-errors": func(n int) string {
+		return "{\n" + lines(n, "# hello\n") + lines(n/10, "  services.a# = = 1;\n") + "}\n"
+	},
+	"text-open": func(n int) string {
+		return lines(n, "# hello\n") + lines(n, "{a=")
+	},
 	"no-semicolon": func(n int) string {
 		return "{ config, ... }: {\n" + lines(n/10, "  services.openssh.a# = 1\n"+strings.Repeat("  b# = 1;\n", 9)) + "}\n"
 	},
@@ -215,6 +229,19 @@ var stages = map[string]func(in *input){
 	"syntax diagnostics":  func(in *input) { in.tree.Diagnostics() },
 	"scopes":              func(in *input) { scopes.Analyze(in.tree) },
 	"binding diagnostics": func(in *input) { static.BindingDiagnostics(in.scopes, in.tree) },
+	"renamed options": func(in *input) {
+		datadiag.RenamedOptionEdits(in.tree, in.options, renamed.Releases{NixOS: 1, HomeManager: 1})
+	},
+	"ignore rules": func(in *input) {
+		rules := ignore.Parse(in.tree)
+		rules.Filter(append(static.BindingDiagnostics(in.scopes, in.tree), rules.Unknown(codes.All())...))
+	},
+	"ignore insert": func(in *input) {
+		ignore.Insert(in.tree, syntax.Diagnostic{Code: static.CodeBadInherit, Range: syntax.Range{Start: in.middle, End: in.middle}})
+	},
+	"read files": func(in *input) {
+		mistakes.FileRefs(in.tree)
+	},
 	"mistakes": func(in *input) {
 		mistakes.Check(in.tree, in.scopes, mistakes.Options{Module: true, Data: in.options})
 	},

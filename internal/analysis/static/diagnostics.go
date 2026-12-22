@@ -164,7 +164,17 @@ func rangeLess(a, b syntax.Range) bool {
 // untracked Nix file inside the root of a flake. The git add quick fix uses it to
 // appear exactly where the warning does.
 func ShouldWarnUntracked(state *project.State, target imports.Import) bool {
-	if !state.HasFlake || target.Exists == imports.Missing || target.Git != imports.Untracked || filepath.Ext(target.Path) != ".nix" {
+	return filepath.Ext(target.Path) == ".nix" && hiddenFromFlake(state, target)
+}
+
+// ShouldWarnUntrackedFile is ShouldWarnUntracked for a file that Nix code reads
+// but does not import, which can be of any type.
+func ShouldWarnUntrackedFile(state *project.State, target imports.Import) bool {
+	return target.Regular && hiddenFromFlake(state, target)
+}
+
+func hiddenFromFlake(state *project.State, target imports.Import) bool {
+	if !state.HasFlake || target.Exists == imports.Missing || target.Git != imports.Untracked {
 		return false
 	}
 	_, inside := state.Rel(target.Path)

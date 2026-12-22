@@ -2,9 +2,12 @@ package server
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/codes"
 )
 
 const testTimeout = 10 * time.Second
@@ -22,6 +25,11 @@ func (r *recorder) Notify(_ context.Context, method string, params any) error {
 		defer r.mu.Unlock()
 		if r.shown == nil {
 			r.shown = make(map[string]publishDiagnosticsParams)
+		}
+		for _, d := range params.Diagnostics {
+			if !slices.Contains(codes.All(), d.Code) {
+				panic("codes.All lacks " + d.Code)
+			}
 		}
 		r.shown[params.URI] = params
 		if r.changed != nil {

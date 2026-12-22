@@ -14,6 +14,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/renamed"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 )
@@ -45,6 +46,7 @@ type Snapshot struct {
 	Packages *dataset.Snapshot[*packages.Index] // nil until loaded
 	Dialect  dialect.Dialect                    // Update puts every File of Open in it
 	Eval     *evalProblem                       // the error in the saved configuration, nil if none or off
+	Releases renamed.Releases                   // of the flake.lock in Disk
 }
 
 // Session owns the current Snapshot and the diagnostics published from it.
@@ -177,7 +179,7 @@ func (s *Session) Update(change func(next *Snapshot) []string) {
 			}
 		}
 	}
-	if next.Options != prev.Options || next.Dialect != prev.Dialect {
+	if next.Options != prev.Options || next.Dialect != prev.Dialect || next.Releases != prev.Releases {
 		for path := range next.Open {
 			s.mark(path)
 		}

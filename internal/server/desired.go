@@ -6,10 +6,13 @@ import (
 	"io/fs"
 	"slices"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/codes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
@@ -90,7 +93,9 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 	if err != nil {
 		return Result{}, err
 	}
-	found := disk.Track(path, refs)
+	files := mistakes.FileRefs(tree)
+	found := disk.Track(path, slices.Concat(refs, files))
+	found, read := found[:len(refs)], found[len(refs):]
 	state := disk.State()
 	if state == nil {
 		state = &project.State{}
@@ -103,6 +108,7 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		}
 	}
 	diagnostics = append(diagnostics, static.ImportDiagnostics(state, tree, found)...)
+	diagnostics = append(diagnostics, untrackedFileDiagnostics(state, tree, found, read)...)
 	diagnostics = append(diagnostics, static.BindingDiagnostics(bindings, tree)...)
 	diagnostics = append(diagnostics, static.DialectDiagnostics(bindings, tree)...)
 	if rel, ok := state.Rel(path); ok && rel == "flake.nix" {
@@ -119,7 +125,7 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		result.UsesPackages = true
 		return snap.Packages
 	}
-	for _, found := range datasetDiagnostics(tree, snap.Options, loaded) {
+	for _, found := range datasetDiagnostics(tree, snap.Options, snap.Releases, loaded) {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
 	for _, found := range findMistakes(tree, bindings, snap.Options) {
@@ -130,7 +136,8 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 			diagnostics = append(diagnostics, d)
 		}
 	}
-	result.Diagnostics = diagnostics
+	rules := ignore.Parse(tree)
+	result.Diagnostics = rules.Filter(append(diagnostics, rules.Unknown(codes.All())...))
 	return result, ctx.Err()
 }
 

@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fixes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
@@ -21,7 +22,7 @@ const kindRemoveUnused = "source.removeUnused"
 // names in the requested range.
 func (h *Handler) fixActions(ctx context.Context, doc *document, file *scopes.File, requested syntax.Range) []CodeAction {
 	tree := doc.tree
-	diagnostics := static.BindingDiagnostics(file, tree)
+	diagnostics := ignore.Parse(tree).Filter(static.BindingDiagnostics(file, tree))
 	found := fixes.Unused(file, tree, requested)
 	names := packageNames{index: sync.OnceValue(func() *packages.Index {
 		if data := h.packages.Snapshot(); data != nil {

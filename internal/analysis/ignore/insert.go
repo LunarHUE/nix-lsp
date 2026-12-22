@@ -14,7 +14,7 @@ import (
 // above it. It reports false when d cannot be silenced, when a comment silences
 // it already, and when the line starts inside a string or a block comment.
 func Insert(tree *syntax.Tree, d syntax.Diagnostic) ([]edit.Edit, bool) {
-	if !canSilence(d.Code) || Parse(tree).silences(d) {
+	if !canSilence(d.Code) || Parse(tree).Silences(d) {
 		return nil, false
 	}
 	src := tree.Content()

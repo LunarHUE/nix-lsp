@@ -45,6 +45,9 @@ type Entry struct {
 	Shared bool
 }
 
+// MaxNames is more than the number of names in any path in the table.
+const MaxNames = 16
+
 //go:embed table.txt.gz
 var packed []byte
 

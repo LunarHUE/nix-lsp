@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
@@ -136,7 +137,7 @@ func (h *Handler) Close() {
 func (h *Handler) diskChanged(change project.Change) {
 	h.settleDialect(change.State)
 	h.session.Update(func(next *Snapshot) []string {
-		next.Disk = change.State
+		next.Disk, next.Releases = change.State, releasesOf(change.State)
 		return slices.Concat(change.Affected, change.Removed)
 	})
 	h.selectChannels(change.State.Lock)
@@ -532,13 +533,14 @@ func (h *Handler) executeCommand(ctx context.Context, params json.RawMessage) (a
 		return nil, invalidParams("%s: invalid path: %v", commandGitAdd, err)
 	}
 	// Guard against a broken or malicious client asking the server to git-add an
-	// arbitrary path: the target must be a .nix file inside the workspace.
+	// arbitrary path: the target must be inside the workspace, and a .nix
+	// file or one that the code reads.
 	state := h.keeper.State()
 	if state == nil || state.Root == "" {
 		return nil, invalidParams("%s: no workspace", commandGitAdd)
 	}
-	if filepath.Ext(path) != ".nix" {
-		return nil, invalidParams("%s: not a .nix file: %s", commandGitAdd, path)
+	if filepath.Ext(path) != ".nix" && !h.keeper.Refers(path) {
+		return nil, invalidParams("%s: not a .nix file or one that Nix code reads: %s", commandGitAdd, path)
 	}
 	if _, inside := state.Rel(path); !inside {
 		return nil, invalidParams("%s: path outside workspace: %s", commandGitAdd, path)
@@ -612,7 +614,11 @@ type protocolDiagnostic struct {
 	Code     string        `json:"code,omitempty"`
 	Source   string        `json:"source,omitempty"`
 	Message  string        `json:"message"`
+	Tags     []int         `json:"tags,omitempty"`
 }
+
+// tagDeprecated is DiagnosticTag.Deprecated, which editors show struck through.
+const tagDeprecated = 2
 
 type protocolRange struct {
 	Start protocolPosition `json:"start"`
@@ -690,6 +696,10 @@ func toProtocolDiagnostics(diagnostics []syntax.Diagnostic) []protocolDiagnostic
 
 	protocolDiagnostics := make([]protocolDiagnostic, 0, len(diagnostics))
 	for _, diagnostic := range diagnostics {
+		var tags []int
+		if diagnostic.Code == datadiag.CodeRenamedOption {
+			tags = []int{tagDeprecated}
+		}
 		protocolDiagnostics = append(protocolDiagnostics, protocolDiagnostic{
 			Range: protocolRange{
 				Start: toProtocolPosition(diagnostic.Range.Start),
@@ -699,6 +709,7 @@ func toProtocolDiagnostics(diagnostics []syntax.Diagnostic) []protocolDiagnostic
 			Code:     diagnostic.Code,
 			Source:   "nix-lsp",
 			Message:  diagnostic.Message,
+			Tags:     tags,
 		})
 	}
 	return protocolDiagnostics

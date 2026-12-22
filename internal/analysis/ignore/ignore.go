@@ -100,8 +100,8 @@ func Parse(tree *syntax.Tree) Rules {
 	return r
 }
 
-// silences reports whether a comment covers d.
-func (r Rules) silences(d syntax.Diagnostic) bool {
+// Silences reports whether a comment covers d.
+func (r Rules) Silences(d syntax.Diagnostic) bool {
 	return canSilence(d.Code) && (r.file.has(d.Code) || r.lines[d.Range.Start.Line].has(d.Code))
 }
 
@@ -112,12 +112,12 @@ func canSilence(code string) bool {
 // Filter returns the diagnostics that no comment silences. It does not change
 // the given slice, and returns it as it is when nothing is silenced.
 func (r Rules) Filter(diagnostics []syntax.Diagnostic) []syntax.Diagnostic {
-	if !slices.ContainsFunc(diagnostics, r.silences) {
+	if !slices.ContainsFunc(diagnostics, r.Silences) {
 		return slices.Clip(diagnostics)
 	}
 	kept := make([]syntax.Diagnostic, 0, len(diagnostics))
 	for _, d := range diagnostics {
-		if !r.silences(d) {
+		if !r.Silences(d) {
 			kept = append(kept, d)
 		}
 	}
