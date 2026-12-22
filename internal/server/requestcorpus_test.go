@@ -161,6 +161,7 @@ type corpusServer struct {
 
 func (c *requestChecker) server(root string) corpusServer {
 	handler := newTestHandler()
+	handler.own.eager = true
 	options, packages := handler.options, handler.packages
 	handler.options, handler.packages = c.options, c.packages
 	handler.storePath = func(string, string) (string, bool) { return c.nixpkgs, true }
@@ -181,6 +182,9 @@ func (c *requestChecker) settle(handler *Handler) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	if err := handler.WaitIdle(ctx); err != nil {
+		c.Fatal(err)
+	}
+	if err := handler.waitOwnOptions(ctx); err != nil {
 		c.Fatal(err)
 	}
 }

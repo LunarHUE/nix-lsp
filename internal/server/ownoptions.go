@@ -1,0 +1,616 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"hash/maphash"
+	"maps"
+	"path/filepath"
+	"reflect"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/optiondecl"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
+	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
+)
+
+// ownoptions.go keeps an index of the options that the workspace declares. Nothing
+// happens before the first question about an option. Then one goroutine at a time
+// reads the files in the background, and later the files that changed. Questions
+// never wait for it.
+
+const (
+	ownWorkers = 4
+	// ownRounds bounds how many helper functions may stand between an option and
+	// mkOption when they are in different files.
+	ownRounds = 4
+	// ownKept is how many parsed files a pass keeps for others that import them.
+	ownKept = 32
+	// ownChanges is how many options may change before the index is built again.
+	ownChanges = 500
+)
+
+// optionMakers are the names that every declaration of an option goes through. A
+// submodule can have its options in another file.
+var optionMakers = []string{"mkOption", "mkEnableOption", "mkPackageOption", "submodule", "submoduleWith"}
+
+type ownOptions struct {
+	index atomic.Pointer[options.Index] // nil while there is nothing to tell
+
+	mu      sync.Mutex
+	asked   bool
+	running bool
+	full    bool            // every file needs a look
+	stale   map[string]bool // files that changed, and whether that is on disk
+	due     time.Time       // when the last edit has been quiet for long enough
+	idle    chan struct{}   // closed when the goroutine ends
+	eager   bool            // tests set it to have no delay after an edit
+
+	// Only the goroutine touches these.
+	files  map[string]*declaringFile
+	makers map[string]bool // optionMakers and the helper functions known to lead to them
+	built  *options.Index  // the last index of everything
+	since  map[string]bool // the options that changed since, by options.Key
+}
+
+// declaringFile is what stays of a file that declares options or helps to.
+type declaringFile struct {
+	hash    uint64
+	saved   bool     // the files that use this one know its current content
+	helpers []string // see optiondecl.Helpers
+	word    string   // how the path in an import of this file ends, if it is a helper itself
+	result  optiondecl.Result
+}
+
+// words are what other files have in their source if they use a helper of this one.
+func (f *declaringFile) words() []string {
+	if f.word == "" {
+		return f.helpers
+	}
+	return append(slices.Clone(f.helpers), f.word)
+}
+
+var ownSeed = maphash.MakeSeed()
+
+// ownOptionsNow returns the index as it is. The first call starts the work.
+func (h *Handler) ownOptionsNow() *options.Index {
+	own := &h.own
+	own.mu.Lock()
+	defer own.mu.Unlock()
+	if !own.asked {
+		own.asked, own.full = true, true
+		h.startOwnOptions()
+	}
+	return own.index.Load()
+}
+
+// ownFilesChanged says that files changed, on disk or only in the editor.
+func (h *Handler) ownFilesChanged(onDisk bool, paths ...string) {
+	own := &h.own
+	own.mu.Lock()
+	defer own.mu.Unlock()
+	if !own.asked {
+		return
+	}
+	if own.stale == nil {
+		own.stale = map[string]bool{}
+	}
+	for _, path := range paths {
+		own.stale[path] = own.stale[path] || onDisk
+	}
+	if !onDisk && !own.eager {
+		own.due = time.Now().Add(editDebounce)
+	}
+	h.startOwnOptions()
+}
+
+// ownFileSaved handles didSave, for clients that do not watch files.
+func (h *Handler) ownFileSaved(params json.RawMessage) {
+	if decoded, err := decode[textDocumentParams](lsp.MethodTextDocumentDidSave, params); err == nil {
+		if path, err := uriPath(decoded.TextDocument.URI); err == nil {
+			h.ownFilesChanged(true, path)
+		}
+	}
+}
+
+// startOwnOptions needs own.mu held.
+func (h *Handler) startOwnOptions() {
+	if !h.own.running {
+		h.own.running, h.own.idle = true, make(chan struct{})
+		h.session.Go(h.keepOwnOptions)
+	}
+}
+
+// waitOwnOptions returns once the index has every change. For tests.
+func (h *Handler) waitOwnOptions(ctx context.Context) error {
+	h.ownOptionsNow()
+	h.own.mu.Lock()
+	idle := h.own.idle
+	h.own.mu.Unlock()
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *Handler) keepOwnOptions(ctx context.Context) {
+	own := &h.own
+	finished := false
+	defer func() {
+		if !finished { // a panic
+			own.mu.Lock()
+			own.stop()
+			own.mu.Unlock()
+		}
+	}()
+	for {
+		stale, full, ok := own.next(ctx, h.session)
+		if !ok {
+			finished = true
+			return
+		}
+		pass := &ownPass{ctx: ctx, snap: h.session.Snapshot(), files: own.files, makers: own.makers}
+		if !full {
+			full = pass.readChanged(stale)
+		}
+		if full {
+			pass.readAll()
+		}
+		if ctx.Err() != nil {
+			continue // next ends the loop
+		}
+		own.files, own.makers = pass.files, pass.makers
+		own.update(pass.changed, full || pass.regrouped)
+		if full {
+			// The pass leaves garbage that an idle server would keep.
+			debug.FreeOSMemory()
+		}
+	}
+}
+
+// update brings the index up to date after these options changed, or after all did.
+func (own *ownOptions) update(changed map[string]bool, all bool) {
+	if !all && len(changed) == 0 {
+		return
+	}
+	if all || len(own.since)+len(changed) > ownChanges {
+		own.since = nil
+		own.built = options.New(joinOptions(own.files, nil))
+		own.publish(own.built)
+		return
+	}
+	// The index keeps the map, so it needs a new one.
+	since := maps.Clone(own.since)
+	if since == nil {
+		since = map[string]bool{}
+	}
+	maps.Copy(since, changed)
+	own.since = since
+	own.publish(own.built.With(joinOptions(own.files, since), since))
+}
+
+func (own *ownOptions) publish(index *options.Index) {
+	if index.Len() == 0 {
+		index = nil
+	}
+	own.index.Store(index)
+}
+
+// next takes the work there is. Without any it lets the goroutine end.
+func (own *ownOptions) next(ctx context.Context, session *Session) (stale map[string]bool, full, ok bool) {
+	for {
+		own.mu.Lock()
+		wait := time.Until(own.due)
+		if ctx.Err() != nil || !own.full && len(own.stale) == 0 || session.Snapshot().Disk == nil {
+			own.stop()
+			own.mu.Unlock()
+			return nil, false, false
+		}
+		if own.full || wait <= 0 {
+			stale, full = own.stale, own.full
+			own.stale, own.full = nil, false
+			own.mu.Unlock()
+			return stale, full, true
+		}
+		own.mu.Unlock()
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+		}
+	}
+}
+
+func (own *ownOptions) stop() {
+	own.running = false
+	close(own.idle)
+}
+
+// ownPass brings files up to date with one snapshot.
+type ownPass struct {
+	ctx    context.Context
+	snap   *Snapshot
+	files  map[string]*declaringFile
+	makers map[string]bool
+
+	// helpers has the file that defines each helper, or "" if several do.
+	helpers map[string]string
+
+	mu        sync.Mutex
+	kept      map[string]*optiondecl.Source
+	changed   map[string]bool // the options that are new, different or gone, by options.Key
+	regrouped bool            // other files than before are parts of a submodule
+}
+
+// readAll looks at every file. It reads those that mention no helper once or twice,
+// and parses only the others.
+func (p *ownPass) readAll() {
+	paths := p.workspaceFiles()
+	p.files, p.makers = map[string]*declaringFile{}, map[string]bool{}
+	fresh := map[string]bool{}
+	for _, name := range optionMakers {
+		p.makers[name], fresh[name] = true, true
+	}
+	for range ownRounds {
+		found := p.scan(paths, fresh)
+		fresh = map[string]bool{}
+		for path, file := range found {
+			p.files[path] = file
+			for _, name := range file.words() {
+				if !p.makers[name] {
+					fresh[name] = true
+				}
+			}
+		}
+		if len(fresh) == 0 {
+			break
+		}
+		maps.Copy(p.makers, fresh)
+	}
+	p.extract(slices.Collect(maps.Keys(p.files)))
+}
+
+// workspaceFiles lists the files to read. The options of nixpkgs are in the
+// downloaded list, so a nixpkgs in the workspace only counts where the user has a
+// file of it open.
+func (p *ownPass) workspaceFiles() []string {
+	var nixpkgs []string
+	list := filepath.Join("nixos", "modules", "module-list.nix")
+	for _, path := range p.snap.Disk.Files {
+		if dir, ok := strings.CutSuffix(path, string(filepath.Separator)+list); ok {
+			nixpkgs = append(nixpkgs, dir+string(filepath.Separator))
+		}
+	}
+	var paths []string
+	for _, path := range p.snap.Disk.Files {
+		if p.snap.Open[path] == nil && !slices.ContainsFunc(nixpkgs, func(dir string) bool { return strings.HasPrefix(path, dir) }) {
+			paths = append(paths, path)
+		}
+	}
+	for path := range p.snap.Open {
+		if p.has(path) {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// has reports whether path is a file of the workspace.
+func (p *ownPass) has(path string) bool {
+	if inWorkspace(p.snap.Disk, path) {
+		return true
+	}
+	if p.snap.Open[path] == nil || filepath.Ext(path) != ".nix" {
+		return false
+	}
+	_, inside := p.snap.Disk.Rel(path)
+	return inside || p.snap.Disk.Root == ""
+}
+
+// scan returns the files that mention one of the words, with the helpers they have.
+func (p *ownPass) scan(paths []string, words map[string]bool) map[string]*declaringFile {
+	found := map[string]*declaringFile{}
+	var mu sync.Mutex
+	p.each(paths, func(path string) {
+		if file, _ := p.look(path, words); file != nil {
+			mu.Lock()
+			found[path] = file
+			mu.Unlock()
+		}
+	})
+	return found
+}
+
+// each calls f for all paths, for a few of them at a time.
+func (p *ownPass) each(paths []string, f func(path string)) {
+	var next atomic.Int64
+	var workers sync.WaitGroup
+	var failed atomic.Value
+	for range min(ownWorkers, len(paths)) {
+		workers.Go(func() {
+			for i := next.Add(1) - 1; i < int64(len(paths)) && p.ctx.Err() == nil; i = next.Add(1) - 1 {
+				if err := guard(func() { f(paths[i]) }); err != nil {
+					failed.Store(err)
+				}
+			}
+		})
+	}
+	workers.Wait()
+	if err := failed.Load(); err != nil {
+		panic(err) // the session reports it
+	}
+}
+
+// look reads a file. It returns nil for one that mentions none of the words.
+func (p *ownPass) look(path string, words map[string]bool) (file *declaringFile, hash uint64) {
+	source, leave := p.read(path)
+	if source == nil {
+		return nil, 0
+	}
+	defer leave()
+	hash = maphash.Bytes(ownSeed, source.Content())
+	if !mentionsAny(source.Content(), words) {
+		return nil, hash
+	}
+	tree, err := source.Tree(p.ctx)
+	if err != nil {
+		return nil, hash
+	}
+	helpers, word := optiondecl.Helpers(&optiondecl.Source{Path: path, Tree: tree}, p.makers)
+	return &declaringFile{hash: hash, saved: true, helpers: helpers, word: word}, hash
+}
+
+// read returns the content of a file, or nil. A large file is data, not a module.
+func (p *ownPass) read(path string) (file *facts.File, leave func()) {
+	if doc := p.snap.Open[path]; doc != nil {
+		if len(doc.File.Content()) >= largeFile {
+			return nil, nil
+		}
+		return doc.File, func() {}
+	}
+	content, leave, err := closedFiles.read(p.ctx, path)
+	if err != nil {
+		return nil, nil
+	}
+	if len(content) >= largeFile {
+		leave()
+		return nil, nil
+	}
+	return facts.NewFile(content).In(p.snap.Dialect), leave
+}
+
+// mentionsAny reports whether one of the words is in Nix source. A word that starts with
+// a slash is a name in a path, and counts if the source also imports something.
+func mentionsAny(source []byte, words map[string]bool) bool {
+	imports, inPath := false, false
+	for i := 0; i < len(source); i++ {
+		if !wordByte(source[i]) {
+			continue
+		}
+		start := i
+		for i < len(source) && wordByte(source[i]) {
+			i++
+		}
+		imports = imports || string(source[start:i]) == "import"
+		inPath = inPath || start > 0 && source[start-1] == '/' && words[string(source[start-1:i])]
+		if words[string(source[start:i])] || imports && inPath {
+			return true
+		}
+	}
+	return false
+}
+
+func wordByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '-' || c == '\''
+}
+
+// extract finds the options of these files.
+func (p *ownPass) extract(paths []string) {
+	p.helpers = map[string]string{}
+	for path, file := range p.files {
+		for _, name := range file.helpers {
+			if _, several := p.helpers[name]; several {
+				p.helpers[name] = ""
+			} else {
+				p.helpers[name] = path
+			}
+		}
+	}
+	p.kept = map[string]*optiondecl.Source{}
+	work := optiondecl.Workspace{Load: p.load, Helper: func(name string) *optiondecl.Source {
+		if path := p.helpers[name]; path != "" {
+			return p.source(path)
+		}
+		return nil
+	}}
+	p.each(paths, func(path string) {
+		file := p.files[path]
+		var result optiondecl.Result
+		if src := p.source(path); src != nil {
+			result = optiondecl.Extract(src, work)
+		}
+		if rel, ok := p.snap.Disk.Rel(path); ok {
+			for i := range result.Options {
+				result.Options[i].Declarations = []string{rel}
+			}
+		}
+		p.compare(file.result, result)
+		file.result = result
+	})
+}
+
+// compare notes how the options of a file differ.
+func (p *ownPass) compare(old, now optiondecl.Result) {
+	before, after := docsByKey(old.Options), docsByKey(now.Options)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.regrouped = p.regrouped || !slices.Equal(old.Parts, now.Parts)
+	if p.changed == nil {
+		p.changed = map[string]bool{}
+	}
+	for key, docs := range after {
+		if !reflect.DeepEqual(before[key], docs) {
+			p.changed[key] = true
+		}
+	}
+	for key := range before {
+		if after[key] == nil {
+			p.changed[key] = true
+		}
+	}
+}
+
+func docsByKey(docs []options.Doc) map[string][]options.Doc {
+	by := make(map[string][]options.Doc, len(docs))
+	for _, doc := range docs {
+		key := options.Key(doc.Loc)
+		by[key] = append(by[key], doc)
+	}
+	return by
+}
+
+// load returns the file that an import of path reads.
+func (p *ownPass) load(path string) *optiondecl.Source {
+	for _, name := range []string{path, filepath.Join(path, "default.nix")} {
+		if p.has(name) {
+			return p.source(name)
+		}
+	}
+	return nil
+}
+
+func (p *ownPass) source(path string) *optiondecl.Source {
+	p.mu.Lock()
+	src, ok := p.kept[path]
+	p.mu.Unlock()
+	if ok {
+		return src
+	}
+	if file, leave := p.read(path); file != nil {
+		if tree, err := file.Tree(p.ctx); err == nil {
+			src = &optiondecl.Source{Path: path, Tree: tree}
+		}
+		leave()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.kept) >= ownKept {
+		clear(p.kept)
+	}
+	p.kept[path] = src
+	return src
+}
+
+// readChanged looks at the files that changed, and at those that use them if the
+// change is on disk. all says that a new helper function needs a look at every file.
+func (p *ownPass) readChanged(stale map[string]bool) (all bool) {
+	again := map[string]bool{}
+	helpers := map[string]bool{} // that changed
+	read := map[string]bool{}    // files that others may have read
+	for path, onDisk := range stale {
+		old := p.files[path]
+		var now *declaringFile
+		hash := uint64(0)
+		if p.has(path) {
+			now, hash = p.look(path, p.makers)
+		}
+		if old != nil && now != nil && old.hash == hash && (old.saved || !onDisk) {
+			continue
+		}
+		if old != nil {
+			for _, name := range old.helpers {
+				helpers[name] = onDisk || helpers[name]
+			}
+		}
+		if now == nil {
+			delete(p.files, path)
+			if old != nil {
+				p.compare(old.result, optiondecl.Result{})
+			}
+		} else {
+			for _, name := range now.words() {
+				helpers[name] = onDisk || helpers[name]
+				all = all || onDisk && !p.makers[name]
+			}
+			if old != nil {
+				now.result = old.result
+			}
+			now.saved = onDisk
+			p.files[path], again[path] = now, true
+		}
+		if onDisk {
+			read[path] = true
+		}
+	}
+	if all {
+		return true
+	}
+	for path, file := range p.files {
+		if slices.ContainsFunc(file.result.Reads, func(name string) bool { return read[name] }) ||
+			slices.ContainsFunc(file.result.Wants, func(name string) bool { return helpers[name] }) {
+			again[path] = true
+		}
+	}
+	p.extract(slices.Collect(maps.Keys(again)))
+	return false
+}
+
+// joinOptions lists the options of all files, or those in only if it is not nil. An
+// option can have several declarations, in modules for different systems for example.
+// What they do not agree on is left open.
+func joinOptions(files map[string]*declaringFile, only map[string]bool) []options.Doc {
+	parts := map[string]bool{}
+	for _, file := range files {
+		for _, part := range file.result.Parts {
+			parts[part] = true
+		}
+	}
+	var docs []options.Doc
+	at := map[string]int{}
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if parts[path] {
+			continue // its options are below those that use it
+		}
+		for _, doc := range files[path].result.Options {
+			key := options.Key(doc.Loc)
+			if only != nil && !only[key] {
+				continue
+			}
+			if i, ok := at[key]; ok {
+				docs[i] = joinDocs(docs[i], doc)
+				continue
+			}
+			at[key] = len(docs)
+			docs = append(docs, doc)
+		}
+	}
+	return docs
+}
+
+func joinDocs(a, b options.Doc) options.Doc {
+	a.Declarations = slices.Concat(a.Declarations, b.Declarations)
+	switch {
+	case a.Type == "":
+		a.Type = b.Type
+	case b.Type != "" && !strings.Contains(a.Type, b.Type):
+		a.Type += ", or in another file " + b.Type
+	}
+	if !strings.Contains(a.Description, b.Description) {
+		a.Description = strings.TrimSpace(a.Description + "\n\n" + b.Description)
+	}
+	if a.Default != b.Default || a.DefaultUnknown != b.DefaultUnknown {
+		a.Default, a.DefaultIsMD, a.DefaultUnknown = "", false, true
+	}
+	if a.Example == "" {
+		a.Example, a.ExampleIsMD = b.Example, b.ExampleIsMD
+	}
+	a.ReadOnly = a.ReadOnly && b.ReadOnly
+	return a
+}

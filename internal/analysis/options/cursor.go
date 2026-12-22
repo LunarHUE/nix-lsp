@@ -19,9 +19,9 @@ type Cursor struct {
 }
 
 // Root returns a cursor at the trie root, reporting ok=false when the index is
-// nil. nil-receiver safe.
+// nil or comes from With, whose changes a Cursor does not see. nil-receiver safe.
 func (ix *Index) Root() (Cursor, bool) {
-	if ix == nil {
+	if ix == nil || ix.overlay != nil {
 		return Cursor{}, false
 	}
 	return Cursor{ix, ix.table.Root()}, true

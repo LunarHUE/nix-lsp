@@ -17,8 +17,8 @@ import (
 // a note about what they mean, with or without the index. When evaluation is on, the
 // hover also has the value. It returns nil when the position is not on a static
 // option path or no prefix of the path is known.
-func (h *Handler) optionHover(ctx context.Context, doc *document, pos syntax.Position) *Hover {
-	path, r, ok := scopes.OptionPathAt(doc.tree, pos)
+func (h *Handler) optionHover(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position) *Hover {
+	path, r, ok := file.OptionPathAt(doc.tree, pos)
 	// The lib output of a flake has the name of an option.
 	if !ok || path[0] == "lib" && doc.isFlake() {
 		return nil

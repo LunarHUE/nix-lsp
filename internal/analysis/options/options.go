@@ -22,15 +22,18 @@ import (
 //
 // The JSON form is what an Index stores per option; Loc and Type are stored apart.
 type Doc struct {
-	Loc          []string `json:"-"` // path segments as declared, placeholders such as "<name>" and "*" kept
-	Type         string   `json:"-"`
-	Description  string   `json:",omitempty"`
-	Default      string   `json:",omitempty"` // Nix source text, "" if absent
-	DefaultIsMD  bool     `json:",omitempty"` // true when default came from a literalMD (render as prose, not code)
-	Example      string   `json:",omitempty"`
-	ExampleIsMD  bool     `json:",omitempty"`
-	Declarations []string `json:",omitempty"`
-	ReadOnly     bool     `json:",omitempty"`
+	Loc         []string `json:"-"` // path segments as declared, placeholders such as "<name>" and "*" kept
+	Type        string   `json:"-"`
+	Description string   `json:",omitempty"`
+	Default     string   `json:",omitempty"` // Nix source text, "" if absent
+	DefaultIsMD bool     `json:",omitempty"` // true when default came from a literalMD (render as prose, not code)
+	// DefaultUnknown says that Default is empty because the source does not tell, not
+	// because there is none.
+	DefaultUnknown bool     `json:",omitempty"`
+	Example        string   `json:",omitempty"`
+	ExampleIsMD    bool     `json:",omitempty"`
+	Declarations   []string `json:",omitempty"`
+	ReadOnly       bool     `json:",omitempty"`
 }
 
 // FormatVersion is the version of the bytes that Bytes returns. Bump it when the
@@ -42,6 +45,7 @@ const FormatVersion = 1
 // decoding, and the other fields of a Doc are decompressed when it is looked up.
 type Index struct {
 	table *table.Table
+	*overlay
 }
 
 func isPlaceholder(seg string) bool {
@@ -91,12 +95,7 @@ func Parse(r io.Reader) (*Index, error) {
 		}
 		doc.Default, doc.DefaultIsMD = renderRawValue(e.Default)
 		doc.Example, doc.ExampleIsMD = renderRawValue(e.Example)
-		body, err := json.Marshal(doc)
-		if err != nil {
-			return err
-		}
-		b.Add(loc, e.Type, body)
-		return nil
+		return add(&b, loc, e.Type, doc)
 	})
 	if err == nil {
 		err = table.End(dec)
@@ -105,6 +104,24 @@ func Parse(r io.Reader) (*Index, error) {
 		return nil, err
 	}
 	return &Index{table: b.Build()}, nil
+}
+
+// New returns an Index of docs. A later one replaces an earlier one with the same Loc.
+func New(docs []Doc) *Index {
+	var b table.Builder
+	for _, doc := range docs {
+		// A Doc has nothing that JSON cannot hold.
+		_ = add(&b, doc.Loc, doc.Type, doc)
+	}
+	return &Index{table: b.Build()}
+}
+
+func add(b *table.Builder, loc []string, typ string, doc Doc) error {
+	body, err := json.Marshal(doc)
+	if err == nil {
+		b.Add(loc, typ, body)
+	}
+	return err
 }
 
 // Open restores an Index from what Bytes returned and keeps data.
@@ -116,11 +133,18 @@ func Open(data []byte) (*Index, error) {
 	return &Index{table: t}, nil
 }
 
-// Bytes returns the encoded index, which the caller must not change.
+// Bytes returns the encoded index, which the caller must not change. It is not for an
+// Index from With.
 func (ix *Index) Bytes() []byte { return ix.table.Bytes() }
 
 // Len reports the number of options held in the index.
 func (ix *Index) Len() int {
+	if ix == nil {
+		return 0
+	}
+	if ix.overlay != nil {
+		return ix.table.Len() - ix.hidden + ix.over.Len()
+	}
 	return ix.table.Len()
 }
 
@@ -129,38 +153,45 @@ func (ix *Index) Len() int {
 // succeeds only when the final node holds a Doc, so an option group (interior node) reports
 // found=false.
 func (ix *Index) Lookup(path []string) (*Doc, bool) {
-	rec, ok := ix.record(path)
+	t, rec, ok := ix.record(path)
 	if !ok {
 		return nil, false
 	}
-	doc := &Doc{Loc: ix.table.Path(rec), Type: ix.table.Label(rec)}
+	doc := &Doc{Loc: t.Path(rec), Type: t.Label(rec)}
 	// The table's checksum covers the body, so this is what Parse wrote.
-	_ = json.Unmarshal(ix.table.Body(rec), doc)
+	_ = json.Unmarshal(t.Body(rec), doc)
 	return doc, true
 }
 
 // Type resolves an attribute path like Lookup and returns only the option's type,
 // which needs no decompression.
 func (ix *Index) Type(path []string) (string, bool) {
-	rec, ok := ix.record(path)
+	t, rec, ok := ix.record(path)
 	if !ok {
 		return "", false
 	}
-	return ix.table.Label(rec), true
+	return t.Label(rec), true
 }
 
-func (ix *Index) record(path []string) (int, bool) {
+// record returns the number of an option in the table that has it.
+func (ix *Index) record(path []string) (*table.Table, int, bool) {
 	if ix == nil {
-		return 0, false
+		return nil, 0, false
+	}
+	if ix.overlay != nil {
+		if t, rec, ok := ix.over.record(path); ok {
+			return t, rec, true
+		}
 	}
 	n, ok := find(ix.table.Root(), path, func(n table.Node) bool {
-		_, ok := n.Record()
+		_, ok := ix.option(n)
 		return ok
 	})
 	if !ok {
-		return 0, false
+		return nil, 0, false
 	}
-	return n.Record()
+	rec, ok := n.Record()
+	return ix.table, rec, ok
 }
 
 // LookupNearest resolves an attribute path to its Doc, falling back to the
@@ -197,20 +228,21 @@ func (ix *Index) Children(path []string) []Child {
 	if ix == nil {
 		return nil
 	}
-	n, ok := find(ix.table.Root(), path, func(table.Node) bool { return true })
-	if !ok {
-		return nil
-	}
 	var out []Child
-	for name, node := range n.Children("") {
-		if isPlaceholder(name) {
-			continue
+	if n, ok := find(ix.table.Root(), path, ix.alive); ok {
+		for name, node := range n.Children("") {
+			if isPlaceholder(name) || !ix.alive(node) {
+				continue
+			}
+			child := Child{Name: name, HasChildren: ix.aliveBelow(node)}
+			if rec, ok := ix.option(node); ok {
+				child.IsOption, child.Type = true, ix.table.Label(rec)
+			}
+			out = append(out, child)
 		}
-		child := Child{Name: name, HasChildren: node.HasChildren()}
-		if rec, ok := node.Record(); ok {
-			child.IsOption, child.Type = true, ix.table.Label(rec)
-		}
-		out = append(out, child)
+	}
+	if ix.overlay != nil {
+		out = mergeChildren(out, ix.over.Children(path))
 	}
 	return out
 }

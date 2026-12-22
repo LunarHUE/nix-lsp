@@ -45,6 +45,9 @@ func (d *Doc) markdown(path []string, channel string) string {
 	}
 
 	typeLine := "*Type:* `" + d.Type + "`"
+	if d.Type == "" {
+		typeLine = "*Type:* unknown"
+	}
 	if d.ReadOnly {
 		typeLine += " *(read only)*"
 	}
@@ -52,7 +55,7 @@ func (d *Doc) markdown(path []string, channel string) string {
 
 	if d.Default != "" {
 		blocks = append(blocks, renderValueBlock("Default", d.Default, d.DefaultIsMD))
-	} else {
+	} else if !d.DefaultUnknown {
 		// No documented default: the option must be assigned before it is read, so
 		// say so where the Default block would otherwise sit.
 		blocks = append(blocks, "*No default — must be set when used.*")

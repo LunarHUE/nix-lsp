@@ -101,6 +101,30 @@ func TestOptionPathAt(t *testing.T) {
 		{"string segment", `{ services."my-svc".enable = true; }`, "my-svc", 0,
 			[]string{"services", "my-svc"}, `"my-svc"`},
 
+		// Functions that only mark a definition are looked through.
+		{"mkIf around the module", `{ config = lib.mkIf cfg.enable { services.x.enable = true; }; }`, "enable", 1,
+			[]string{"services", "x", "enable"}, "enable"},
+		{"mkIf around a group", `{ services.x = mkIf (a && b) { enable = true; }; }`, "enable", 0,
+			[]string{"services", "x", "enable"}, "enable"},
+		{"mkMerge of mkIf", `{ config = lib.mkMerge [ { a = 1; } (lib.mkIf c { services.x.enable = true; }) ]; }`, "enable", 0,
+			[]string{"services", "x", "enable"}, "enable"},
+		{"mkForce", `{ services = lib.mkForce { x.enable = true; }; }`, "enable", 0,
+			[]string{"services", "x", "enable"}, "enable"},
+		{"mkOverride", `{ services = lib.mkOverride 50 { x.enable = true; }; }`, "enable", 0,
+			[]string{"services", "x", "enable"}, "enable"},
+		{"mkBefore and mkAfter", `{ services = lib.mkBefore (lib.mkAfter { x.enable = true; }); }`, "enable", 0,
+			[]string{"services", "x", "enable"}, "enable"},
+		{"piped mkIf", `{ services = { x.enable = true; } |> lib.mkIf c; }`, "enable", 0,
+			[]string{"services", "x", "enable"}, "enable"},
+		{"with body", `{ services = with lib; { x.enable = true; }; }`, "enable", 0,
+			[]string{"services", "x", "enable"}, "enable"},
+		{"condition of mkIf", `{ services = lib.mkIf { x = 1; } { }; }`, "x", 0,
+			[]string{"x"}, "x"},
+		{"another function", `{ services = f { x = 1; }; }`, "x", 0,
+			[]string{"x"}, "x"},
+		{"list that is not merged", `{ services = lib.mkForce [ { x = 1; } ]; }`, "x", 0,
+			[]string{"x"}, "x"},
+
 		// Dynamic segment anywhere on the path bails.
 		{"dynamic segment", `{ services.${name}.enable = true; }`, "enable", 0,
 			nil, ""},
@@ -142,6 +166,33 @@ func TestOptionPathAt(t *testing.T) {
 			}
 			if got := textAt(tc.src, r); got != tc.wantRange {
 				t.Fatalf("OptionPathAt range text = %q, want %q", got, tc.wantRange)
+			}
+		})
+	}
+}
+
+func TestFileOptionPathAt(t *testing.T) {
+	tests := []struct {
+		name, src, target string
+		nth               int
+		want              []string // nil for no option
+	}{
+		{"name for a group", `{ config, ... }: let cfg = config.services.x; in { a = cfg.enable; }`, "enable", 0, []string{"services", "x", "enable"}},
+		{"inherit from config", `{ config, ... }: { inherit (config.services.x) enable; }`, "enable", 0, []string{"services", "x", "enable"}},
+		{"inherit from a name", `{ config, ... }: let cfg = config.services; in { inherit (cfg) y x; }`, "x", 0, []string{"services", "x"}},
+		{"inherited group", `{ config, ... }: let inherit (config.services) x; in { a = x.enable; }`, "enable", 0, []string{"services", "x", "enable"}},
+		{"another set", `{ config, ... }: let cfg = { enable = 1; }; in { a = cfg.enable; }`, "enable", 1, nil},
+		{"binding", `{ services.x.enable = true; }`, "enable", 0, []string{"services", "x", "enable"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tree := parse(t, tc.src)
+			got, r, ok := Analyze(tree).OptionPathAt(tree, posAtNth(t, tc.src, tc.target, tc.nth))
+			if !pathsEqual(got, tc.want) || ok != (tc.want != nil) {
+				t.Fatalf("got %v %v, want %v", got, ok, tc.want)
+			}
+			if ok && r.Start != posAtNth(t, tc.src, tc.target, tc.nth) {
+				t.Errorf("range %v is not the name", r)
 			}
 		})
 	}

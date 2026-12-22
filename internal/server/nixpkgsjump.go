@@ -64,7 +64,7 @@ func (h *Handler) nixpkgsLookup(doc *document, file *scopes.File, pos syntax.Pos
 		base, names, selected = selectTargetAt(doc.tree, pos)
 	}
 	if data := h.optionsFor(doc.snap.flakeOf(doc.path)); data != nil {
-		path, _, ok := scopes.OptionPathAt(doc.tree, pos)
+		path, _, ok := file.OptionPathAt(doc.tree, pos)
 		// Any set can have a name like an option's. Only a module sets options.
 		if ok && (selected || h.isModule(doc, pos)) {
 			if option, _, ok := data.Index.LookupNearest(path); ok {

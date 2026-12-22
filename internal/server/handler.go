@@ -63,6 +63,7 @@ type Handler struct {
 	formatter   formatterSetting
 	eval        evalState
 	symbols     symbolSearch
+	own         ownOptions
 	nix         nixState // runs the Nix commands the user clicks (see nixrun.go)
 
 	// storePath says where Nix keeps a source. Tests point it at a directory.
@@ -154,6 +155,8 @@ func (h *Handler) diskChanged(change project.Change) {
 		next.Disk, next.Releases = change.State, releasesOf(change.State)
 		return slices.Concat(change.Affected, change.Removed)
 	})
+	h.ownFilesChanged(true, change.Affected...)
+	h.ownFilesChanged(true, change.Removed...)
 	h.selectChannels(change.State.Lock)
 	h.lockRefreshed(change.State.Lock, nested)
 }
@@ -295,6 +298,7 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		return nil, h.didChangeConfiguration(params)
 	case lsp.MethodTextDocumentDidSave:
 		h.evalFilesChanged()
+		h.ownFileSaved(params)
 		return nil, nil
 	default:
 		return nil, &lsp.ResponseError{Code: errMethodNotFound, Message: fmt.Sprintf("method not found: %s", method)}
@@ -433,6 +437,7 @@ func (h *Handler) setDocument(path string, doc *Document) {
 		next.Open[path] = doc
 		return nil
 	})
+	h.ownFilesChanged(false, path)
 }
 
 // didChange applies a client's edits. The server asks for whole documents, but a
@@ -493,6 +498,7 @@ func (h *Handler) didClose(params json.RawMessage) error {
 		delete(next.Open, path)
 		return nil
 	})
+	h.ownFilesChanged(false, path)
 	return nil
 }
 

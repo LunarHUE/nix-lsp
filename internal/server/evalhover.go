@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/eval"
 	"github.com/wesleybaldwin/nix-lsp/internal/nixcmd"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -169,7 +168,11 @@ func (h *Handler) evalDefinition(ctx context.Context, doc *document, pos syntax.
 	if ev == nil {
 		return nil
 	}
-	path, _, ok := scopes.OptionPathAt(doc.tree, pos)
+	file, err := doc.file.Scopes(ctx)
+	if err != nil {
+		return nil
+	}
+	path, _, ok := file.OptionPathAt(doc.tree, pos)
 	if !ok {
 		return nil
 	}

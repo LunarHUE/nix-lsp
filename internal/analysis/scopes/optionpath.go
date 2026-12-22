@@ -1,6 +1,10 @@
 package scopes
 
-import "github.com/wesleybaldwin/nix-lsp/internal/syntax"
+import (
+	"slices"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
+)
 
 // optionpath.go holds a pure CST helper for NixOS option-hover: given a cursor
 // position it reconstructs the full static option attribute path that the
@@ -18,9 +22,10 @@ import "github.com/wesleybaldwin/nix-lsp/internal/syntax"
 //   - Binding attrpaths. pos on a segment of a binding's attrpath inside an
 //     attribute set (plain or rec). The path is assembled by walking outward:
 //     each enclosing (attrset -> binding) hop prepends that binding's full
-//     attrpath, ascending through parentheses and let-in bodies. The ascent
-//     stops successfully at any other enclosing context (function body, top of
-//     file, list element, call argument). A binding inside a let..in binding
+//     attrpath, ascending through parentheses, let, with and assert bodies, and
+//     functions such as mkIf that only mark a definition. The ascent stops
+//     successfully at any other enclosing context (function body, top of file,
+//     list element, call argument). A binding inside a let..in binding
 //     list is not an option path and yields ok=false. A single leading "config"
 //     segment is stripped after assembly.
 //
@@ -139,35 +144,31 @@ func assembleBindingPath(binding, attrpath syntax.Node, idx int) ([]string, bool
 	return nil, false
 }
 
-// enclosingBinding reports whether the attribute-set expression node is the
-// value of an enclosing binding, ascending through parentheses and let-in
-// bodies. It returns that binding node when so. It returns false (stop the
-// ascent successfully) when the attrset is instead a function body, a list
+// enclosingBinding reports whether node is the value of an enclosing binding, and
+// returns that binding. It ascends through parentheses, the bodies of let, with and
+// assert, and functions such as mkIf that only mark a definition. It returns false
+// (stop the ascent successfully) when the attrset is instead a function body, a list
 // element, a call argument, the top-level expression, or similar.
 func enclosingBinding(node syntax.Node) (syntax.Node, bool) {
 	cur := node
 	for i := 0; i < maxUnwrap; i++ {
 		parent := cur.Parent()
-		if parent.IsZero() {
-			return syntax.Node{}, false
-		}
 		switch parent.Kind() {
 		case "parenthesized_expression":
 			cur = parent
-		case "let_expression":
-			// Only a let BODY is transparent; a let binding list is handled by
-			// the caller (assembleBindingPath) as a bail.
-			body := parent.ChildByFieldName("body")
-			if !body.IsZero() && body.Range() == cur.Range() {
-				cur = parent
-				continue
+		case "let_expression", "with_expression", "assert_expression":
+			// A let binding list is handled by the caller as a bail.
+			if parent.ChildByFieldName("body") != cur {
+				return syntax.Node{}, false
 			}
-			return syntax.Node{}, false
+			cur = parent
 		case "binding":
 			// An attrset in binding position is the binding's value.
 			return parent, true
 		default:
-			return syntax.Node{}, false
+			if cur = wrappedBy(cur); cur.IsZero() {
+				return syntax.Node{}, false
+			}
 		}
 	}
 	return syntax.Node{}, false
@@ -235,4 +236,38 @@ func staticAttrpathSegments(attrpath syntax.Node) ([]string, bool) {
 // segmentValue returns the static text of a single attrpath segment.
 func segmentValue(seg syntax.Node) (string, bool) {
 	return syntax.StaticName(seg)
+}
+
+// OptionPathAt is the function of that name for a file with known scopes. It also
+// follows a name for a part of config, as in `cfg = config.services.x;`, and an
+// inherit from one.
+func (f *File) OptionPathAt(tree *syntax.Tree, pos syntax.Position) (path []string, r syntax.Range, ok bool) {
+	if path, r, ok = OptionPathAt(tree, pos); ok || tree == nil {
+		return path, r, ok
+	}
+	names := deepestNodeAt(tree, pos)
+	for !names.IsZero() && names.Kind() != "attrpath" && names.Kind() != "inherited_attrs" {
+		names = names.Parent()
+	}
+	idx, segment, found := segmentUnderPos(names, pos)
+	if !found {
+		return nil, syntax.Range{}, false
+	}
+	owner := names.Parent()
+	switch owner.Kind() {
+	case "select_expression":
+		path, ok = staticSegmentsUpTo(names, idx)
+	case "inherit_from":
+		var name string
+		name, ok = segmentValue(segment)
+		path = []string{name}
+	}
+	if !ok {
+		return nil, syntax.Range{}, false
+	}
+	base := f.Origin(owner.ChildByFieldName("expression"))
+	if base.Kind != OriginConfig {
+		return nil, syntax.Range{}, false
+	}
+	return append(slices.Clip(base.Rest), path...), segment.Range(), true
 }

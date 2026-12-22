@@ -207,7 +207,8 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   completes option paths with docs. That also works in modules written inside
   `nixosSystem`, `darwinSystem` and `homeManagerConfiguration`, and in lists of
   submodules such as `peers = [ { } ]`. After `=`, a boolean or enum option offers
-  its values.
+  its values. Options that your own modules declare are included, read from the source
+  without evaluation.
 - Package version hover and completion: `pkgs.<attr>` selects and bare names
   under `with pkgs;` show name, version, description, and a linked homepage
   from the channel `packages.json` (145k+ packages; `nixls.packagesPath`

@@ -142,7 +142,8 @@ type optionView struct {
 var homePrefix = []string{"home-manager", "users", "<name>"}
 
 // optionViews lists where to look up the options written in the file, best first:
-// the evaluated ones, for a system and for home-manager, then the downloaded ones.
+// the evaluated ones, for a system and for home-manager, then the downloaded ones and
+// those that the workspace declares.
 func (h *Handler) optionViews(path string) []optionView {
 	var views []optionView
 	if index := h.evaluatedOptions(); index != nil {
@@ -156,6 +157,9 @@ func (h *Handler) optionViews(path string) []optionView {
 			views[i].channel = data.ID.Channel
 		}
 		views = append(views, optionView{index: data.Index, channel: data.ID.Channel})
+	}
+	if index := h.ownOptionsNow(); index != nil {
+		views = append(views, optionView{index: index})
 	}
 	return views
 }
@@ -203,18 +207,29 @@ func (h *Handler) optionMarkdown(file string, path []string) (string, int) {
 }
 
 // optionChildren lists the options below prefix whose name starts with partial. It
-// also returns the full path of prefix, which completionItem/resolve looks up.
+// also returns the full path of prefix, which completionItem/resolve looks up. The
+// first list that has any wins. The options of the workspace join in, as they can be
+// in a group that nixpkgs has too.
 func (h *Handler) optionChildren(file string, prefix []string, partial string) ([]options.Child, []string) {
+	var found []options.Child
+	var at []string
+	own := h.own.index.Load()
 	for _, view := range h.optionViews(file) {
+		if len(found) > 0 && (view.index != own || len(at) != len(prefix)) {
+			continue
+		}
+		known := map[string]bool{}
+		for _, child := range found {
+			known[child.Name] = true
+		}
 		full := view.path(prefix)
-		children := slices.DeleteFunc(view.index.Children(full), func(c options.Child) bool {
-			return !strings.HasPrefix(c.Name, partial)
-		})
-		if len(children) > 0 {
-			return children, full
+		for _, child := range view.index.Children(full) {
+			if strings.HasPrefix(child.Name, partial) && !known[child.Name] {
+				found, at = append(found, child), full
+			}
 		}
 	}
-	return nil, nil
+	return found, at
 }
 
 // optionType returns the type of the option at exactly path.
