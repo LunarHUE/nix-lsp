@@ -85,7 +85,7 @@ type attrDefinition struct {
 }
 
 // attrDefinitionAt returns the attribute that the name at pos defines.
-func attrDefinitionAt(tree *syntax.Tree, pos syntax.Position) (attrDefinition, bool) {
+func attrDefinitionAt(file *scopes.File, tree *syntax.Tree, pos syntax.Position) (attrDefinition, bool) {
 	var entry syntax.Node
 	index, offset := -1, tree.OffsetAt(pos)
 	tree.Walk(func(n syntax.Node) bool {
@@ -136,7 +136,7 @@ func attrDefinitionAt(tree *syntax.Tree, pos syntax.Position) (attrDefinition, b
 	}
 	def.path = pathFromTop(set, def.path)
 	// The set can be out of reach, or an earlier definition can win.
-	if r, ok := scopes.ResolveAttrPath(tree, def.path); !ok || r != def.r {
+	if target, ok := file.ResolveTop(def.path, scopes.AllArgs); !ok || target.Range != def.r {
 		def.path = nil
 	}
 	return def, true
@@ -146,7 +146,7 @@ func attrDefinitionAt(tree *syntax.Tree, pos syntax.Position) (attrDefinition, b
 func pathFromTop(set syntax.Node, path []string) []string {
 	for n := set.Parent(); !n.IsZero(); n = n.Parent() {
 		if n.Kind() != "binding" {
-			continue // ResolveAttrPath judges everything else
+			continue // ResolveTop judges everything else
 		}
 		names, ok := syntax.StaticPath(n.ChildByFieldName("attrpath"))
 		if !ok {
@@ -231,7 +231,7 @@ func (s *attrSearch) find(ctx context.Context, doc *document) ([]use, error) {
 		}
 	}
 	for _, r := range candidates {
-		to, err := s.h.staticDefinition(ctx, doc, r.Start)
+		to, err := s.h.definitionIn(ctx, doc, r.Start)
 		if err != nil {
 			return nil, err
 		}
@@ -254,51 +254,6 @@ func localValue(names *scopes.File, node syntax.Node) syntax.Node {
 		return node
 	}
 	return ref.Target.Value
-}
-
-// staticDefinition is go to definition as far as the code of the workspace tells,
-// without evaluation and nixpkgs.
-func (h *Handler) staticDefinition(ctx context.Context, doc *document, pos syntax.Position) (*Location, error) {
-	inherited, err := inheritedDefinition(ctx, doc, pos)
-	if inherited != nil || err != nil {
-		return inherited, err
-	}
-	return h.definitionIn(ctx, doc, pos)
-}
-
-// inheritedDefinition follows `inherit (lib) foo;` where lib is a local name for an
-// import. definitionIn knows only an import written inside the parentheses.
-func inheritedDefinition(ctx context.Context, doc *document, pos syntax.Position) (*Location, error) {
-	source, wanted, ok := inheritFromTargetAt(doc.tree, pos)
-	if !ok || unwrapParens(source).Kind() != "variable_expression" {
-		return nil, nil
-	}
-	names, err := doc.file.Scopes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	refs, err := doc.file.Refs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	value := localValue(names, unwrapParens(source))
-	refs = slices.DeleteFunc(slices.Clone(refs), func(ref imports.Ref) bool { return !rangeInside(ref.Range, value.Range()) })
-	if len(refs) != 1 {
-		if len(refs) == 0 && value.Kind() != "variable_expression" {
-			if r, ok := scopes.ResolveInValue(value, wanted); ok {
-				return &Location{URI: doc.uri, Range: toProtocolRange(r)}, nil
-			}
-		}
-		return nil, nil
-	}
-	target := imports.Import{Ref: refs[0], Target: imports.Target{
-		Path: filepath.Join(filepath.Dir(doc.path), filepath.FromSlash(refs[0].Literal)), Exists: present,
-	}}
-	if location, err := crossFileAttr(ctx, doc.snap, target, wanted); location != nil || err != nil {
-		return location, err
-	}
-	target.Path = filepath.Join(target.Path, "default.nix")
-	return crossFileAttr(ctx, doc.snap, target, wanted)
 }
 
 // argumentSearch finds the calls that pass an argument by name to the function that a

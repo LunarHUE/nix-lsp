@@ -86,20 +86,37 @@ func (f *File) WithOrigins(r *Reference) []Origin {
 // Resolve follows path from o to the definition of its last attribute.
 func (f *File) Resolve(o Origin, path []string) (Target, bool) {
 	w := newWalker(f)
-	target, ok := w.resolve(o, path)
-	return target, ok && w.fuel > 0
+	return w.answer(w.resolve(o, path))
 }
+
+// AllArgs stands for as many arguments as a function takes. Go to definition uses it
+// to look into a function that nobody has applied yet.
+const AllArgs = -1
 
 // ResolveTop follows path from the file's own value after applying it to args
 // arguments.
 func (f *File) ResolveTop(path []string, args int) (Target, bool) {
+	return f.ResolveApplied(f.body, path, args)
+}
+
+// ResolveApplied is ResolveTop for the value of expr.
+func (f *File) ResolveApplied(expr syntax.Node, path []string, args int) (Target, bool) {
 	w := newWalker(f)
-	o := w.origin(f.body)
-	for ; args > 0; args-- {
+	return w.answer(w.resolve(w.applied(expr, args), path))
+}
+
+func (w *originWalker) applied(expr syntax.Node, args int) Origin {
+	o := w.origin(expr)
+	for n := 0; n < args || args == AllArgs && !o.Expr.IsZero() && o.Kind == OriginValue; n++ {
 		o = w.apply(o, syntax.Node{})
 	}
-	target, ok := w.resolve(o, path)
-	return target, ok && w.fuel > 0
+	return o
+}
+
+// answer drops an import that was cut short. A name in this file was reached, even if
+// its own value goes in a circle.
+func (w *originWalker) answer(target Target, ok bool) (Target, bool) {
+	return target, ok && (w.fuel > 0 || target.Import.Kind == OriginUnknown)
 }
 
 // originFuel bounds the expressions one question may visit. `a = b; b = a;` and
@@ -165,19 +182,18 @@ func (w *originWalker) referenceAt(node syntax.Node) Origin {
 	if r.Target == nil {
 		// A `with` over a set that has the name, or over another file, which may,
 		// overrides the convention.
-		for s := r.Scope; s != nil; s = s.Parent {
-			if s.Kind != ScopeWith {
-				continue
-			}
-			env := w.origin(s.Env)
-			if _, _, defined := w.step(env.set, r.Name); defined || env.Kind == OriginImport {
-				return Origin{}
-			}
-		}
+		env, certain := w.providing(r)
+		usual := conventionalOrigin(r.Name)
 		if r.Name == "lib" {
-			return w.libOfWith(r)
+			usual = w.libOfWith(r)
 		}
-		return conventionalOrigin(r.Name)
+		switch {
+		case env.Kind == OriginUnknown:
+			return usual
+		case !certain || env.Kind == OriginImport && (usual.Kind != OriginUnknown || r.Name == "lib"):
+			return Origin{}
+		}
+		return w.selectName(env, r.Name)
 	}
 	switch r.Target.Kind {
 	case Builtin:
@@ -227,13 +243,19 @@ func (w *originWalker) selection(expr syntax.Node) Origin {
 	if !ok {
 		return Origin{}
 	}
-	if base.Kind == OriginUnknown {
-		return w.flakeLib(expr.ChildByFieldName("expression"), path)
+	return w.selectFrom(expr.ChildByFieldName("expression"), base, path)
+}
+
+// selectFrom returns the origin of path selected from expr, whose origin is o. An
+// input of a flake has none, but its lib does.
+func (w *originWalker) selectFrom(expr syntax.Node, o Origin, path []string) Origin {
+	if o.Kind == OriginUnknown {
+		return w.flakeLib(expr, path)
 	}
 	for _, name := range path {
-		base = w.selectName(base, name)
+		o = w.selectName(o, name)
 	}
-	return base
+	return o
 }
 
 // legacyPackages reads `legacyPackages.<system>` in a path from an unknown value,
@@ -312,7 +334,8 @@ func (w *originWalker) step(set []setEntry, name string) (at syntax.Range, value
 				continue
 			}
 			if entry.node.Kind() == "inherit_from" {
-				add(attr.Range(), w.selectName(w.origin(entry.node.ChildByFieldName("expression")), name))
+				source := entry.node.ChildByFieldName("expression")
+				add(attr.Range(), w.selectFrom(source, w.origin(source), []string{name}))
 			} else {
 				add(attr.Range(), w.referenceAt(attr))
 			}

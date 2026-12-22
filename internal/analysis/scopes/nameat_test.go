@@ -1,8 +1,11 @@
 package scopes
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-func TestPkgPathAt(t *testing.T) {
+func TestPackageNameAtSelect(t *testing.T) {
 	tests := []struct {
 		name string
 		src  string
@@ -41,6 +44,20 @@ func TestPkgPathAt(t *testing.T) {
 		{"lookalike base", `{ x = pkgsCross.foo; }`, "foo", 0,
 			"", ""},
 
+		// Another name for the package set, and a name inherited from it.
+		{"alias", `{ pkgs }: let p = pkgs; in p.hello`, "hello", 0, "hello", "hello"},
+		{"alias of a part", `{ pkgs }: let p = pkgs.gnome; in p.hello`, "hello", 0, "gnome.hello", "hello"},
+		{"inherit from", `{ pkgs }: { inherit (pkgs) hello; }`, "hello", 0, "hello", "hello"},
+		{"inherited", `{ pkgs }: let inherit (pkgs) hello; in hello`, "hello", 1, "hello", "hello"},
+		{"quoted", `{ pkgs }: pkgs."hello"`, "hello", 0, "hello", `"hello"`},
+
+		// The file shows that pkgs is some other set, or leaves it open.
+		{"own set", `let pkgs = { hello = 1; }; in pkgs.hello`, "hello", 1, "", ""},
+		{"imported", `let pkgs = import ./pkgs.nix; in pkgs.hello`, "hello", 0, "hello", "hello"},
+
+		// The value of a binding says more than its package.
+		{"let binding", `{ pkgs }: let hello = pkgs.hello; in hello`, "hello", 2, "", ""},
+
 		// Positions that are not on a select segment.
 		{"on value", `{ x = 42; }`, "42", 0,
 			"", ""},
@@ -50,28 +67,29 @@ func TestPkgPathAt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tree := parse(t, tc.src)
 			pos := posAtNth(t, tc.src, tc.target, tc.nth)
-			attr, r, ok := PkgPathAt(tree, pos)
+			name, ok := Analyze(tree).PackageNameAt(tree, pos)
+			attr, r := strings.Join(name.Path, "."), name.Range
 			if tc.wantAttr == "" {
 				if ok {
-					t.Fatalf("PkgPathAt ok = true (attr %q, range %q), want ok=false",
+					t.Fatalf("PackageNameAt ok = true (attr %q, range %q), want ok=false",
 						attr, textAt(tc.src, r))
 				}
 				return
 			}
 			if !ok {
-				t.Fatalf("PkgPathAt ok = false, want attr %q", tc.wantAttr)
+				t.Fatalf("PackageNameAt ok = false, want attr %q", tc.wantAttr)
 			}
 			if attr != tc.wantAttr {
-				t.Fatalf("PkgPathAt attr = %q, want %q", attr, tc.wantAttr)
+				t.Fatalf("PackageNameAt attr = %q, want %q", attr, tc.wantAttr)
 			}
 			if got := textAt(tc.src, r); got != tc.wantRange {
-				t.Fatalf("PkgPathAt range text = %q, want %q", got, tc.wantRange)
+				t.Fatalf("PackageNameAt range text = %q, want %q", got, tc.wantRange)
 			}
 		})
 	}
 }
 
-func TestWithPkgsAttrAt(t *testing.T) {
+func TestPackageNameAtWith(t *testing.T) {
 	tests := []struct {
 		name   string
 		src    string
@@ -110,22 +128,23 @@ func TestWithPkgsAttrAt(t *testing.T) {
 			tree := parse(t, tc.src)
 			file := Analyze(tree)
 			pos := posAtNth(t, tc.src, tc.target, tc.nth)
-			attr, r, ok := WithPkgsAttrAt(file, tree, pos)
+			name, ok := file.PackageNameAt(tree, pos)
+			attr, r := strings.Join(name.Path, "."), name.Range
 			if tc.wantAttr == "" {
 				if ok {
-					t.Fatalf("WithPkgsAttrAt ok = true (attr %q, range %q), want ok=false",
+					t.Fatalf("PackageNameAt ok = true (attr %q, range %q), want ok=false",
 						attr, textAt(tc.src, r))
 				}
 				return
 			}
 			if !ok {
-				t.Fatalf("WithPkgsAttrAt ok = false, want attr %q", tc.wantAttr)
+				t.Fatalf("PackageNameAt ok = false, want attr %q", tc.wantAttr)
 			}
 			if attr != tc.wantAttr {
-				t.Fatalf("WithPkgsAttrAt attr = %q, want %q", attr, tc.wantAttr)
+				t.Fatalf("PackageNameAt attr = %q, want %q", attr, tc.wantAttr)
 			}
 			if got := textAt(tc.src, r); got != tc.wantAttr {
-				t.Fatalf("WithPkgsAttrAt range text = %q, want %q", got, tc.wantAttr)
+				t.Fatalf("PackageNameAt range text = %q, want %q", got, tc.wantAttr)
 			}
 		})
 	}

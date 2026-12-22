@@ -13,14 +13,14 @@ import (
 )
 
 // callHover describes a name in nixpkgs' lib, a package builder, or an argument
-// of a known function.
+// of a known function, or a name in a set of the workspace.
 func (h *Handler) callHover(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position) *Hover {
 	name, ok := file.LibraryNameAt(doc.tree, pos)
 	if !ok {
-		if path, r, ok := inheritedLibraryName(doc.tree, file, pos); ok {
-			return wrapValueHover(libMarkdown(file.Dialect, path), r)
+		if hover := h.argumentHover(ctx, doc, file, pos); hover != nil {
+			return hover
 		}
-		return h.argumentHover(ctx, doc, file, pos)
+		return h.memberHover(ctx, doc, file, pos)
 	}
 	if name.Lib {
 		return wrapValueHover(libMarkdown(file.Dialect, name.Path), name.Range)

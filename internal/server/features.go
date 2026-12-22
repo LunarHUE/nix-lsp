@@ -208,38 +208,34 @@ func (h *Handler) definitionInFlake(ctx context.Context, doc *document, pos synt
 	return flakeDefinitionAt(model, doc.uri, pos), nil
 }
 
+// definitionIn is go to definition as far as the code of the workspace tells, without
+// evaluation and nixpkgs.
 func (h *Handler) definitionIn(ctx context.Context, doc *document, pos syntax.Position) (*Location, error) {
-	// An `inherit (import ./x.nix) name;` attr resolves to its own binding under
-	// scope analysis, which would shadow the cross-file jump. Try the cross-file
-	// jump first, but only for the inherit-from case; bare `inherit name;` keeps
-	// its existing self-definition behavior.
-	if source, wanted, ok := inheritFromTargetAt(doc.tree, pos); ok {
-		target, ok, err := h.importWithin(ctx, doc, source.Range())
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			if location, err := crossFileAttr(ctx, doc.snap, target, wanted); location != nil || err != nil {
-				return location, err
-			}
-		}
-	}
-
 	file, err := doc.file.Scopes(ctx)
 	if err != nil {
 		return nil, err
 	}
+	name, named := scopes.NameAt(doc.tree, pos)
+	// `inherit (set) name;` binds the name too, so what set has goes first.
+	if named && len(name.Path) > 0 {
+		if at, ok := h.member(ctx, doc, file, name); ok {
+			return at.location(doc), nil
+		}
+	}
 	if location := definitionAt(file, doc.uri, pos); location != nil {
 		return location, nil
+	}
+	if named && len(name.Path) == 0 {
+		if at, ok := h.member(ctx, doc, file, name); ok {
+			return at.location(doc), nil
+		}
 	}
 	// A path literal jumps to the top of the file it leads to.
 	// An editor cannot open a directory.
 	if target, ok := h.importAt(doc, pos); ok && target.Exists == imports.Present && !isDir(target.Path) {
 		return &Location{URI: address(doc.snap, target.Path).URI}, nil
 	}
-	// Finally, the attribute part of a select expression (`lib.foo`) resolves
-	// through an import into the target file, or into a local attrset.
-	return h.selectDefinition(ctx, doc, file, pos)
+	return nil, ctx.Err()
 }
 
 func isDir(path string) bool {
@@ -441,150 +437,6 @@ func definitionAt(file *scopes.File, uri string, pos syntax.Position) *Location 
 		return nil
 	}
 	return &Location{URI: uri, Range: toProtocolRange(binding.NameRange)}
-}
-
-// selectDefinition resolves gd on the attribute part of a select expression
-// (`lib.foo`, `pkgs.a.b`). It finds the innermost select whose attrpath contains
-// pos on a static identifier segment, takes the segments up to and including the
-// cursor as the wanted path, and resolves that path either across an import into
-// the target file or, when the base is a local binding whose value is an attribute
-// set literal, within the current file. Anything ambiguous or dynamic yields nil.
-func (h *Handler) selectDefinition(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position) (*Location, error) {
-	value, wanted, ok := selectTargetAt(doc.tree, pos)
-	if !ok {
-		return nil, nil
-	}
-	local := value.Kind() == "variable_expression"
-	if local {
-		// The base is a name: it must resolve to a local let/rec binding whose
-		// value we can search. A `with`-provided or unresolved name, or a function
-		// parameter (whose value is unknowable), is not followed.
-		ref := file.ReferenceAt(value.Range().Start)
-		if ref == nil || ref.WithUncertain || ref.Target == nil ||
-			ref.Target.Kind != scopes.LetBinding && ref.Target.Kind != scopes.RecAttr {
-			return nil, nil
-		}
-		if value = ref.Target.Value; value.IsZero() {
-			return nil, nil
-		}
-	}
-	target, ok, err := h.importWithin(ctx, doc, value.Range())
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		return crossFileAttr(ctx, doc.snap, target, wanted)
-	}
-	if local {
-		if r, ok := scopes.ResolveInValue(value, wanted); ok {
-			return &Location{URI: doc.uri, Range: toProtocolRange(r)}, nil
-		}
-	}
-	return nil, nil
-}
-
-// crossFileAttr resolves wanted against the top-level value of the file that
-// target leads to, or returns nil.
-func crossFileAttr(ctx context.Context, snap *Snapshot, target imports.Import, wanted []string) (*Location, error) {
-	if target.Exists != imports.Present {
-		return nil, nil
-	}
-	file := snap.file(target.Path)
-	if file == nil {
-		return nil, nil
-	}
-	tree, err := file.Tree(ctx)
-	if err != nil {
-		return nil, err
-	}
-	r, ok := scopes.ResolveAttrPath(tree, wanted)
-	if !ok {
-		return nil, nil
-	}
-	return &Location{URI: address(snap, target.Path).URI, Range: toProtocolRange(r)}, nil
-}
-
-// selectTargetAt finds the innermost select_expression whose attrpath contains
-// pos on a static identifier segment. It returns the (parenthesis-unwrapped)
-// base expression and the attribute segments up to and including the cursor
-// segment. ok is false when pos is not on such a segment or any segment in the
-// prefix is dynamic.
-func selectTargetAt(tree *syntax.Tree, pos syntax.Position) (base syntax.Node, wanted []string, ok bool) {
-	var bestRange syntax.Range
-	tree.Walk(func(node syntax.Node) bool {
-		if node.Kind() != "select_expression" {
-			return true
-		}
-		attrpath := node.ChildByFieldName("attrpath")
-		if attrpath.IsZero() || !rangeContainsPosition(attrpath.Range(), pos) {
-			return true
-		}
-		segs := attrpath.NamedChildren()
-		idx := -1
-		for i, seg := range segs {
-			if rangeContainsPosition(seg.Range(), pos) {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			return true
-		}
-		path := make([]string, 0, idx+1)
-		for i := 0; i <= idx; i++ {
-			name, ok := syntax.StaticName(segs[i])
-			if !ok {
-				return true
-			}
-			path = append(path, name)
-		}
-		r := node.Range()
-		if !ok || rangeInside(r, bestRange) {
-			base = unwrapParens(node.ChildByFieldName("expression"))
-			wanted = path
-			bestRange = r
-			ok = true
-		}
-		return true
-	})
-	if base.IsZero() {
-		ok = false
-	}
-	return base, wanted, ok
-}
-
-// inheritFromTargetAt finds an `inherit (e) a b;` entry whose attrs contain pos
-// on an identifier. It returns the source expression e and the single wanted
-// segment. ok is false when pos is not on such an identifier.
-func inheritFromTargetAt(tree *syntax.Tree, pos syntax.Position) (source syntax.Node, wanted []string, ok bool) {
-	tree.Walk(func(node syntax.Node) bool {
-		if ok {
-			return false
-		}
-		if node.Kind() != "inherit_from" {
-			return true
-		}
-		attrs := node.ChildByFieldName("attrs")
-		if attrs.IsZero() {
-			return true
-		}
-		for _, attr := range attrs.NamedChildren() {
-			name, static := syntax.StaticName(attr)
-			if !static || !rangeContainsPosition(attr.Range(), pos) {
-				continue
-			}
-			expr := node.ChildByFieldName("expression")
-			if expr.IsZero() {
-				return true
-			}
-			source = expr
-			wanted = []string{name}
-			ok = true
-			return false
-		}
-		return true
-	})
-	return source, wanted, ok
 }
 
 // unwrapParens strips parenthesized_expression wrappers.

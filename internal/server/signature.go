@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/libdoc"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/signature"
@@ -85,17 +84,8 @@ func (h *Handler) callAt(ctx context.Context, doc *document, file *scopes.File, 
 		if !ok {
 			source = doc.path
 		}
-		ref, ok := imports.RefOf(node)
-		if !ok {
-			return nil
-		}
-		path := h.keeper.Resolve(source, []imports.Ref{ref})[0].Path
-		target := doc.snap.file(path)
-		if target == nil {
-			return nil
-		}
-		next, err := target.Scopes(ctx)
-		if err != nil {
+		path, next := h.imported(ctx, doc.snap, source, node)
+		if next == nil {
 			return nil
 		}
 		paths[next] = path

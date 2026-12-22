@@ -113,7 +113,7 @@ func TestNixpkgsDefinition(t *testing.T) {
 		{"{ pkgs, ... }: pkgs.lib.strings.con|cat", concat},
 		{"{ lib, ... }: lib.stri|ngs.concat", "lib/strings.nix:1"},
 		{"{ lib, ... }: { inherit (lib) con|cat; }", concat},
-		{"let lib.concat = 1; in lib.con|cat", ""},
+		{"let lib.concat = 1; in lib.con|cat", "self:1"},
 		{"(import ./here.nix).hel|lo", "here"},
 		{"{ config, ... }: { services.web.ena|ble = true; }", web},
 		{"{ config, ... }: { services.web = { ena|ble = true; }; }", web},

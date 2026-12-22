@@ -153,7 +153,7 @@ func nameSlot(tree *syntax.Tree, file *scopes.File, w word) (Call, bool) {
 		if candidate != tree {
 			in = scopes.AnalyzeIn(file.Dialect, candidate)
 		}
-		if builder, root, path, ok := (finder{candidate, in}).call(set); ok {
+		if builder, root, path, ok := (finder{in}).call(set); ok {
 			path = append(path, w.above...)
 			if isLicense(path) {
 				return Call{}, false // the names in lib.licenses are values, not attributes

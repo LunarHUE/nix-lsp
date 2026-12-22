@@ -1,6 +1,10 @@
 package scopes
 
-import "github.com/wesleybaldwin/nix-lsp/internal/syntax"
+import (
+	"slices"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
+)
 
 // lib.go finds uses of nixpkgs' function library and package set. Like Origin, it
 // answers only when the file leaves no other reading.
@@ -12,15 +16,10 @@ func (f *File) LibPath(expr syntax.Node, more ...string) ([]string, bool) {
 	o := w.origin(expr)
 	if o.Kind == OriginUnknown {
 		if env, name, ok := w.innermostWith(expr); ok {
-			o = w.selectName(env, name)
-		} else {
-			return w.finish(w.flakeLib(expr, more)).libPath()
+			expr, o = syntax.Node{}, w.selectName(env, name)
 		}
 	}
-	for _, name := range more {
-		o = w.selectName(o, name)
-	}
-	return w.finish(o).libPath()
+	return w.finish(w.selectFrom(expr, o, more)).libPath()
 }
 
 func (o Origin) libPath() ([]string, bool) {
@@ -67,10 +66,7 @@ func (f *File) PackagePath(expr syntax.Node) ([]string, bool) {
 // args arguments and selecting path.
 func (f *File) TopOrigin(path []string, args int) Origin {
 	w := newWalker(f)
-	o := w.origin(f.body)
-	for ; args > 0; args-- {
-		o = w.apply(o, syntax.Node{})
-	}
+	o := w.applied(f.body, args)
 	for _, name := range path {
 		o = w.selectName(o, name)
 	}
@@ -144,48 +140,14 @@ type LibraryName struct {
 // LibraryNameAt returns the library name at pos. A package's name counts only at
 // the end of its path or on the way there, like one in lib.
 func (f *File) LibraryNameAt(tree *syntax.Tree, pos syntax.Position) (LibraryName, bool) {
-	node := deepestTouching(tree, pos)
-	if node.IsZero() {
+	name, ok := NameAt(tree, pos)
+	if !ok {
 		return LibraryName{}, false
 	}
-	found := LibraryName{Range: node.Range()}
-	parent := node.Parent()
-	var base syntax.Node
-	var more []string
-	switch {
-	case parent.Kind() == "variable_expression":
-		base = parent
-	case parent.Kind() == "inherited_attrs" && parent.Parent().Kind() == "inherit_from":
-		name, ok := syntax.StaticName(node)
-		if !ok {
-			return LibraryName{}, false
-		}
-		base, more = parent.Parent().ChildByFieldName("expression"), []string{name}
-	case parent.Kind() == "inherited_attrs":
-		base = node
-	case parent.Kind() == "attrpath" && parent.Parent().Kind() == "select_expression":
-		base = parent.Parent().ChildByFieldName("expression")
-		for _, segment := range parent.NamedChildren() {
-			name, ok := syntax.StaticName(segment)
-			if !ok {
-				return LibraryName{}, false
-			}
-			more = append(more, name)
-			if segment.StartByte() == node.StartByte() {
-				break
-			}
-		}
-	default:
-		return LibraryName{}, false
+	if path, ok := f.LibPath(name.Base, name.Path...); ok && len(path) > 0 {
+		return LibraryName{Lib: true, Path: path, Range: name.Range}, true
 	}
-	path, ok := f.LibPath(base, more...)
-	if ok && len(path) > 0 {
-		found.Lib, found.Path = true, path
-		return found, true
-	}
-	if path, ok = f.PackagePath(base); !ok || ok && len(path)+len(more) == 0 {
-		return LibraryName{}, false
-	}
-	found.Path = append(append([]string{}, path...), more...)
-	return found, true
+	path, ok := f.PackagePath(name.Base)
+	path = append(slices.Clip(path), name.Path...)
+	return LibraryName{Path: path, Range: name.Range}, ok && len(path) > 0
 }

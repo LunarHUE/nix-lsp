@@ -336,6 +336,9 @@ func TestCompletionContextLib(t *testing.T) {
 		{"{ lib }: { inherit (lib.types) s¦; }", "LibAttr types s"},
 		{"{ lib }: lib.${x}.¦", "None  "},
 		{"let lib = { }; in lib.¦", "None  "},
+		{"let lib = { a = 1; }; in lib.¦", "SetName  "},
+		{"{ pkgs }: let p = pkgs.gnome; in p.he¦", "PkgAttr gnome he"},
+		{"let b = builtins; in b.ma¦", "BuiltinAttr  ma"},
 		{"{ lib }: builtins.a.¦", "None  "},
 	}
 	for _, tc := range tests {

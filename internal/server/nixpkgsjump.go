@@ -59,10 +59,8 @@ func (h *Handler) pinnedNixpkgs(content []byte) (*nixpkgs.Source, bool) {
 
 // nixpkgsLookup says what to look for in nixpkgs for the name at pos, or nil.
 func (h *Handler) nixpkgsLookup(doc *document, file *scopes.File, pos syntax.Position) lookup {
-	base, names, selected := inheritFromTargetAt(doc.tree, pos)
-	if !selected {
-		base, names, selected = selectTargetAt(doc.tree, pos)
-	}
+	name, _ := scopes.NameAt(doc.tree, pos)
+	base, names, selected := unwrapParens(name.Base), name.Path, len(name.Path) > 0
 	if data := h.optionsFor(doc.snap.flakeOf(doc.path)); data != nil {
 		path, _, ok := file.OptionPathAt(doc.tree, pos)
 		// Any set can have a name like an option's. Only a module sets options.
@@ -80,7 +78,7 @@ func (h *Handler) nixpkgsLookup(doc *document, file *scopes.File, pos syntax.Pos
 			return nil
 		}
 	}
-	if path, ok := libraryPath(doc.tree, file, base, names); ok {
+	if path, ok := file.LibPath(base, names...); ok {
 		return func(s *nixpkgs.Source) (string, syntax.Range, bool) { return s.Library(path) }
 	}
 	path, ok := file.PackagePath(base)

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
@@ -89,8 +90,8 @@ func (h *Handler) searchesAt(ctx context.Context, doc *document, pos syntax.Posi
 	if err != nil {
 		return nil, nil, err
 	}
-	add := func(at *document, pos syntax.Position) {
-		def, ok := attrDefinitionAt(at.tree, pos)
+	add := func(at *document, file *scopes.File, pos syntax.Position) {
+		def, ok := attrDefinitionAt(file, at.tree, pos)
 		if !ok {
 			return
 		}
@@ -104,20 +105,25 @@ func (h *Handler) searchesAt(ctx context.Context, doc *document, pos syntax.Posi
 			searches = append(searches, &outputSearch{from: at, flake: flake, target: at.path, def: def, open: openOutputs(ctx, at), reached: map[string]bool{}})
 		}
 	}
-	add(doc, pos)
-	to, err := h.staticDefinition(ctx, doc, pos)
+	add(doc, names, pos)
+	to, err := h.definitionIn(ctx, doc, pos)
 	if err != nil {
 		return nil, nil, err
 	}
 	if to != nil && to.Range != (protocolRange{}) {
-		at := doc
+		at, file := doc, names
 		if to.URI != doc.uri {
 			if at, err = h.document(ctx, to.URI); err != nil {
 				return nil, nil, err
 			}
+			if at != nil {
+				if file, err = at.file.Scopes(ctx); err != nil {
+					return nil, nil, err
+				}
+			}
 		}
 		if at != nil {
-			add(at, syntax.Position(to.Range.End))
+			add(at, file, syntax.Position(to.Range.End))
 		}
 	}
 	if argument, ok := argumentAt(doc, names, pos); ok {

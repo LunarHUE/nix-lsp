@@ -120,7 +120,7 @@ func (e *evaluator) variable(pos syntax.Position) (syntax.Node, bool) {
 		case scopes.LetBinding, scopes.RecAttr:
 			return b.Value, !b.Value.IsZero()
 		case scopes.InheritEntry:
-			if from := e.inheritSource(b); !from.IsZero() {
+			if from := b.InheritSource(); !from.IsZero() {
 				return e.attribute(from, b.Name)
 			}
 			// `inherit x;` uses the x outside, so it cannot resolve to itself.

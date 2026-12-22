@@ -98,19 +98,23 @@ type CompletionContext struct {
 	// Taken holds the names that the set already defines at this path.
 	Taken map[string]bool
 	// Bindings are the candidates of a ScopeName or BareName, and Names those of a
-	// SetName.
+	// SetName. When its set comes from another file, Import says which.
 	Bindings []*Binding
 	Names    []string
+	Import   Origin
 	// Withs holds the known sets that a `with` brings in at a BareName, innermost
 	// first.
 	Withs []WithSet
 }
 
 // WithSet is a set whose names a `with` brings in: the part at Path of lib, of the
-// package set or, for OriginGlobal, all of builtins.
+// package set or, for OriginGlobal, all of builtins. An OriginValue has Names, and an
+// OriginImport is Import.
 type WithSet struct {
-	Kind OriginKind
-	Path []string
+	Kind   OriginKind
+	Path   []string
+	Names  []string
+	Import Origin
 }
 
 // CompletionContextAt classifies the completion applicable at pos in a
@@ -237,43 +241,21 @@ func inheritContext(file *File, tree *syntax.Tree, content []byte, start, end in
 		cctx.Bindings = inheritable(file, tree.PositionAt(start), c.frame)
 		return cctx, true
 	}
-	source := inheritSource(tree, start)
-	if path, ok := file.LibPath(source); ok {
-		cctx.Kind, cctx.Prefix = LibAttr, path
-		return cctx, true
-	}
-	return sourceContext(cctx, file.Origin(source))
+	return sourceContext(cctx, file, inheritSource(tree, start))
 }
 
 // selectedContext classifies the word from start to end by where the value it is
-// selected from comes from: nixpkgs' lib, or the configuration under another name. f
-// is the frame around the word.
+// selected from comes from. f is the frame around the word.
 func selectedContext(file *File, tree *syntax.Tree, content []byte, start, end int, f *frame) (CompletionContext, bool) {
 	file, tree = repaired(file, tree, content, start, end, f)
 	if file == nil {
 		return CompletionContext{}, false
 	}
-	pos := tree.PositionAt(start)
-	if name, ok := file.LibraryNameAt(tree, pos); ok && name.Lib {
-		return CompletionContext{Kind: LibAttr, Prefix: name.Path[:len(name.Path)-1]}, true
-	}
-	attrpath := deepestTouching(tree, pos).Parent()
-	parent := attrpath.Parent()
-	if attrpath.Kind() != "attrpath" || parent.Kind() != "select_expression" {
+	name, ok := NameAt(tree, tree.PositionAt(start))
+	if !ok || len(name.Path) == 0 {
 		return CompletionContext{}, false
 	}
-	o := file.Origin(parent.ChildByFieldName("expression"))
-	for _, segment := range attrpath.NamedChildren() {
-		if segment.StartByte() >= start {
-			break
-		}
-		name, ok := syntax.StaticName(segment)
-		if !ok {
-			return CompletionContext{}, false
-		}
-		o.Rest = append(slices.Clip(o.Rest), name)
-	}
-	return CompletionContext{Kind: OptionPath, Prefix: o.Rest}, o.Kind == OriginConfig
+	return sourceContext(CompletionContext{}, file, name.Base, name.Path[:len(name.Path)-1]...)
 }
 
 // repaired returns the file and tree to judge the word from start to end by, which
@@ -325,9 +307,15 @@ func repaired(file *File, tree *syntax.Tree, content []byte, start, end int, f *
 	return file, best
 }
 
-// sourceContext completes the attributes of o, the source of an inherit. A source
-// this package does not know offers nothing.
-func sourceContext(cctx CompletionContext, o Origin) (CompletionContext, bool) {
+// sourceContext completes the attributes of path selected from base. A set that this
+// package does not know offers nothing.
+func sourceContext(cctx CompletionContext, file *File, base syntax.Node, path ...string) (CompletionContext, bool) {
+	if lib, ok := file.LibPath(base, path...); ok {
+		cctx.Kind, cctx.Prefix = LibAttr, lib
+		return cctx, true
+	}
+	w := newWalker(file)
+	o := w.finish(w.selectFrom(base, w.origin(base), path))
 	cctx.Prefix = o.Rest
 	switch {
 	case o.Kind == OriginPackages:
@@ -337,16 +325,18 @@ func sourceContext(cctx CompletionContext, o Origin) (CompletionContext, bool) {
 	case o.Kind == OriginGlobal && o.Name == "builtins":
 		cctx.Kind = BuiltinAttr
 	case isSet(o):
-		cctx.Kind = SetName
-		cctx.Names = o.names()
+		cctx.Kind, cctx.Names = SetName, o.Names()
+		return cctx, len(cctx.Names) > 0
+	case o.Kind == OriginImport:
+		cctx.Kind, cctx.Prefix, cctx.Import = SetName, nil, o
 	default:
 		return CompletionContext{}, false
 	}
 	return cctx, true
 }
 
-// names lists the attributes of a set in source order, without duplicates.
-func (o Origin) names() []string {
+// Names lists the attributes of a set in source order, without duplicates.
+func (o Origin) Names() []string {
 	var names []string
 	seen := map[string]bool{}
 	add := func(segments []syntax.Node, i int) {
@@ -560,7 +550,10 @@ func bareCompletion(file *File, tree *syntax.Tree, content []byte, start, end in
 			continue
 		}
 		set, ok := file.withSet(s.Env)
-		known := func(other WithSet) bool { return other.Kind == set.Kind && slices.Equal(other.Path, set.Path) }
+		known := func(other WithSet) bool {
+			return set.Kind != OriginValue && set.Kind != OriginImport &&
+				other.Kind == set.Kind && slices.Equal(other.Path, set.Path)
+		}
 		if ok && !slices.ContainsFunc(cctx.Withs, known) {
 			cctx.Withs = append(cctx.Withs, set)
 		}
@@ -571,15 +564,20 @@ func bareCompletion(file *File, tree *syntax.Tree, content []byte, start, end in
 // withSet returns what the environment of a `with` is, when it is a known set.
 func (f *File) withSet(env syntax.Node) (WithSet, bool) {
 	if path, ok := f.LibPath(env); ok {
-		return WithSet{OriginLib, path}, true
+		return WithSet{Kind: OriginLib, Path: path}, true
 	}
 	if f.IsBuiltins(env) {
 		return WithSet{Kind: OriginGlobal}, true
 	}
-	if o := f.Origin(env); o.Kind == OriginPackages {
-		return WithSet{OriginPackages, o.Rest}, true
+	o := f.Origin(env)
+	switch {
+	case isSet(o):
+		return WithSet{Kind: OriginValue, Names: o.Names()}, true
+	case o.Kind == OriginImport && env.Text() != "pkgs":
+		return WithSet{Kind: OriginImport, Import: o}, true
 	}
-	return WithSet{Kind: OriginPackages}, env.Kind() == "variable_expression" && env.Text() == "pkgs"
+	path, ok := f.packageSet(env)
+	return WithSet{Kind: OriginPackages, Path: path}, ok
 }
 
 // VisibleBindings returns the bindings lexically visible at pos, innermost scope
@@ -624,6 +622,9 @@ func bindingsOf(scopes []*Scope) []*Binding {
 	}
 	return bindings
 }
+
+// maxUnwrap bounds the loops that climb or descend a tree. Real nesting is shallow.
+const maxUnwrap = 64
 
 // deepestTouching returns the deepest named node touching pos, preferring a node
 // that strictly contains pos over one that merely ends at it.

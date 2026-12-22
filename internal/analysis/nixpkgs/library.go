@@ -98,12 +98,14 @@ func (s *Source) flakeLibrary(path []string) (string, syntax.Range, bool) {
 	if err != nil {
 		return "", syntax.Range{}, false
 	}
+	names := scopes.Analyze(tree)
 	var at syntax.Range
 	found := false
 	tree.Walk(func(n syntax.Node) bool {
 		function, extension, ok := syntax.Application(n)
 		if ok && slices.Equal(selection(function), []string{"lib", "extend"}) {
-			at, found = scopes.ResolveInValue(extension, path)
+			target, known := names.ResolveApplied(extension, path, scopes.AllArgs)
+			at, found = target.Range, known && target.Import.Kind == scopes.OriginUnknown
 		}
 		return !found
 	})

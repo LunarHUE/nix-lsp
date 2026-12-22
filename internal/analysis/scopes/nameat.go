@@ -1,0 +1,150 @@
+package scopes
+
+import (
+	"slices"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
+)
+
+// nameat.go finds the name at a position and what it is selected from. Every feature
+// that asks where a name comes from starts here and goes on with Origin.
+
+// Name is a name that is read: `c` in `a.b.c`, in `inherit (a.b) c;` or on its own.
+type Name struct {
+	// Base is what Path is selected from. A name on its own is its own Base and has
+	// no Path.
+	Base  syntax.Node
+	Path  []string
+	Range syntax.Range
+}
+
+// NameAt returns the name read at pos. A computed name, or one after a computed name,
+// is not known.
+func NameAt(tree *syntax.Tree, pos syntax.Position) (Name, bool) {
+	node := deepestTouching(tree, pos)
+	if node.Kind() == "string_fragment" {
+		node = node.Parent() // a quoted name
+	}
+	if node.IsZero() {
+		return Name{}, false
+	}
+	found := Name{Range: node.Range()}
+	parent := node.Parent()
+	switch around := parent.Parent(); {
+	case parent.Kind() == "variable_expression":
+		found.Base = parent
+	case parent.Kind() == "inherited_attrs" && around.Kind() == "inherit_from":
+		return inheritedName(around, node)
+	case parent.Kind() == "inherited_attrs":
+		found.Base = node
+	case parent.Kind() == "attrpath" && around.Kind() == "select_expression":
+		found.Base = around.ChildByFieldName("expression")
+		for _, segment := range parent.NamedChildren() {
+			name, ok := syntax.StaticName(segment)
+			if !ok {
+				return Name{}, false
+			}
+			found.Path = append(found.Path, name)
+			if segment.StartByte() == node.StartByte() {
+				break
+			}
+		}
+	default:
+		return Name{}, false
+	}
+	return found, true
+}
+
+func inheritedName(from, attr syntax.Node) (Name, bool) {
+	name, ok := syntax.StaticName(attr)
+	return Name{Base: from.ChildByFieldName("expression"), Path: []string{name}, Range: attr.Range()}, ok
+}
+
+// InheritSource returns `set` for a name from `inherit (set) name;`.
+func (b *Binding) InheritSource() syntax.Node {
+	if b.entry.Kind() != "inherit_from" {
+		return syntax.Node{}
+	}
+	return b.entry.ChildByFieldName("expression")
+}
+
+// ResolveName returns what defines a name. A variable that a binding defines, other
+// than by an `inherit (set)`, leads nowhere, because SymbolAt has its definition.
+func (f *File) ResolveName(name Name) (Target, bool) {
+	if len(name.Path) > 0 {
+		return f.ResolveApplied(name.Base, name.Path, AllArgs)
+	}
+	r := f.lastReference(name.Range.Start)
+	if r == nil || r.Range.Start != name.Range.Start {
+		return Target{}, false
+	}
+	if r.Target != nil {
+		source := r.Target.InheritSource()
+		return f.Resolve(f.Origin(source), []string{r.Name})
+	}
+	w := newWalker(f)
+	env, certain := w.providing(r)
+	target, ok := w.answer(w.resolve(env, []string{r.Name}))
+	return target, ok && certain
+}
+
+// providing returns the `with` set that provides r, which no binding defines. An
+// import counts, although it may turn out not to have the name. certain is false when
+// a set that Nix asks earlier is not fully known.
+func (w *originWalker) providing(r *Reference) (env Origin, certain bool) {
+	certain = true
+	for s := r.Scope; s != nil; s = s.Parent {
+		if s.Kind != ScopeWith {
+			continue
+		}
+		env := w.origin(s.Env)
+		if _, _, has := w.step(env.set, r.Name); has || env.Kind == OriginImport {
+			return env, certain
+		}
+		certain = certain && env.complete()
+	}
+	return Origin{}, certain
+}
+
+// PackageNameAt returns the path below the package set of the name at pos. `pkgs` is
+// taken at its word unless the file shows that it is some other set.
+func (f *File) PackageNameAt(tree *syntax.Tree, pos syntax.Position) (Name, bool) {
+	name, ok := NameAt(tree, pos)
+	if !ok {
+		return Name{}, false
+	}
+	if len(name.Path) > 0 {
+		set, ok := f.packageSet(name.Base)
+		name.Path = append(slices.Clip(set), name.Path...)
+		return name, ok
+	}
+	r := f.lastReference(name.Range.Start)
+	if r == nil {
+		return Name{}, false
+	}
+	if r.Target != nil {
+		// The value of any other binding says more than the package it is.
+		o := f.Origin(name.Base)
+		name.Path = o.Rest
+		return name, r.Target.Kind == InheritEntry && o.Kind == OriginPackages && len(o.Rest) > 0
+	}
+	name.Path = []string{r.Name}
+	for s := r.Scope; s != nil; s = s.Parent {
+		if s.Kind == ScopeWith {
+			if set, ok := f.packageSet(s.Env); ok && len(set) == 0 {
+				return name, true
+			}
+		}
+	}
+	return Name{}, false
+}
+
+// packageSet returns the path of expr below the package set.
+func (f *File) packageSet(expr syntax.Node) ([]string, bool) {
+	o := f.Origin(expr)
+	if o.Kind == OriginPackages {
+		return o.Rest, true
+	}
+	expr = syntax.Unwrap(expr)
+	return nil, !isSet(o) && expr.Kind() == "variable_expression" && expr.Text() == "pkgs"
+}

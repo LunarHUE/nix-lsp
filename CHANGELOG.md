@@ -31,6 +31,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ### Changed (2026-12-22)
 
+- **Hover, Go to Definition, completion and argument help agree** on where a name comes
+  from, through `with`, `inherit`, other names for a set, quoted names and imported files.
+  Before, one could work where another did not.
 - **Symbol search answers while you type, also in nixpkgs.** nixls no longer parses every
   file for each letter. Names that match your text exactly come first, then names that
   start with it, then names that contain it. An idle server also gives back more memory.

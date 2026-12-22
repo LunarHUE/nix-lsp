@@ -263,7 +263,7 @@ func (e *evaluator) fetcher(function syntax.Node) (string, spec, bool) {
 			set = nixpkgsFetchers
 		case ref.Target != nil && ref.Target.Kind == scopes.Builtin:
 		case ref.Target != nil && ref.Target.Kind == scopes.InheritEntry:
-			from = e.inheritSource(ref.Target)
+			from = ref.Target.InheritSource()
 		default:
 			return "", spec{}, false
 		}
@@ -288,18 +288,6 @@ func (e *evaluator) fetcher(function syntax.Node) (string, spec, bool) {
 	}
 	found, ok := set[name]
 	return name, found, ok
-}
-
-// inheritSource returns x for a name from `inherit (x) name;`.
-func (e *evaluator) inheritSource(b *scopes.Binding) syntax.Node {
-	node := nodesAt(e.tree, e.tree.OffsetAt(b.NameRange.Start))[0]
-	for !node.IsZero() && node.Kind() != "inherit_from" && node.Kind() != "binding_set" {
-		node = node.Parent()
-	}
-	if node.Kind() != "inherit_from" {
-		return syntax.Node{}
-	}
-	return node.ChildByFieldName("expression")
 }
 
 // isPackageSet goes by the name, which is all a single file has.

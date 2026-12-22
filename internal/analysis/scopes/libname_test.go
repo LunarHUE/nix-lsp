@@ -18,6 +18,9 @@ func TestLibraryNameAt(t *testing.T) {
 		{"{ lib }: let inherit (lib) mkIf; in mk¦If true", "lib mkIf"},
 		{"{ lib }: let inherit (lib.strings) jo¦in; in 1", "lib strings.join"},
 		{"{ lib }: let inherit (lib) mkIf; in { inherit mk¦If; }", "lib mkIf"},
+		{"{ nixpkgs }: let inherit (nixpkgs) lib; in lib.mk¦If", "lib mkIf"},
+		{"{ nixpkgs }: let inherit (nixpkgs) lib; in { inherit (lib.strings) jo¦in; }", "lib strings.join"},
+		{"{ nixpkgs }: let inherit (nixpkgs) lib; inherit (lib) mkIf; in mk¦If true", "lib mkIf"},
 		{"{ lib }: { mk¦If = lib.mkIf; }", ""},
 		{"{ lib }: lib.${x}.jo¦in", ""},
 		{"{ lib }: lib.jo¦in or 1", "lib join"},
@@ -32,6 +35,10 @@ func TestLibraryNameAt(t *testing.T) {
 		{"let lib = { }; in lib.jo¦in", ""},
 		{"{ lib }: \"${lib.jo¦in}\"", "lib join"},
 		{"{ lib }: # jo¦in\n1", ""},
+		{"{ lib }: lib.\"jo¦in\"", "lib join"},
+		{"{ lib }: lib.\"¦join\"", "lib join"},
+		{"{ lib }: { inherit (lib) \"jo¦in\"; }", "lib join"},
+		{"{ lib }: lib.\"jo¦in${x}\"", ""},
 	}
 	for _, tc := range tests {
 		before, after, _ := strings.Cut(tc.src, "¦")

@@ -166,7 +166,7 @@ func runCorpus(t *testing.T, root string, skip func(string) bool) {
 					continue
 				}
 				file := scopes.Analyze(tree)
-				f := finder{tree, file}
+				f := finder{file}
 				tree.Walk(func(n syntax.Node) bool {
 					if !isSet(n) {
 						return true

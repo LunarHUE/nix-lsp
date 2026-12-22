@@ -24,6 +24,17 @@ func TestLibPath(t *testing.T) {
 		{"flake inputs", "{ inputs, ... }: inputs.nixpkgs.lib.mkIf", "mkIf"},
 		{"default is lib", "{ pkgs, lib ? pkgs.lib }: lib.mkIf", "mkIf"},
 
+		{"inherited from an input", "{ nixpkgs, ... }: let inherit (nixpkgs) lib; in lib.mkIf", "mkIf"},
+		{"inherited from the inputs", "inputs: let inherit (inputs.nixpkgs) lib; in lib.mkIf", "mkIf"},
+		{"inherited input", "inputs: let inherit (inputs) nixpkgs; in nixpkgs.lib.mkIf", "mkIf"},
+		{"chain", "inputs: let inherit (inputs.nixpkgs) lib; inherit (lib) types; in types.str", "types.str"},
+		{"long chain", "inputs: let inherit (inputs) nixpkgs; inherit (nixpkgs) lib; inherit (lib) types; inherit (types) str; in str", "types.str"},
+		{"with after inherit", "{ nixpkgs }: let inherit (nixpkgs) lib; in with lib; mkIf", "mkIf"},
+		{"inherited from another input", "{ other }: let inherit (other) lib; in lib.mkIf", "no"},
+		{"inherited from an own folder", "let nixpkgs = ./x; inherit (nixpkgs) lib; in lib.mkIf", "no"},
+		{"circle", "let inherit (a) b; inherit (b) a; in a.lib", "no"},
+		{"circle of lib", "let inherit (lib) lib; in lib.mkIf", "no"},
+
 		{"undefined", "lib.mkIf", "no"},
 		{"under an unknown with", "{ x }: with x; lib.mkIf", "no"},
 		{"own set", "let lib = { mkIf = 1; }; in lib.mkIf", "no"},

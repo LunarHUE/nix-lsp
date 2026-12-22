@@ -49,7 +49,7 @@ func (h *Handler) bareNameCompletion(d dialect.Dialect, path string, views []opt
 	held := false
 	for depth, set := range cctx.Withs {
 		inner := cctx
-		inner.Prefix = set.Path
+		inner.Prefix, inner.Names = set.Path, set.Names
 		// Nobody nests ten of them, and the order of the rest does not matter.
 		at := string(rune('0' + min(depth, 9)))
 		switch set.Kind {
@@ -57,6 +57,8 @@ func (h *Handler) bareNameCompletion(d dialect.Dialect, path string, views []opt
 			add(libCompletion(d, inner), "1"+at)
 		case scopes.OriginGlobal:
 			add(h.builtinCompletion(d, inner), "1"+at)
+		case scopes.OriginValue, scopes.OriginImport:
+			add(setNameCompletion(inner), "1"+at)
 		case scopes.OriginPackages:
 			held = held || len(cctx.Partial) < withPkgsMinPartial
 			add(h.withPkgsCompletion(path, inner), "2"+at)

@@ -15,7 +15,6 @@ import (
 const maxHops = 16
 
 type finder struct {
-	tree *syntax.Tree
 	file *scopes.File
 }
 
@@ -159,7 +158,7 @@ func (f finder) variable(n syntax.Node, hops int) (names []string, guess, ok boo
 		case scopes.Param, scopes.FormalParam:
 			return []string{name}, false, true
 		case scopes.InheritEntry:
-			if source := f.inheritSource(b); !source.IsZero() {
+			if source := b.InheritSource(); !source.IsZero() {
 				base, _, ok := f.names(source, hops-1)
 				return append(base, name), false, ok
 			}
@@ -182,18 +181,6 @@ func (f finder) variable(n syntax.Node, hops int) (names []string, guess, ok boo
 		return nil, false, false
 	}
 	return nil, false, false
-}
-
-// inheritSource returns x for a name from `inherit (x) name;`.
-func (f finder) inheritSource(b *scopes.Binding) syntax.Node {
-	n := nodeAt(f.tree, f.tree.OffsetAt(b.NameRange.Start))
-	for !n.IsZero() && n.Kind() != "inherit_from" && n.Kind() != "binding_set" {
-		n = n.Parent()
-	}
-	if n.Kind() != "inherit_from" {
-		return syntax.Node{}
-	}
-	return n.ChildByFieldName("expression")
 }
 
 // lastName is the name of a variable or of the last attribute selected.

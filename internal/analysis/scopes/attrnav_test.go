@@ -38,7 +38,8 @@ func textAt(src string, r syntax.Range) string {
 	return src[byteOffset(src, r.Start):byteOffset(src, r.End)]
 }
 
-func TestResolveAttrPath(t *testing.T) {
+// TestResolveTopAllArgs looks into a function that nobody has applied.
+func TestResolveTopAllArgs(t *testing.T) {
 	tests := []struct {
 		name string
 		src  string
@@ -64,19 +65,19 @@ func TestResolveAttrPath(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tree := parse(t, tc.src)
-			r, ok := ResolveAttrPath(tree, tc.path)
+			target, ok := Analyze(parse(t, tc.src)).ResolveTop(tc.path, AllArgs)
+			r := target.Range
 			if tc.want == "" {
 				if ok {
-					t.Fatalf("ResolveAttrPath ok = true (range %q), want not found", textAt(tc.src, r))
+					t.Fatalf("ResolveTop ok = true (range %q), want not found", textAt(tc.src, r))
 				}
 				return
 			}
 			if !ok {
-				t.Fatalf("ResolveAttrPath ok = false, want %q", tc.want)
+				t.Fatalf("ResolveTop ok = false, want %q", tc.want)
 			}
 			if got := textAt(tc.src, r); got != tc.want {
-				t.Fatalf("ResolveAttrPath range text = %q, want %q", got, tc.want)
+				t.Fatalf("ResolveTop range text = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -115,7 +116,7 @@ func TestBindingValue(t *testing.T) {
 	}
 }
 
-func TestResolveInValue(t *testing.T) {
+func TestResolveApplied(t *testing.T) {
 	src := `let cfg = { port = 80; }; in cfg.port`
 	tree := parse(t, src)
 	file := Analyze(tree)
@@ -123,16 +124,16 @@ func TestResolveInValue(t *testing.T) {
 	if b == nil {
 		t.Fatal("cfg binding not found")
 	}
-	r, ok := ResolveInValue(b.Value, []string{"port"})
+	target, ok := file.ResolveApplied(b.Value, []string{"port"}, AllArgs)
 	if !ok {
-		t.Fatal("ResolveInValue ok = false")
+		t.Fatal("ResolveApplied ok = false")
 	}
-	if got := textAt(src, r); got != "port" {
-		t.Fatalf("ResolveInValue text = %q, want %q", got, "port")
+	if got := textAt(src, target.Range); got != "port" {
+		t.Fatalf("ResolveApplied text = %q, want %q", got, "port")
 	}
 
 	// Missing attr under a valid attrset value yields not found.
-	if _, ok := ResolveInValue(b.Value, []string{"nope"}); ok {
-		t.Fatal("ResolveInValue for missing attr ok = true, want false")
+	if _, ok := file.ResolveApplied(b.Value, []string{"nope"}, AllArgs); ok {
+		t.Fatal("ResolveApplied for missing attr ok = true, want false")
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -24,7 +25,7 @@ const (
 // file: NixOS option paths, nixpkgs attributes, bare names, and what else
 // scopes.CompletionKind lists. It returns nil (LSP null) for an unclassifiable
 // position or a missing dataset.
-func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax.Position) *CompletionList {
+func (h *Handler) contextCompletion(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position) *CompletionList {
 	cctx, ok := scopes.CompletionContextAt(file, doc.tree, pos)
 	if !ok {
 		return nil
@@ -47,6 +48,14 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 			return nil
 		}
 		cctx.Prefix = path
+	}
+	if cctx.Import.Kind == scopes.OriginImport {
+		cctx.Names = h.importedNames(ctx, doc, cctx.Import)
+	}
+	for i := range cctx.Withs {
+		if set := &cctx.Withs[i]; set.Kind == scopes.OriginImport {
+			set.Names = h.importedNames(ctx, doc, set.Import)
+		}
 	}
 	switch cctx.Kind {
 	case scopes.OptionPath:

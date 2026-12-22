@@ -32,7 +32,7 @@ func At(tree *syntax.Tree, file *scopes.File, pos syntax.Position) (Call, bool) 
 	if !ok {
 		return Call{}, false
 	}
-	builder, root, above, ok := finder{tree, file}.call(set)
+	builder, root, above, ok := finder{file}.call(set)
 	if !ok {
 		return Call{}, false
 	}

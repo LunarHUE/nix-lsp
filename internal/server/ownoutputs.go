@@ -90,8 +90,7 @@ func namesFlake(content []byte) bool {
 }
 
 // ownOutputDefinitions returns where the flake defines the output at pos. Any other
-// name can be one that a module of the workspace declares as an option, or one
-// inherited from an import.
+// name can be one that a module of the workspace declares as an option.
 func ownOutputDefinitions(ctx context.Context, doc *document, pos syntax.Position) ([]Location, error) {
 	flake, path, ok, err := ownOutputAt(ctx, doc, pos)
 	if err != nil {
@@ -100,11 +99,6 @@ func ownOutputDefinitions(ctx context.Context, doc *document, pos syntax.Positio
 	if !ok {
 		if !doc.isNix() {
 			return nil, nil
-		}
-		if at, err := inheritedDefinition(ctx, doc, pos); err != nil {
-			return nil, err
-		} else if at != nil {
-			return []Location{*at}, nil
 		}
 		return optionDefinitions(ctx, doc, pos)
 	}

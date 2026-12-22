@@ -112,7 +112,7 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 	if builder {
 		return nil, nil
 	}
-	if list := h.contextCompletion(doc, file, pos); list != nil {
+	if list := h.contextCompletion(ctx, doc, file, pos); list != nil {
 		return itemsFor(doc, list), nil
 	}
 	if list, err := ownOutputCompletion(ctx, doc, pos); err != nil || list != nil {

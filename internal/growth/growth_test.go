@@ -120,6 +120,9 @@ var shapes = map[string]func(n int) string{
 	"with-lib": func(n int) string {
 		return "{ lib, pkgs, ... }: with lib; with pkgs; {\n" + lines(n, "  a# = mkI;\n") + "}\n"
 	},
+	"own-with": func(n int) string {
+		return "let own = {\n" + lines(n/2, "  a# = { b = #; };\n") + "}; same = own; in with same; {\n" + lines(n/2, "  c# = a#;\n") + "}\n"
+	},
 	"open-with": func(n int) string {
 		return "{ lib, pkgs, ... }: with lib; with pkgs; {\n" + lines(n/2, "  a# = mkIf;\n") + "  b = (mkI\n" + lines(n/2, "  c# = mkIf;\n") + "}\n"
 	},
@@ -288,7 +291,7 @@ var stages = map[string]func(in *input){
 		outputs.Of(in.tree, in.scopes).Find([]string{"packages", "x86_64-linux", "a1"})
 	},
 	"option path":        func(in *input) { scopes.OptionPathAt(in.tree, in.middle) },
-	"package path":       func(in *input) { scopes.WithPkgsAttrAt(in.scopes, in.tree, in.middle) },
+	"package path":       func(in *input) { in.scopes.PackageNameAt(in.tree, in.middle) },
 	"completion context": func(in *input) { scopes.CompletionContextAt(in.scopes, in.tree, in.middle) },
 	"completion module": func(in *input) {
 		for tree := range scopes.CompletionTrees(in.tree, in.middle) {
@@ -309,6 +312,8 @@ var stages = map[string]func(in *input){
 	"request/argument completion": requestAt(lsp.MethodTextDocumentCompletion, " { "),
 	"request/argument hover":      requestAt(lsp.MethodTextDocumentHover, " { "),
 	"request/lib completion":      requestAt(lsp.MethodTextDocumentCompletion, "lib."),
+	"request/value definition":    requestAt(lsp.MethodTextDocumentDefinition, " = "),
+	"request/value hover":         requestAt(lsp.MethodTextDocumentHover, " = "),
 	"request/lib hover":           requestAt(lsp.MethodTextDocumentHover, "lib."),
 	"request/bare completion":     requestAt(lsp.MethodTextDocumentCompletion, "mkI"),
 	"request/value completion":    requestAt(lsp.MethodTextDocumentCompletion, " = "),
@@ -406,6 +411,9 @@ func TestCallStages(t *testing.T) {
 		{"open-lib", lsp.MethodTextDocumentCompletion, "lib."},
 		{"with-lib", lsp.MethodTextDocumentCompletion, "mkI"},
 		{"open-with", lsp.MethodTextDocumentCompletion, "mkI"},
+		{"own-with", lsp.MethodTextDocumentDefinition, " = "},
+		{"own-with", lsp.MethodTextDocumentHover, " = "},
+		{"own-with", lsp.MethodTextDocumentCompletion, " = a"},
 	} {
 		if answer, err := newInput(t, shapes[tc.shape](20)).ask(tc.method, tc.mark); answer == nil || err != nil {
 			t.Errorf("%s: %s after %q: got %v, %v", tc.shape, tc.method, tc.mark, answer, err)
