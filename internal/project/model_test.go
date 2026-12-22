@@ -65,7 +65,15 @@ func (c *modelClient) compute(path string) {
 	for _, target := range found {
 		fmt.Fprintf(&out, "%s->%s:%s ", target.Literal, target.Path, describe(target.Target))
 	}
-	c.view[path] = out.String()
+	// The file may be closed and gone since the change that listed it.
+	c.keeper.mu.Lock()
+	wanted := c.keeper.open[path] || c.keeper.state == nil || c.keeper.state.hasFile(path)
+	c.keeper.mu.Unlock()
+	if wanted {
+		c.view[path] = out.String()
+	} else {
+		delete(c.view, path)
+	}
 }
 
 func (c *modelClient) snapshot() map[string]string {
