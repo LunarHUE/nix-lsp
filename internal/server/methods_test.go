@@ -39,6 +39,8 @@ func capabilityMappings(caps lsp.ServerCapabilities) []capabilityMapping {
 		{"codeActionProvider", caps.CodeActionProvider, []string{lsp.MethodTextDocumentCodeAction}},
 		{"documentFormattingProvider", caps.DocumentFormattingProvider, []string{lsp.MethodTextDocumentFormatting}},
 		{"documentLinkProvider", caps.DocumentLinkProvider != nil, []string{lsp.MethodTextDocumentDocumentLink}},
+		{"codeLensProvider", caps.CodeLensProvider != nil, []string{lsp.MethodTextDocumentCodeLens}},
+		{"inlayHintProvider", caps.InlayHintProvider, []string{lsp.MethodTextDocumentInlayHint}},
 		{"executeCommandProvider", caps.ExecuteCommandProvider != nil, []string{lsp.MethodWorkspaceExecuteCommand}},
 		{"completionProvider", caps.CompletionProvider != nil, []string{
 			lsp.MethodTextDocumentCompletion,
@@ -58,6 +60,7 @@ func capabilityMappings(caps lsp.ServerCapabilities) []capabilityMapping {
 // static ServerCapabilities flag for. A dispatch case for one of these will not
 // appear in capabilityMappings, so it must be listed here for test (b) to pass.
 var intentionallyUnadvertised = []string{
+	lsp.MethodWindowWorkDoneProgressCancel,    // client notification, for the progress of a Nix command
 	lsp.MethodInitialize,                      // lifecycle handshake, not a feature provider
 	lsp.MethodTextDocumentDidSave,             // tolerated no-op; textDocumentSync=Full advertises no save
 	lsp.MethodWorkspaceDidChangeConfiguration, // client notification; no static capability field

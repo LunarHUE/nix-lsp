@@ -32,6 +32,11 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   the calls through `import` and `callPackage`. When some use cannot be found for
   certain, nixls says why and changes nothing.
 - **Expand selection** follows the syntax.
+- **Flake inputs** show their locked revision and its age in `flake.nix`, with buttons
+  to update one input or all of them. When an input locks its own copy of another one,
+  a quick fix adds the `follows` line.
+- **Update hash** downloads what a fetcher such as `fetchFromGitHub` does and writes
+  the hash. Nix runs only after a click.
 
 ### Changed (2026-12-22)
 

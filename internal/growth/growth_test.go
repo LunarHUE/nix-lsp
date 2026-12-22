@@ -3,6 +3,7 @@
 package growth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fetchers"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fixes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
@@ -47,6 +49,26 @@ func lines(n int, format string) string {
 	return b.String()
 }
 
+const hash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+// chain binds a1 to an, each made from the one before.
+func chain(n int) string {
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&b, "  a%d = \"${a%d}\";\n", i, i-1)
+	}
+	return b.String()
+}
+
+// flakeLock locks the inputs of the "flake" shape. Each of them has its own copy
+// of nixpkgs.
+func flakeLock(n int) string {
+	return `{"version":7,"root":"root","nodes":{"root":{"inputs":{` + lines(n, `"i#":"i#",`) + `"nixpkgs":"nixpkgs"}},` +
+		lines(n, `"i#":{"inputs":{"nixpkgs":"n#"},"locked":{"type":"github","owner":"o","repo":"r#","rev":"abcdef0","lastModified":1}},`+
+			`"n#":{"locked":{"type":"github","owner":"NixOS","repo":"nixpkgs","rev":"#"}},`) +
+		`"nixpkgs":{"locked":{"type":"github","owner":"NixOS","repo":"nixpkgs","rev":"a"}}}}`
+}
+
 // shapes generates sources whose length is proportional to n.
 var shapes = map[string]func(n int) string{
 	"flat":         func(n int) string { return "{\n" + lines(n, "  a# = #;\n") + "}\n" },
@@ -76,6 +98,15 @@ var shapes = map[string]func(n int) string{
 	},
 	"used":  func(n int) string { return "let x = 1; in [\n" + lines(n, "  x { inherit x; }\n") + "]\n" },
 	"calls": func(n int) string { return "{\n" + lines(n, "  a# = import ./x.nix { q = #; };\n") + "}\n" },
+	"fetchers": func(n int) string {
+		return "{ fetchurl }: rec {\n  v = \"1\";\n" + lines(n, "  s# = fetchurl { url = \"https://e.org/${v}\"; hash = \""+hash+"\"; };\n") + "}\n"
+	},
+	"fetch-chain": func(n int) string {
+		return "{ fetchurl }: let\n  a0 = \"1\";\n" + chain(n) + "in fetchurl { url = \"https://e.org/${a" + fmt.Sprint(n) + "}\"; hash = \"" + hash + "\"; }\n"
+	},
+	"flake": func(n int) string {
+		return "{\n  inputs.nixpkgs.url = \"github:NixOS/nixpkgs\";\n" + lines(n, "  inputs.i#.url = \"github:o/r#\";\n") + "  outputs = _: { };\n}\n"
+	},
 	"no-semicolon": func(n int) string {
 		return "{ config, ... }: {\n" + lines(n/10, "  services.openssh.a# = 1\n"+strings.Repeat("  b# = 1;\n", 9)) + "}\n"
 	},
@@ -158,9 +189,14 @@ var stages = map[string]func(in *input){
 	"import edges":        func(in *input) { imports.Analyze(in.path, in.tree, nil) },
 	"all paths":           func(in *input) { imports.AnalyzeAllPaths(in.path, in.tree, nil) },
 	"flake inputs":        func(in *input) { flake.AnalyzeInputs(in.tree) },
-	"option diagnostics":  func(in *input) { datadiag.OptionDiagnostics(in.tree, in.options) },
-	"option types":        func(in *input) { datadiag.OptionTypeDiagnostics(in.tree, in.options) },
-	"repair":              func(in *input) { syntax.Repair(context.Background(), in.tree) },
+	"fetcher":             func(in *input) { fetchers.At(in.tree, in.scopes, in.middle) },
+	"last fetcher": func(in *input) {
+		fetchers.At(in.tree, in.scopes, in.tree.PositionAt(bytes.LastIndexByte(in.source, '=')))
+	},
+	"build hash":         func(in *input) { fetchers.BuildHashAt(in.tree, in.middle) },
+	"option diagnostics": func(in *input) { datadiag.OptionDiagnostics(in.tree, in.options) },
+	"option types":       func(in *input) { datadiag.OptionTypeDiagnostics(in.tree, in.options) },
+	"repair":             func(in *input) { syntax.Repair(context.Background(), in.tree) },
 	"enrichment": func(in *input) {
 		datadiag.EnrichSyntaxDiagnostics(in.tree, scopes.SyntaxErrors(in.repair), in.options, in.syntax)
 	},
@@ -277,9 +313,59 @@ func TestGrowth(t *testing.T) {
 		return steps.Load() - before
 	}
 	check("workspace: index", run(size/2), run(size))
+	for name, method := range map[string]string{
+		"lenses":       lsp.MethodTextDocumentCodeLens,
+		"hints":        lsp.MethodTextDocumentInlayHint,
+		"code actions": lsp.MethodTextDocumentCodeAction,
+	} {
+		run := func(n int) int64 {
+			handler, params := openFlake(t, n)
+			defer handler.Close()
+			ask := func() int {
+				answer, err := handler.Handle(context.Background(), method, params)
+				if err != nil {
+					t.Fatal(err)
+				}
+				text, _ := json.Marshal(answer)
+				return len(text)
+			}
+			if ask() < 10 {
+				t.Errorf("flake: %s had no answer", name)
+			}
+			before := steps.Load()
+			ask()
+			return steps.Load() - before
+		}
+		check("root flake: "+name, run(size), run(2*size))
+	}
 	for name := range known {
 		t.Errorf("%s is listed in known but was not run", name)
 	}
+}
+
+// openFlake opens a workspace whose root flake has n locked inputs. The returned
+// params ask about the whole file, or for actions about its middle.
+func openFlake(t testing.TB, n int) (*server.Handler, json.RawMessage) {
+	t.Helper()
+	dir := t.TempDir()
+	source := shapes["flake"](n)
+	for name, content := range map[string]string{"flake.nix": source, "flake.lock": flakeLock(n)} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uri, err := project.PathToURI(filepath.Join(dir, "flake.nix"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	params, err := json.Marshal(map[string]any{
+		"textDocument": map[string]any{"uri": uri},
+		"range":        map[string]any{"start": map[string]any{"line": n / 2, "character": 12}, "end": map[string]any{"line": n/2 + 1, "character": 0}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return openWorkspace(t, dir), params
 }
 
 func sortedKeys[V any](m map[string]V) []string {

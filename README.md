@@ -205,6 +205,10 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - Rename for variables and arguments, with the callers in other files. It refuses,
   with the reason, when it cannot find every use. Attributes cannot be renamed.
 - Expand and shrink selection along the syntax.
+- The locked revision and age of each input in `flake.nix`, with buttons that run
+  `nix flake update`, and a quick fix that makes an input follow yours.
+- "Update hash" on `fetchurl`, `fetchzip`, `fetchgit`, `fetchFromGitHub` and similar
+  calls. It runs `nix-prefetch-url` or `nix flake prefetch` after you click it.
 - Clickable paths, where a directory opens its `default.nix`, and URLs in strings.
 - Editor niceties from the bundled extension: full TextMate syntax highlighting
   with embedded-bash regions in shebang strings, `script`/`shellHook` attrs,

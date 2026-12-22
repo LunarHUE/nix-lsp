@@ -516,6 +516,8 @@ type ServerCapabilities struct {
 	FoldingRangeProvider      bool                   `json:"foldingRangeProvider,omitempty"`
 	WorkspaceSymbolProvider   bool                   `json:"workspaceSymbolProvider,omitempty"`
 	CodeActionProvider        bool                   `json:"codeActionProvider,omitempty"`
+	CodeLensProvider          *CodeLensOptions       `json:"codeLensProvider,omitempty"`
+	InlayHintProvider         bool                   `json:"inlayHintProvider,omitempty"`
 	ExecuteCommandProvider    *ExecuteCommandOptions `json:"executeCommandProvider,omitempty"`
 	CompletionProvider        *CompletionOptions     `json:"completionProvider,omitempty"`
 
@@ -534,6 +536,9 @@ type RenameOptions struct {
 // DocumentLinkOptions advertises textDocument/documentLink. The links come with
 // their targets, so there is nothing to resolve.
 type DocumentLinkOptions struct{}
+
+// CodeLensOptions advertises textDocument/codeLens. Every lens comes complete.
+type CodeLensOptions struct{}
 
 // ExecuteCommandOptions advertises the workspace/executeCommand commands the
 // server understands.

@@ -38,6 +38,8 @@ const (
 	MethodTextDocumentPrepareRename     = "textDocument/prepareRename"
 	MethodTextDocumentRename            = "textDocument/rename"
 	MethodTextDocumentSelectionRange    = "textDocument/selectionRange"
+	MethodTextDocumentCodeLens          = "textDocument/codeLens"
+	MethodTextDocumentInlayHint         = "textDocument/inlayHint"
 
 	// Workspace.
 	MethodWorkspaceSymbol                 = "workspace/symbol"
@@ -45,6 +47,12 @@ const (
 	MethodWorkspaceDidChangeWatchedFiles  = "workspace/didChangeWatchedFiles"
 	MethodWorkspaceDidChangeConfiguration = "workspace/didChangeConfiguration"
 
-	// Window (server -> client request).
+	// Workspace (server -> client requests).
+	MethodWorkspaceApplyEdit        = "workspace/applyEdit"
+	MethodWorkspaceCodeLensRefresh  = "workspace/codeLens/refresh"
+	MethodWorkspaceInlayHintRefresh = "workspace/inlayHint/refresh"
+
+	// Window. The server creates a progress and the client may cancel it.
 	MethodWindowWorkDoneProgressCreate = "window/workDoneProgress/create"
+	MethodWindowWorkDoneProgressCancel = "window/workDoneProgress/cancel"
 )

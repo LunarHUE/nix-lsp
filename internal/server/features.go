@@ -87,7 +87,9 @@ type TextEdit struct {
 
 // WorkspaceEdit groups text edits per document URI.
 type WorkspaceEdit struct {
-	Changes map[string][]TextEdit `json:"changes"`
+	Changes map[string][]TextEdit `json:"changes,omitempty"`
+	// DocumentChanges replaces Changes when the edit is for one version only.
+	DocumentChanges []documentEdit `json:"documentChanges,omitempty"`
 }
 
 // CodeAction is a single LSP quick fix. It carries either a client-executed
@@ -310,6 +312,8 @@ func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, 
 	// index nor a flagged range adds nothing here.
 	actions = append(actions, h.datasetCodeActions(ctx, fileID, decoded.TextDocument.URI, requested)...)
 	actions = append(actions, h.fixActions(ctx, decoded.TextDocument.URI, requested)...)
+	actions = append(actions, h.dedupeActions(ctx, decoded.TextDocument.URI, requested)...)
+	actions = append(actions, h.updateHashActions(ctx, decoded.TextDocument.URI, requested)...)
 	if len(actions) == 0 {
 		return nil, nil
 	}

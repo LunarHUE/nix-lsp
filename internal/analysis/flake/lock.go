@@ -55,6 +55,8 @@ type SourceRef struct {
 	Owner        string `json:"owner"`
 	Repo         string `json:"repo"`
 	URL          string `json:"url"`
+	Host         string `json:"host"`
+	Dir          string `json:"dir"`
 	Ref          string `json:"ref"`
 	Rev          string `json:"rev"`
 	NarHash      string `json:"narHash"`

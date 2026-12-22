@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/memo"
+	"github.com/wesleybaldwin/nix-lsp/internal/nixcmd"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
@@ -82,6 +84,9 @@ type Handler struct {
 
 	// dialect is the Nix version and features that files are checked for.
 	dialect dialectState
+
+	// nix runs the Nix commands the user clicks (see nixrun.go).
+	nix nixState
 }
 
 // NewHandler creates a handler with empty in-memory state.
@@ -100,6 +105,7 @@ func NewHandler() *Handler {
 		diagnostics:    make(map[string][]syntax.Diagnostic),
 		diagGeneration: make(map[string]uint64),
 		diagPublished:  make(chan struct{}),
+		nix:            nixState{runner: nixcmd.Exec{}, now: time.Now},
 	}
 	handler.bgCtx, handler.bgCancel = context.WithCancel(context.Background())
 	// Give the publisher a way to ask for a URI's CURRENT document version at
@@ -180,6 +186,9 @@ var handledMethods = []string{
 	lsp.MethodTextDocumentPrepareRename,
 	lsp.MethodTextDocumentRename,
 	lsp.MethodTextDocumentSelectionRange,
+	lsp.MethodTextDocumentCodeLens,
+	lsp.MethodTextDocumentInlayHint,
+	lsp.MethodWindowWorkDoneProgressCancel,
 	lsp.MethodWorkspaceSymbol,
 	lsp.MethodWorkspaceExecuteCommand,
 	lsp.MethodWorkspaceDidChangeWatchedFiles,
@@ -202,6 +211,7 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		h.mu.Unlock()
 		h.configureDatasets(params)
 		h.startDialect(params)
+		h.configureNix(params)
 		h.startWorkspaceDiscovery(params)
 		return lsp.InitializeResult{
 			Capabilities: lsp.ServerCapabilities{
@@ -214,13 +224,15 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 				FoldingRangeProvider:      true,
 				WorkspaceSymbolProvider:   true,
 				CodeActionProvider:        true,
-				ExecuteCommandProvider:    &lsp.ExecuteCommandOptions{Commands: []string{commandGitAdd}},
 				CompletionProvider:        &lsp.CompletionOptions{TriggerCharacters: []string{"\"", ".", "/"}, ResolveProvider: true},
 
 				DocumentFormattingProvider: true,
 				DocumentLinkProvider:       &lsp.DocumentLinkOptions{},
 				RenameProvider:             &lsp.RenameOptions{PrepareProvider: true},
 				SelectionRangeProvider:     true,
+				CodeLensProvider:           &lsp.CodeLensOptions{},
+				InlayHintProvider:          true,
+				ExecuteCommandProvider:     &lsp.ExecuteCommandOptions{Commands: append([]string{commandGitAdd}, nixCommands...)},
 			},
 			ServerInfo: &lsp.ServerInfo{
 				Name: "nix-lsp",
@@ -260,6 +272,12 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		return h.rename(ctx, params)
 	case lsp.MethodTextDocumentSelectionRange:
 		return h.selectionRange(ctx, params)
+	case lsp.MethodTextDocumentCodeLens:
+		return h.codeLens(ctx, params)
+	case lsp.MethodTextDocumentInlayHint:
+		return h.inlayHint(ctx, params)
+	case lsp.MethodWindowWorkDoneProgressCancel:
+		return nil, h.cancelProgress(params)
 	case lsp.MethodWorkspaceSymbol:
 		return h.workspaceSymbol(ctx, params)
 	case lsp.MethodWorkspaceExecuteCommand:
@@ -704,6 +722,7 @@ func (h *Handler) refreshFlakeLock(snapshot *vfs.Snapshot) {
 	}
 	facts.SetFlakeLock(h.memo, content)
 	h.selectChannels()
+	h.lockRefreshed(content)
 }
 
 // refreshGitState stats the workspace root's git index and stores the resulting
@@ -757,10 +776,13 @@ func openFiles(snapshot *vfs.Snapshot) []watchedFileChange {
 // safety checks all yield -32602. The only supported command stages an
 // untracked flake import target with git add, then triggers a background
 // workspace refresh so the untracked-import warnings clear on their own.
-func (h *Handler) executeCommand(_ context.Context, params json.RawMessage) (any, error) {
+func (h *Handler) executeCommand(ctx context.Context, params json.RawMessage) (any, error) {
 	var decoded executeCommandParams
 	if err := json.Unmarshal(params, &decoded); err != nil {
 		return nil, &lsp.ResponseError{Code: errInvalidParams, Message: fmt.Sprintf("decode executeCommand params: %v", err)}
+	}
+	if slices.Contains(nixCommands, decoded.Command) {
+		return h.executeNixCommand(ctx, decoded)
 	}
 	if decoded.Command != commandGitAdd {
 		return nil, &lsp.ResponseError{Code: errInvalidParams, Message: fmt.Sprintf("unknown command %q", decoded.Command)}
