@@ -164,9 +164,9 @@ function install({ config, folder, ui = {} }) {
       createDiagnosticCollection: () => collection,
       createLanguageStatusItem: statusItem,
       match,
-      registerDocumentFormattingEditProvider: (selector) => {
+      registerDocumentFormattingEditProvider: (selector, provider) => {
         const formatters = (ui.formatters ??= new Set());
-        const formatter = { selector };
+        const formatter = { selector, provider };
         formatters.add(formatter);
         return { dispose: () => formatters.delete(formatter) };
       },

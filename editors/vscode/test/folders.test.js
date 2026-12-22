@@ -296,6 +296,20 @@ test("a restart is for the folder of the active editor, and names it", async () 
   assert.strictEqual(alive().length, 2);
 });
 
+test("a request that a restart overtakes shows no error", async () => {
+  activate(["api", "web"], "overtaken");
+  editor.open(file("api/a.nix"));
+  await running("api");
+  await until(() => ui.formatters?.size > 0, "the server formats");
+  const [{ provider }] = ui.formatters;
+  const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) };
+  const edits = provider.provideDocumentFormattingEdits(ui.documents[0], { tabSize: 2, insertSpaces: true }, token);
+  await until(() => got("textDocument/formatting").length === 1, "the server has the request");
+  editor.focus(ui.documents[0]);
+  await Promise.all([commands["nixls.restart"](), edits.then((found) => assert.ok(!found?.length))]);
+  assert.deepStrictEqual(errors, []);
+});
+
 test("a restart of a folder without a server starts one", async () => {
   activate(["api", "web"]);
   ui.pick = "web";

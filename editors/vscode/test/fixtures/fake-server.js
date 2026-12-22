@@ -4,6 +4,8 @@
 //   indexing        as ok, and reports the progress of indexing for a moment
 //   crash           exits when the client is ready
 //   refuse          answers initialize with an error
+//   overtaken       as ok, but answers a formatting request only after shutdown, as the
+//                   real server does with a request that shutdown overtook
 //   hang-initialize never answers initialize
 //   hang-shutdown   never answers shutdown
 // It ignores SIGTERM and closed input, so only a forced kill stops a hung one.
@@ -27,6 +29,7 @@ if (!answers) {
 const results = JSON.parse(process.env.NIXLS_FAKE_ANSWERS ?? "{}");
 let selected = results["nix-lsp.evalHosts"]?.selected ?? null;
 let enabled = false;
+const overtaken = [];
 
 function announce() {
   const error = results["nix-lsp.evalTrace"]?.trace ?? null;
@@ -86,7 +89,12 @@ process.stdin.on("data", (chunk) => {
       for (const reason of ["", "", "Update failed: no Nix"]) {
         send({ method: "nixls/nixMissing", params: { message: reason } });
       }
+    } else if (message.method === "textDocument/formatting" && mode === "overtaken") {
+      overtaken.push(message.id);
     } else if (message.method === "shutdown" && mode !== "hang-shutdown") {
+      for (const id of overtaken) {
+        send({ id, error: { code: -32600, message: "server is shutting down" } });
+      }
       reply(message.id, null);
     } else if (message.method === "workspace/executeCommand") {
       const { command, arguments: args } = message.params;

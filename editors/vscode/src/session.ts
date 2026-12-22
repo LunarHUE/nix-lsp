@@ -10,6 +10,7 @@ import {
   ExecuteCommandRequest,
   LanguageClient,
   LanguageClientOptions,
+  MessageSignature,
   ResponseError,
   ServerCapabilities,
   State,
@@ -75,6 +76,22 @@ class Client extends LanguageClient {
         feature.initialize(this.capabilities, selector);
       }
     }
+  }
+
+  // A server that is told to stop refuses the requests that arrive after that. The
+  // library would show each as an error, though it says nothing if the connection is
+  // gone a moment later.
+  handleFailedRequest<T>(
+    type: MessageSignature,
+    token: vscode.CancellationToken | undefined,
+    error: unknown,
+    defaultValue: T,
+    showNotification?: boolean
+  ): T {
+    if (this.state === State.Stopped) {
+      return defaultValue;
+    }
+    return super.handleFailedRequest(type, token, error, defaultValue, showNotification);
   }
 
   // The library's own messages about a server that does not start stay in the
