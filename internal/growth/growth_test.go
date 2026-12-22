@@ -21,6 +21,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/links"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rename"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
@@ -186,10 +187,13 @@ var stages = map[string]func(in *input){
 	"syntax diagnostics":  func(in *input) { in.tree.Diagnostics() },
 	"scopes":              func(in *input) { scopes.Analyze(in.tree) },
 	"binding diagnostics": func(in *input) { static.BindingDiagnostics(in.scopes, in.tree) },
-	"import edges":        func(in *input) { imports.Analyze(in.path, in.tree, nil) },
-	"all paths":           func(in *input) { imports.AnalyzeAllPaths(in.path, in.tree, nil) },
-	"flake inputs":        func(in *input) { flake.AnalyzeInputs(in.tree) },
-	"fetcher":             func(in *input) { fetchers.At(in.tree, in.scopes, in.middle) },
+	"mistakes": func(in *input) {
+		mistakes.Check(in.tree, in.scopes, mistakes.Options{Module: true, Data: in.options})
+	},
+	"import edges": func(in *input) { imports.Analyze(in.path, in.tree, nil) },
+	"all paths":    func(in *input) { imports.AnalyzeAllPaths(in.path, in.tree, nil) },
+	"flake inputs": func(in *input) { flake.AnalyzeInputs(in.tree) },
+	"fetcher":      func(in *input) { fetchers.At(in.tree, in.scopes, in.middle) },
 	"last fetcher": func(in *input) {
 		fetchers.At(in.tree, in.scopes, in.tree.PositionAt(bytes.LastIndexByte(in.source, '=')))
 	},

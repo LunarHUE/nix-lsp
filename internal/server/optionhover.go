@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
@@ -15,14 +16,10 @@ import (
 // tree, looks it up in the loaded options index (falling back to the nearest
 // documented prefix, so hovering a wildcard instance segment like
 // systemd.services.demo-web shows the attrsOf doc), and renders the doc as
-// markdown headed by the concrete matched path. It returns nil when the index is
-// not loaded, the position is not on a static option path, or no prefix of the
-// path is a known option, so the hover degrades to null.
+// markdown headed by the concrete matched path. The two stateVersion options get
+// a note about what they mean, with or without the index. It returns nil when the
+// position is not on a static option path or no prefix of the path is known.
 func (h *Handler) optionHover(ctx context.Context, uri string, pos syntax.Position) *Hover {
-	data := h.options.Snapshot()
-	if data == nil {
-		return nil
-	}
 	fileID, ok := h.optionFileInputForURI(uri)
 	if !ok {
 		return nil
@@ -35,16 +32,27 @@ func (h *Handler) optionHover(ctx context.Context, uri string, pos syntax.Positi
 	if !ok {
 		return nil
 	}
+	note, noted := mistakes.StateVersionHover(path)
+	hover := &Hover{Contents: MarkupContent{Kind: "markdown", Value: note}, Range: toProtocolRange(r)}
+	data := h.options.Snapshot()
+	if data == nil && noted {
+		return hover
+	} else if data == nil {
+		return nil
+	}
 	doc, matched, ok := data.Index.LookupNearest(path)
-	if !ok {
+	if noted && (!ok || len(matched) < len(path)) {
+		return hover
+	} else if !ok {
 		return nil
 	}
 	// The hover range stays the hovered segment even when a shorter prefix
 	// matched; the header names the matched path so it never overclaims.
-	return &Hover{
-		Contents: MarkupContent{Kind: "markdown", Value: doc.MarkdownForChannel(matched, data.ID.Channel)},
-		Range:    toProtocolRange(r),
+	hover.Contents.Value = doc.MarkdownForChannel(matched, data.ID.Channel)
+	if noted {
+		hover.Contents.Value = note + "\n\n---\n\n" + hover.Contents.Value
 	}
+	return hover
 }
 
 // optionFileInputForURI resolves uri to a readable .nix file, registers its file

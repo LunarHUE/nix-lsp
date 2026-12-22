@@ -122,6 +122,7 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		}
 		loaded := func() *dataset.Snapshot[*packages.Index] { return snap.Packages }
 		diagnostics = appendDataset(diagnostics, datadiag.PackageDiagnostics(tree, loaded))
+		diagnostics = appendMistakes(diagnostics, findMistakes(tree, bindings, snap.Options))
 	}
 	result.Diagnostics = diagnostics
 	return result, ctx.Err()

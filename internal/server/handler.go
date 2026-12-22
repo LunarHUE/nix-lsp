@@ -954,6 +954,7 @@ func (h *Handler) computeFileDiagnostics(ctx context.Context, snapshot *vfs.Snap
 	// option-schema guidance appended to syntax-error messages, so that
 	// enrichment also happens here, on a copy, never on the memoized slice.
 	diagnostics = appendDataset(diagnostics, h.datasetDiagnostics(ctx, engine, fileID))
+	diagnostics = appendMistakes(diagnostics, h.mistakes(ctx, engine, fileID))
 	diagnostics = h.enrichSyntaxDiagnostics(ctx, engine, fileID, diagnostics)
 
 	// Guard the in-memory cache by generation: a slower, older-generation

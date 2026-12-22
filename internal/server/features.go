@@ -312,6 +312,7 @@ func (h *Handler) codeAction(ctx context.Context, params json.RawMessage) (any, 
 	// index nor a flagged range adds nothing here.
 	actions = append(actions, h.datasetCodeActions(ctx, fileID, decoded.TextDocument.URI, requested)...)
 	actions = append(actions, h.fixActions(ctx, decoded.TextDocument.URI, requested)...)
+	actions = append(actions, h.mistakeActions(ctx, fileID, decoded.TextDocument.URI, requested)...)
 	actions = append(actions, h.dedupeActions(ctx, decoded.TextDocument.URI, requested)...)
 	actions = append(actions, h.updateHashActions(ctx, decoded.TextDocument.URI, requested)...)
 	if len(actions) == 0 {

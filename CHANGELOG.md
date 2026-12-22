@@ -37,6 +37,10 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   a quick fix adds the `follows` line.
 - **Update hash** downloads what a fetcher such as `fetchFromGitHub` does and writes
   the hash. Nix runs only after a click.
+- **Five new checks**, four of them with a quick fix: `imports` that depends on
+  `config`, settings next to a top-level `config`, a call in a package list without
+  parentheses, an overlay that uses the package it defines, and systemd keys in a
+  section systemd ignores. Hovering `stateVersion` says why to leave it alone.
 
 ### Changed (2026-12-22)
 
