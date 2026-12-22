@@ -13,6 +13,7 @@ import (
 
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/server"
+	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 // maxPerSearched is how many steps a symbol search may take for a file that it
@@ -116,12 +117,16 @@ func references(t *testing.T, files int) (attr, file, option int64) {
 	write("user.nix", "{ a = (import ./target.nix).common; wanted.it = 2; }\n")
 	handler := openWorkspace(t, dir)
 	defer handler.Close()
+	uri, err := vfs.PathToURI(filepath.Join(dir, "target.nix"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	search := func(line, character, want int) int64 {
 		least := int64(math.MaxInt64)
 		for range 3 {
 			before := steps.Load()
 			answer, err := handler.Handle(context.Background(), lsp.MethodTextDocumentReferences, json.RawMessage(fmt.Sprintf(
-				`{"textDocument":{"uri":"file://%s/target.nix"},"position":{"line":%d,"character":%d},"context":{"includeDeclaration":false}}`, dir, line, character)))
+				`{"textDocument":{"uri":%q},"position":{"line":%d,"character":%d},"context":{"includeDeclaration":false}}`, uri, line, character)))
 			if err != nil {
 				t.Fatal(err)
 			}
