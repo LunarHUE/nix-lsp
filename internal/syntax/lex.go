@@ -37,103 +37,120 @@ var operators = [...]string{"...", "==", "!=", "<=", ">=", "&&", "||", "->", "//
 // overlap, and only whitespace lies between them.
 func Lex(src []byte) []Token {
 	var tokens []Token
+	for lexer := NewLexer(src); ; {
+		tok, ok := lexer.Next()
+		if !ok {
+			return tokens
+		}
+		tokens = append(tokens, tok)
+	}
+}
+
+// Lexer gives the tokens of Lex one at a time, for sources whose token list would
+// take many times their size.
+type Lexer struct {
+	src []byte
+	i   int
 	// open holds the enclosing string delimiters, interpolations and braces:
 	// '"', '\'', '$' and '{'.
-	var open []byte
-	top := func() byte {
-		if len(open) == 0 {
-			return 0
-		}
-		return open[len(open)-1]
-	}
-	add := func(kind TokenKind, start, end int) int {
-		tokens = append(tokens, Token{kind, start, end})
-		return end
-	}
-	var paths pathScanner
-	for i := 0; i < len(src); {
-		if quote := top(); quote == '"' || quote == '\'' {
-			end := stringTextEnd(src, i, quote)
-			if end > i {
-				i = add(TokenStringText, i, end)
-			}
-			switch {
-			case i == len(src):
-			case src[i] == '$':
-				open = append(open, '$')
-				i = add(TokenInterpOpen, i, i+2)
-			default:
-				open = open[:len(open)-1]
-				width := 1
-				if quote == '\'' {
-					width = 2
-				}
-				i = add(TokenStringClose, i, i+width)
-			}
-			continue
-		}
+	open  []byte
+	paths pathScanner
+}
 
-		c := src[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
-			i++
-		case c == '#':
-			end := i
-			for end < len(src) && src[end] != '\n' && src[end] != '\r' {
-				end++
-			}
-			i = add(TokenComment, i, end)
-		case hasAt(src, i, "/*"):
-			end := i + 2
-			for end < len(src) && !hasAt(src, end, "*/") {
-				end++
-			}
-			i = add(TokenComment, i, min(end+2, len(src)))
-		case c == '"':
-			open = append(open, '"')
-			i = add(TokenStringOpen, i, i+1)
-		case hasAt(src, i, "''"):
-			open = append(open, '\'')
-			i = add(TokenStringOpen, i, i+2)
-		case hasAt(src, i, "${"):
-			open = append(open, '$')
-			i = add(TokenInterpOpen, i, i+2)
-		case c == '}' && top() == '$':
-			open = open[:len(open)-1]
-			i = add(TokenInterpClose, i, i+1)
-		default:
-			if end := paths.end(src, i); end > i {
-				i = add(TokenPath, i, end)
-				continue
-			}
-			if isIdentStart(c) {
-				end := i + 1
-				for end < len(src) && isIdentifierByte(src[end]) {
-					end++
-				}
-				i = add(TokenIdent, i, end)
-				continue
-			}
-			if isDigit(c) {
-				i = add(TokenNumber, i, numberEnd(src, i))
-				continue
-			}
-			if c == '{' {
-				open = append(open, '{')
-			} else if c == '}' && top() == '{' {
-				open = open[:len(open)-1]
-			}
-			end := i + 1
-			for _, op := range operators {
-				if hasAt(src, i, op) {
-					end = i + len(op)
-					break
-				}
-			}
-			i = add(TokenPunct, i, end)
+// NewLexer returns a Lexer at the start of src.
+func NewLexer(src []byte) *Lexer { return &Lexer{src: src} }
+
+func (l *Lexer) top() byte {
+	if len(l.open) == 0 {
+		return 0
+	}
+	return l.open[len(l.open)-1]
+}
+
+func (l *Lexer) pop() { l.open = l.open[:len(l.open)-1] }
+
+// Next returns the next token, or false at the end.
+func (l *Lexer) Next() (Token, bool) {
+	src := l.src
+	add := func(kind TokenKind, end int) (Token, bool) {
+		start := l.i
+		l.i = end
+		return Token{kind, start, end}, true
+	}
+	if quote := l.top(); (quote == '"' || quote == '\'') && l.i < len(src) {
+		if end := stringTextEnd(src, l.i, quote); end > l.i {
+			return add(TokenStringText, end)
+		}
+		if src[l.i] == '$' {
+			l.open = append(l.open, '$')
+			return add(TokenInterpOpen, l.i+2)
+		}
+		l.pop()
+		if quote == '\'' {
+			return add(TokenStringClose, l.i+2)
+		}
+		return add(TokenStringClose, l.i+1)
+	}
+
+	for l.i < len(src) && (src[l.i] == ' ' || src[l.i] == '\t' || src[l.i] == '\n' || src[l.i] == '\r') {
+		l.i++
+	}
+	if l.i == len(src) {
+		return Token{}, false
+	}
+	i, c := l.i, src[l.i]
+	switch {
+	case c == '#':
+		end := i
+		for end < len(src) && src[end] != '\n' && src[end] != '\r' {
+			end++
+		}
+		return add(TokenComment, end)
+	case hasAt(src, i, "/*"):
+		end := i + 2
+		for end < len(src) && !hasAt(src, end, "*/") {
+			end++
+		}
+		return add(TokenComment, min(end+2, len(src)))
+	case c == '"':
+		l.open = append(l.open, '"')
+		return add(TokenStringOpen, i+1)
+	case hasAt(src, i, "''"):
+		l.open = append(l.open, '\'')
+		return add(TokenStringOpen, i+2)
+	case hasAt(src, i, "${"):
+		l.open = append(l.open, '$')
+		return add(TokenInterpOpen, i+2)
+	case c == '}' && l.top() == '$':
+		l.pop()
+		return add(TokenInterpClose, i+1)
+	}
+	if end := l.paths.end(src, i); end > i {
+		return add(TokenPath, end)
+	}
+	if isIdentStart(c) {
+		end := i + 1
+		for end < len(src) && isIdentifierByte(src[end]) {
+			end++
+		}
+		return add(TokenIdent, end)
+	}
+	if isDigit(c) {
+		return add(TokenNumber, numberEnd(src, i))
+	}
+	if c == '{' {
+		l.open = append(l.open, '{')
+	} else if c == '}' && l.top() == '{' {
+		l.pop()
+	}
+	end := i + 1
+	for _, op := range operators {
+		if hasAt(src, i, op) {
+			end = i + len(op)
+			break
 		}
 	}
-	return tokens
+	return add(TokenPunct, end)
 }
 
 // stringTextEnd returns where the text starting at i stops: at the closing

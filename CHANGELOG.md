@@ -15,6 +15,12 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   `inherit (nixpkgs) lib;`. Hover explains `lib.nixosSystem`, number types such as
   `lib.types.ints.positive`, and groups of options such as `services.openssh`.
 
+### Changed (2026-12-22)
+
+- **Symbol search answers while you type, also in nixpkgs.** nixls no longer parses every
+  file for each letter. Names that match your text exactly come first, then names that
+  start with it, then names that contain it. An idle server also gives back more memory.
+
 ## 0.0.8 - 2026-12-22
 
 ### Added (2026-12-22)

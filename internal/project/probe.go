@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -96,7 +97,7 @@ func (p *prober) status(path string) imports.GitStatus {
 	if at.git != imports.Tracked {
 		return at.git
 	}
-	if _, tracked := p.state.repo.tracked[at.rel]; !tracked && !p.state.repo.dirs[at.rel] {
+	if !p.state.repo.tracks(at.rel) && !p.state.repo.isDir(at.rel) {
 		return imports.Untracked
 	}
 	return imports.Tracked
@@ -149,13 +150,12 @@ func (p *prober) step(dir, name string, links int) place {
 		return at
 	}
 	full := filepath.Join(repo.top, filepath.FromSlash(rel))
-	submodule, tracked := repo.tracked[rel]
 	at := place{rel, imports.Tracked}
 	info, err := os.Lstat(full)
 	switch {
 	case err != nil:
 		at.git = imports.GitUnknown
-	case info.Mode()&os.ModeSymlink != 0 && !tracked:
+	case info.Mode()&os.ModeSymlink != 0 && !repo.tracks(rel):
 		at.git = imports.Untracked
 	case info.Mode()&os.ModeSymlink != 0:
 		link, err := os.Readlink(full)
@@ -166,6 +166,7 @@ func (p *prober) step(dir, name string, links int) place {
 			at = p.follow(place{dir, imports.Tracked}, filepath.ToSlash(link), links-1)
 		}
 	case info.IsDir():
+		_, submodule := slices.BinarySearch(repo.submodules, rel)
 		if _, err := os.Lstat(filepath.Join(full, ".git")); submodule || err == nil {
 			at.git = imports.GitUnknown // another repository
 		}

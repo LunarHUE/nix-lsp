@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -155,18 +156,20 @@ func (u *updater) staged(before, after repo) bool {
 		u.moved.note(path)
 		u.moved.came = true
 	}
-	for name, submodule := range after.tracked {
-		if was, ok := before.tracked[name]; ok && was == submodule {
+	if !slices.Equal(before.submodules, after.submodules) {
+		return false
+	}
+	old := before.tracked
+	for _, name := range after.tracked {
+		for len(old) > 0 && old[0] < name {
+			old = old[1:]
+		}
+		if len(old) > 0 && old[0] == name {
 			continue
 		}
-		if submodule {
-			return false
-		}
 		note(name)
-	}
-	for name := range after.dirs {
-		if !before.dirs[name] {
-			note(name)
+		for dir := path.Dir(name); !before.isDir(dir); dir = path.Dir(dir) {
+			note(dir)
 		}
 	}
 	return true

@@ -12,6 +12,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/symbols"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
@@ -186,6 +187,10 @@ func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Res
 	if err != nil {
 		return result, err
 	}
+	if closed && inWorkspace(snap.Disk, path) {
+		h.symbols.names.Put(snap.Disk.Files, path, result.stamp, result.names)
+	}
+	result.stamp, result.names = 0, symbols.Signature{} // the session keeps the result
 	// A closed file does not load data that only a nested flake uses.
 	f := snap.flakeOf(path)
 	if f.Options == nil && (!closed || inWorkspace(snap.Disk, path) && (!f.nested || servedBy(h.options, f.want.Options))) {

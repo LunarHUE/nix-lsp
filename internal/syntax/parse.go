@@ -240,6 +240,23 @@ func init() { C.nix_keep_less() }
 
 func trimMemory() { C.nix_trim() }
 
+// FreeMemory gives back what the idle parsers hold, about 1 MB each after a pass
+// over many files. The next parse makes a new one.
+func FreeMemory() {
+	idle := parsers()
+	for range cap(idle) {
+		select {
+		case parser := <-idle:
+			if parser != nil {
+				C.nix_parser_delete(parser)
+			}
+			idle <- nil
+		default: // the rest are at work
+		}
+	}
+	trimMemory()
+}
+
 // symbolError is the symbol of an ERROR node, which the language does not list.
 const symbolError = math.MaxUint16
 

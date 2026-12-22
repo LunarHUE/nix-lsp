@@ -186,7 +186,7 @@ func TestTrackedNamesShareText(t *testing.T) {
 			t.Errorf("%s: %d tracked names, want 5: %v", root, got, state.repo.tracked)
 		}
 		for _, name := range []string{"ws/a.nix", "ws/a/b.nix", "ws/a-c.nix", "ws/z.txt", "x.nix"} {
-			if _, ok := state.repo.tracked[name]; !ok {
+			if !state.repo.tracks(name) {
 				t.Errorf("%s: %s is not tracked", root, name)
 			}
 		}
@@ -195,7 +195,7 @@ func TestTrackedNamesShareText(t *testing.T) {
 			ends[unsafe.StringData(file[len(file)-1:])] = true
 		}
 		shared := 0
-		for name := range state.repo.tracked {
+		for _, name := range state.repo.tracked {
 			if ends[unsafe.StringData(name[len(name)-1:])] {
 				shared++
 			}

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -63,6 +62,7 @@ type Handler struct {
 	dialect     dialectState
 	formatter   formatterSetting
 	eval        evalState
+	symbols     symbolSearch
 	nix         nixState // runs the Nix commands the user clicks (see nixrun.go)
 
 	// storePath says where Nix keeps a source. Tests point it at a directory.
@@ -378,7 +378,8 @@ func (h *Handler) index(ctx context.Context, wanted bool) {
 			end(fmt.Sprintf("Indexed %d files", total))
 			// The pass leaves a heap of garbage that an idle server would keep.
 			h.keeper.Compact()
-			debug.FreeOSMemory()
+			h.symbols.names.Compact(state.Files)
+			freeMemory()
 			return
 		}
 	}

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -66,8 +65,24 @@ type repo struct {
 	stamp  os.FileInfo // of index before it was listed, nil if it was missing
 	racy   bool        // index was so new that a later write may keep its stamp
 
-	tracked map[string]bool // paths relative to top; true marks a submodule
-	dirs    map[string]bool // directories holding tracked files, "." included
+	// Paths relative to top, sorted. The submodules are in both lists.
+	tracked, submodules []string
+}
+
+// tracks reports whether git tracks the file name.
+func (r repo) tracks(name string) bool {
+	_, found := slices.BinarySearch(r.tracked, name)
+	return found
+}
+
+// isDir reports whether name is a directory that holds tracked files.
+func (r repo) isDir(name string) bool {
+	if name == "." {
+		return true
+	}
+	name += "/"
+	i, _ := slices.BinarySearch(r.tracked, name)
+	return i < len(r.tracked) && strings.HasPrefix(r.tracked[i], name)
 }
 
 // readRepo reads the repository that holds dir. The names it keeps share the text
@@ -95,18 +110,18 @@ func readRepo(ctx context.Context, dir, root string, files []string) repo {
 	if err != nil {
 		return r
 	}
-	r.tracked, r.dirs = map[string]bool{}, map[string]bool{".": true}
+	r.tracked = make([]string, 0, strings.Count(out, "\x00"))
 	rel, _ := relTo(r.top, dir)
 	above := strings.TrimSuffix(root, filepath.FromSlash(rel)) // the top, as root is spelled
 	if rel == "." {
 		above = root + string(filepath.Separator)
 	}
-	var names, others []string
-	var isSubmodule []bool
+	var others []string
+	var places []int // of the others in tracked
 	for record := range strings.SplitSeq(out, "\x00") {
 		meta, name, ok := strings.Cut(record, "\t")
-		if !ok {
-			continue
+		if !ok || len(r.tracked) > 0 && r.tracked[len(r.tracked)-1] == name {
+			continue // a file with a conflict has several records
 		}
 		for len(files) > 0 && strings.TrimPrefix(files[0], above) < name {
 			files = files[1:]
@@ -115,20 +130,16 @@ func readRepo(ctx context.Context, dir, root string, files []string) repo {
 			name = strings.TrimPrefix(files[0], above)
 		} else {
 			others = append(others, name)
-			name = ""
+			places = append(places, len(r.tracked))
 		}
-		names = append(names, name)
-		isSubmodule = append(isSubmodule, strings.HasPrefix(meta, "160000 "))
+		r.tracked = append(r.tracked, name)
+		if strings.HasPrefix(meta, "160000 ") {
+			r.submodules = append(r.submodules, strings.Clone(name))
+		}
 	}
 	pack(others)
-	for i, name := range names {
-		if name == "" {
-			name, others = others[0], others[1:]
-		}
-		r.tracked[name] = isSubmodule[i]
-		for dir := path.Dir(name); !r.dirs[dir]; dir = path.Dir(dir) {
-			r.dirs[dir] = true
-		}
+	for i, name := range others {
+		r.tracked[places[i]] = name
 	}
 	return r
 }

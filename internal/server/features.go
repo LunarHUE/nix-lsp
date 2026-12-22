@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -13,11 +12,6 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
-
-// workspaceSymbolCap bounds the number of symbols returned for one
-// workspace/symbol query; workspaces can be large and the client only shows a
-// handful at a time.
-const workspaceSymbolCap = 128
 
 // LSP SymbolKind values used for document symbols.
 const (
@@ -45,10 +39,6 @@ type referenceParams struct {
 
 type referenceContext struct {
 	IncludeDeclaration bool `json:"includeDeclaration"`
-}
-
-type workspaceSymbolParams struct {
-	Query string `json:"query"`
 }
 
 type codeActionParams struct {
@@ -417,118 +407,6 @@ func quickfixRequested(only []string) bool {
 // test.
 func rangesOverlap(a, b syntax.Range) bool {
 	return !positionLess(b.End, a.Start) && !positionLess(a.End, b.Start)
-}
-
-// workspaceSymbol answers workspace/symbol with the let, rec and attr bindings
-// of every workspace file, in path order, up to a cap. It keeps nothing of the
-// files it reads, and skips parsing those whose text cannot match.
-func (h *Handler) workspaceSymbol(ctx context.Context, params json.RawMessage) (any, error) {
-	decoded, err := decode[workspaceSymbolParams]("workspace/symbol", params)
-	if err != nil {
-		return nil, err
-	}
-	symbols := []SymbolInformation{}
-	snap := h.snapshot(ctx)
-	if snap.Disk == nil {
-		return symbols, nil
-	}
-	query := strings.ToLower(decoded.Query)
-	for _, path := range snap.Disk.Files {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		file := snap.file(path)
-		if file == nil || !mayContain(file.Content(), query) {
-			continue
-		}
-		scopeFile, err := file.Scopes(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, err
-			}
-			continue // one bad file must not hide the others
-		}
-		symbols = append(symbols, fileWorkspaceSymbols(scopeFile, address(snap, path).URI, query)...)
-		if len(symbols) >= workspaceSymbolCap {
-			return symbols[:workspaceSymbolCap], nil
-		}
-	}
-	return symbols, nil
-}
-
-// mayContain reports whether a file with content can have a binding that matches
-// lowerQuery. The parts of an attribute path can be apart in the text.
-func mayContain(content []byte, lowerQuery string) bool {
-	lower := bytes.ToLower(content)
-	for _, part := range strings.Split(lowerQuery, ".") {
-		if !bytes.Contains(lower, []byte(part)) {
-			return false
-		}
-	}
-	return true
-}
-
-// fileWorkspaceSymbols turns one file's scope bindings into workspace symbols,
-// keeping only let/rec/attr bindings whose name substring-matches lowerQuery
-// (case-insensitive; empty matches all). The result is sorted by name range.
-func fileWorkspaceSymbols(file *scopes.File, uri, lowerQuery string) []SymbolInformation {
-	var symbols []SymbolInformation
-	for _, binding := range file.Bindings {
-		if binding.Dynamic {
-			continue
-		}
-		kind, ok := workspaceSymbolKind(binding.Kind)
-		if !ok {
-			continue
-		}
-		name := binding.AttrPath
-		if name == "" {
-			name = binding.Name
-		}
-		if name == "" {
-			continue
-		}
-		if lowerQuery != "" && !strings.Contains(strings.ToLower(name), lowerQuery) {
-			continue
-		}
-		symbols = append(symbols, SymbolInformation{
-			Name:     name,
-			Kind:     kind,
-			Location: Location{URI: uri, Range: toProtocolRange(binding.NameRange)},
-		})
-	}
-	sort.SliceStable(symbols, func(i, j int) bool {
-		return protocolRangeLess(symbols[i].Location.Range, symbols[j].Location.Range)
-	})
-	return symbols
-}
-
-// workspaceSymbolKind maps a binding kind to an LSP SymbolKind, reporting
-// ok=false for kinds that are not workspace symbols (params, inherits,
-// builtins). Attribute and rec-attr keys are Fields; let bindings are Variables.
-func workspaceSymbolKind(kind scopes.BindingKind) (int, bool) {
-	switch kind {
-	case scopes.LetBinding:
-		return symbolKindVariable, true
-	case scopes.RecAttr, scopes.AttrBinding:
-		return symbolKindField, true
-	default:
-		return 0, false
-	}
-}
-
-// protocolRangeLess orders protocol ranges by start then end position.
-func protocolRangeLess(a, b protocolRange) bool {
-	if a.Start.Line != b.Start.Line {
-		return a.Start.Line < b.Start.Line
-	}
-	if a.Start.Character != b.Start.Character {
-		return a.Start.Character < b.Start.Character
-	}
-	if a.End.Line != b.End.Line {
-		return a.End.Line < b.End.Line
-	}
-	return a.End.Character < b.End.Character
 }
 
 // documentHighlight answers textDocument/documentHighlight using scope

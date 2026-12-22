@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"slices"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/codes"
@@ -17,6 +18,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/symbols"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -52,6 +54,11 @@ type Result struct {
 	Diagnostics []syntax.Diagnostic
 	// UsesPackages reports that the diagnostics depend on the packages dataset.
 	UsesPackages bool
+
+	// names is the signature of a closed file, and stamp the content it is for. A
+	// file without a signature has the stamp 0.
+	names symbols.Signature
+	stamp symbols.Stamp
 }
 
 // desired returns what the client should see for path: the diagnostics of the
@@ -68,6 +75,10 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 	if doc != nil {
 		file = doc.File
 	} else if inWorkspace(snap.Disk, path) {
+		// Taken before the read, so a write meanwhile gives the file another one.
+		if info, err := os.Stat(path); err == nil {
+			result.stamp = symbols.SettledStamp(info)
+		}
 		content, leave, err := closedFiles.read(ctx, path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return Result{}, err
@@ -78,6 +89,7 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		}
 	}
 	if file == nil {
+		result.stamp = 0
 		return result, nil
 	}
 
@@ -105,9 +117,12 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 
 	var diagnostics []syntax.Diagnostic
 	if tree.Root().HasError() {
+		result.stamp = 0 // only the tree can tell its symbols
 		if diagnostics, err = syntaxDiagnostics(ctx, tree, nixpkgs.Options); err != nil {
 			return Result{}, err
 		}
+	} else if result.stamp != 0 {
+		result.names = symbols.Sign(bindings)
 	}
 	diagnostics = append(diagnostics, static.ImportDiagnostics(state, tree, found)...)
 	diagnostics = append(diagnostics, untrackedFileDiagnostics(state, tree, found, read)...)
