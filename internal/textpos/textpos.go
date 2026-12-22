@@ -6,6 +6,7 @@
 package textpos
 
 import (
+	"bytes"
 	"sort"
 	"unicode/utf8"
 )
@@ -47,7 +48,8 @@ type wideRune struct {
 // NewIndex indexes content. Lines end at "\n", "\r\n" or a lone "\r", the three
 // terminators the LSP specification names. The index does not retain content.
 func NewIndex(content []byte) *Index {
-	x := &Index{size: len(content), lines: []int{0}}
+	count := bytes.Count(content, []byte("\n")) + 1
+	x := &Index{size: len(content), lines: make([]int, 1, count), ends: make([]int, 0, count)}
 	excess := 0
 	for i := 0; i < len(content); {
 		switch b := content[i]; {

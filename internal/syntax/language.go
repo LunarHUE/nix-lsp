@@ -7,12 +7,8 @@ package syntax
 const TSLanguage *tree_sitter_nix(void);
 */
 import "C"
-import (
-	"unsafe"
+import "unsafe"
 
-	sitter "github.com/smacker/go-tree-sitter"
-)
-
-func nixLanguage() *sitter.Language {
-	return sitter.NewLanguage(unsafe.Pointer(C.tree_sitter_nix()))
+func nixLanguage() unsafe.Pointer {
+	return unsafe.Pointer(C.tree_sitter_nix())
 }

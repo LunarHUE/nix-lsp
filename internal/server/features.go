@@ -383,8 +383,8 @@ func rangesOverlap(a, b syntax.Range) bool {
 
 // workspaceSymbol answers workspace/symbol by scanning every file in the current
 // workspace through the pinned VFS snapshot and emitting one symbol per
-// let/rec/attr binding. It is a synchronous request over many files; the memo
-// engine caches scope analysis by (path, hash) so re-queries are cheap. The
+// let/rec/attr binding. It is a synchronous request over many files, and it
+// analyzes every closed file again, because nothing of those is kept. The
 // handler mutex is held only to read workspace state, never while evaluating
 // memo queries.
 func (h *Handler) workspaceSymbol(ctx context.Context, params json.RawMessage) (any, error) {
@@ -410,8 +410,14 @@ func (h *Handler) workspaceSymbol(ctx context.Context, params json.RawMessage) (
 		if err != nil {
 			continue
 		}
-		fileID := facts.FileInputFor(h.memo, read.Path, read.Hash, read.Content)
-		scopeFile, err := facts.Scopes(ctx, h.memo, fileID)
+		engine := h.memo
+		var fileID string
+		if read.Overlay {
+			fileID = facts.FileInputFor(engine, read.Path, read.Hash, read.Content)
+		} else {
+			engine, fileID = facts.ClosedFile(engine, read.Path, read.Hash, read.Content)
+		}
+		scopeFile, err := facts.Scopes(ctx, engine, fileID)
 		if err != nil || scopeFile == nil {
 			continue
 		}

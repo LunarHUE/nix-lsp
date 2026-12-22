@@ -206,7 +206,7 @@ func (s *Snapshot) ReadFile(path string) (File, error) {
 	}
 	return File{
 		Path:    normalized,
-		Content: cloneBytes(content),
+		Content: content,
 		Hash:    ContentHash(content),
 		Overlay: false,
 		Version: NoVersion,

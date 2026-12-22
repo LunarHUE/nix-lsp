@@ -69,9 +69,17 @@ func Register(engine *memo.Engine) {
 	engine.Register(QueryFileDiagnostics, fileDiagnostics)
 }
 
+// workspaceInput is the workspace with its set of git-tracked paths, which every
+// file's import edges need. Building the set once per workspace rather than once
+// per file keeps indexing linear.
+type workspaceInput struct {
+	project.Workspace
+	tracked map[string]bool
+}
+
 // SetWorkspace stores the current workspace input.
 func SetWorkspace(engine *memo.Engine, workspace project.Workspace) {
-	engine.SetInput(WorkspaceKey(), workspace)
+	engine.SetInput(WorkspaceKey(), workspaceInput{workspace, static.TrackedFiles(workspace)})
 }
 
 // SetFlakeLock stores the raw flake.lock bytes as the current lock input. An
@@ -139,16 +147,36 @@ func FileInputFor(engine *memo.Engine, path, contentHash string, content []byte)
 // next edit's supersession. The new input is set first so a concurrent reader
 // on a slightly older snapshot never observes the path with zero entries.
 //
-// A closed buffer's last FileID is not evicted here (facts has no per-path close
-// hook). That residue is bounded by the number of distinct files ever opened,
-// not by keystrokes, so it does not reintroduce the unbounded-growth leak.
+// Closing the file evicts its last FileID through ForgetPath.
 func SupersedeFileInput(engine *memo.Engine, path, contentHash string, content []byte) string {
 	fileID := FileInputFor(engine, path, contentHash, content)
+	forgetPath(engine, path, fileID)
+	return fileID
+}
+
+// ClosedFile registers a file that no editor has open on an engine of its own and
+// returns that engine and the fileID. Whatever a caller computes there goes away
+// with the engine, so a closed file keeps no content, tree or scopes. It leaves
+// engine unchanged, so it may run while the same file is being opened. The content
+// is not copied and must not change afterwards.
+func ClosedFile(engine *memo.Engine, path, contentHash string, content []byte) (*memo.Engine, string) {
+	scratch := engine.Scratch()
+	fileID := FileID(path, contentHash)
+	scratch.SetInput(FileInputKey(fileID), FileInput{Path: path, Content: content})
+	return scratch, fileID
+}
+
+// ForgetPath evicts everything engine holds for path, for when its editor closes.
+func ForgetPath(engine *memo.Engine, path string) {
+	forgetPath(engine, path, "")
+}
+
+// forgetPath evicts the entries of every FileID of path except keep.
+func forgetPath(engine *memo.Engine, path, keep string) {
 	prefix := path + fileIDSeparator
 	engine.Forget(func(key memo.Key) bool {
-		return key.ID != fileID && strings.HasPrefix(key.ID, prefix)
+		return key.ID != keep && strings.HasPrefix(key.ID, prefix)
 	})
-	return fileID
 }
 
 // WorkspaceKey returns the current workspace input key.
@@ -333,7 +361,6 @@ func syntaxErrors(ctx context.Context, q *memo.Context, key memo.Key) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	defer repair.Close()
 	return scopes.SyntaxErrors(repair), nil
 }
 
@@ -358,7 +385,7 @@ func importEdges(ctx context.Context, q *memo.Context, key memo.Key) (any, error
 	if _, err := getGitState(ctx, q); err != nil {
 		return nil, err
 	}
-	return importedges.Analyze(input.Path, tree, static.TrackedFiles(workspace))
+	return importedges.Analyze(input.Path, tree, workspace.tracked)
 }
 
 func scopesQuery(ctx context.Context, q *memo.Context, key memo.Key) (any, error) {
@@ -409,7 +436,7 @@ func fileDiagnostics(ctx context.Context, q *memo.Context, key memo.Key) (any, e
 			diagnostics = append(diagnostics, e.Diagnostic)
 		}
 	}
-	diagnostics = append(diagnostics, static.ImportDiagnostics(workspace, edges)...)
+	diagnostics = append(diagnostics, static.ImportDiagnostics(workspace.Workspace, edges)...)
 	diagnostics = append(diagnostics, static.BindingDiagnostics(file, tree)...)
 
 	// Only the workspace root flake.nix carries flake diagnostics.
@@ -442,6 +469,7 @@ func parseFlakeLock(content []byte) (*flake.Lock, bool) {
 	return lock, true
 }
 
+// getFileInput returns the stored input. Queries must not change its Content.
 func getFileInput(ctx context.Context, q *memo.Context, fileID string) (FileInput, error) {
 	value, err := q.Get(ctx, FileInputKey(fileID))
 	if err != nil {
@@ -451,18 +479,17 @@ func getFileInput(ctx context.Context, q *memo.Context, fileID string) (FileInpu
 	if !ok {
 		return FileInput{}, fmt.Errorf("facts: FileInput returned %T", value)
 	}
-	input.Content = cloneBytes(input.Content)
 	return input, nil
 }
 
-func getWorkspace(ctx context.Context, q *memo.Context) (project.Workspace, error) {
+func getWorkspace(ctx context.Context, q *memo.Context) (workspaceInput, error) {
 	value, err := q.Get(ctx, WorkspaceKey())
 	if err != nil {
-		return project.Workspace{}, err
+		return workspaceInput{}, err
 	}
-	workspace, ok := value.(project.Workspace)
+	workspace, ok := value.(workspaceInput)
 	if !ok {
-		return project.Workspace{}, fmt.Errorf("facts: Workspace returned %T", value)
+		return workspaceInput{}, fmt.Errorf("facts: Workspace returned %T", value)
 	}
 	return workspace, nil
 }

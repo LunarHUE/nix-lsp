@@ -273,3 +273,22 @@ func mustGet(t *testing.T, engine *Engine, key Key) any {
 	}
 	return value
 }
+
+// An input that changes while a query is running must leave the result dirty.
+func TestInputChangedDuringQuery(t *testing.T) {
+	engine := New()
+	input, derived := Key{Kind: "input"}, Key{Kind: "derived"}
+	engine.SetInput(input, "old")
+	change := func() { engine.SetInput(input, "new") }
+	engine.Register("derived", func(ctx context.Context, c *Context, _ Key) (any, error) {
+		value, err := c.Get(ctx, input)
+		change()
+		return value, err
+	})
+	if _, err := engine.Get(context.Background(), derived); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := engine.Get(context.Background(), derived); err != nil || got != "new" {
+		t.Fatalf("got %v, %v after the input changed, want new", got, err)
+	}
+}

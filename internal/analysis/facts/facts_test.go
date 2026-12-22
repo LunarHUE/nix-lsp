@@ -600,3 +600,33 @@ func keySet(keys []memo.Key) map[memo.Key]bool {
 	}
 	return set
 }
+
+// A closed file must read the shared workspace and leave nothing behind, also
+// after it was open.
+func TestClosedFileLeavesNothing(t *testing.T) {
+	engine := NewEngineForTest()
+	root := t.TempDir()
+	content := []byte("import ./missing.nix")
+	source := writeFile(t, filepath.Join(root, "default.nix"), string(content))
+	SetWorkspace(engine, project.Workspace{Root: normalize(t, root)})
+	inputs := engine.Len()
+
+	open := SupersedeFileInput(engine, source, vfs.ContentHash(content), content)
+	want, err := FileDiagnostics(context.Background(), engine, open)
+	if err != nil || len(want) != 1 {
+		t.Fatalf("open file: diagnostics %v, error %v", want, err)
+	}
+	ForgetPath(engine, source)
+	if got := engine.Len(); got != inputs {
+		t.Fatalf("%d entries after closing, want %d", got, inputs)
+	}
+
+	scratch, closed := ClosedFile(engine, source, vfs.ContentHash(content), content)
+	got, err := FileDiagnostics(context.Background(), scratch, closed)
+	if err != nil || len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("closed file: diagnostics %v, error %v, want %v", got, err, want)
+	}
+	if got := engine.Len(); got != inputs {
+		t.Fatalf("%d entries after a closed file, want %d", got, inputs)
+	}
+}

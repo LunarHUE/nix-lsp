@@ -1,6 +1,7 @@
 package vfs
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -27,12 +28,15 @@ func ReadRegular(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("vfs: %s is not a regular file", path)
 	}
-	content, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
-	if err != nil {
+	// One allocation holds the file. ReadFrom wants MinRead spare bytes to see its
+	// end, and the size is only a hint because the file can still grow.
+	var content bytes.Buffer
+	content.Grow(int(min(info.Size(), maxFileSize)) + bytes.MinRead)
+	if _, err := content.ReadFrom(io.LimitReader(file, maxFileSize+1)); err != nil {
 		return nil, err
 	}
-	if len(content) > maxFileSize {
+	if content.Len() > maxFileSize {
 		return nil, fmt.Errorf("vfs: %s is larger than %d bytes", path, maxFileSize)
 	}
-	return content, nil
+	return content.Bytes(), nil
 }

@@ -456,6 +456,7 @@ func (h *Handler) didClose(params json.RawMessage) error {
 	if err := h.vfs.CloseBuffer(path); err != nil {
 		return err
 	}
+	facts.ForgetPath(h.memo, path)
 
 	h.publishEmptyDiagnostics(decoded.TextDocument.URI)
 	return nil
@@ -880,8 +881,14 @@ func (h *Handler) computeFileDiagnostics(ctx context.Context, snapshot *vfs.Snap
 	// diagnostics coalescer serializes recomputes per URI), so it is the one call
 	// site allowed to evict the previous FileID's memo entries. Feature requests
 	// register via the non-evicting FileInputFor and must never supersede.
-	fileID := facts.SupersedeFileInput(h.memo, inputs.path, inputs.contentHash, file.Content)
-	diagnostics, err := facts.FileDiagnostics(ctx, h.memo, fileID)
+	// A file no editor has open is computed on an engine that is dropped afterwards.
+	engine, fileID := h.memo, ""
+	if file.Overlay {
+		fileID = facts.SupersedeFileInput(engine, inputs.path, inputs.contentHash, file.Content)
+	} else {
+		engine, fileID = facts.ClosedFile(engine, inputs.path, inputs.contentHash, file.Content)
+	}
+	diagnostics, err := facts.FileDiagnostics(ctx, engine, fileID)
 	if err != nil {
 		return err
 	}
@@ -891,8 +898,8 @@ func (h *Handler) computeFileDiagnostics(ctx context.Context, snapshot *vfs.Snap
 	// once the indexes are loaded. The same index dependence applies to the
 	// option-schema guidance appended to syntax-error messages, so that
 	// enrichment also happens here, on a copy, never on the memoized slice.
-	diagnostics = appendDataset(diagnostics, h.datasetDiagnostics(ctx, fileID))
-	diagnostics = h.enrichSyntaxDiagnostics(ctx, fileID, diagnostics)
+	diagnostics = appendDataset(diagnostics, h.datasetDiagnostics(ctx, engine, fileID))
+	diagnostics = h.enrichSyntaxDiagnostics(ctx, engine, fileID, diagnostics)
 
 	// Guard the in-memory cache by generation: a slower, older-generation
 	// compute (e.g. a didOpen task that lands after a newer didChange) must not

@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"sync"
-
-	sitter "github.com/smacker/go-tree-sitter"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/textpos"
 )
@@ -49,37 +46,24 @@ type Edit struct {
 	NewText []byte
 }
 
-// Tree wraps a parsed Nix tree and the content it was parsed from.
-//
-// The underlying tree-sitter tree lazily populates an internal node cache as the
-// tree is navigated, and that cache is not safe for concurrent access. Because a
-// single parsed Tree is memoized and shared across concurrent consumers
-// (background diagnostics plus synchronous LSP requests), every navigation call
-// that can touch the cache is serialized through nav. Pure reads of a node's own
-// data (kind, text, range) do not touch the cache and need no locking.
+// Tree is a parsed Nix tree and the content it was parsed from. It never changes
+// after parsing, so any number of goroutines may read it.
 type Tree struct {
-	tree *sitter.Tree
 	*source
 }
 
-// source is the state shared by a tree and all of its nodes: the parsed bytes,
-// their line index and the navigation lock.
+// source is the state shared by a tree and all of its nodes.
 type source struct {
 	content []byte
 	lines   *textpos.Index
-	nav     sync.Mutex
+	nodes   []record
 }
 
-// Node is a lightweight syntax node wrapper. It carries the owning tree's source
-// so navigation from any node stays serialized with the rest of the tree. source
-// is nil only in the zero Node.
+// Node is one node of a tree. It keeps the whole tree alive, so it stays valid
+// however long it is held. source is nil only in the zero Node.
 type Node struct {
-	node *sitter.Node
 	*source
-	// up is the node this one was reached from, nil at the root. Every node is
-	// reached from the root, so it stands in for tree-sitter's parent lookup, which
-	// descends from the root on each call. It never changes once set.
-	up *Node
+	index int32
 }
 
 // Parse parses Nix source into a syntax tree with a background context, so the
@@ -91,21 +75,17 @@ func Parse(content []byte) (*Tree, error) {
 }
 
 // ParseCtx parses Nix source into a syntax tree, honoring ctx. If ctx is
-// cancelled while the parse is in progress, tree-sitter halts and returns a nil
-// tree; ParseCtx maps that to a wrapped context error (errors.Is(err,
-// context.Canceled) holds) and never returns a partial or nil tree presented as
-// success — a non-nil *Tree always came from a completed parse. Callers route
-// the cancellation error to a quiet early-out, not a broken-file diagnostic.
+// cancelled before the parse is done, tree-sitter halts and ParseCtx returns a
+// wrapped context error (errors.Is(err, context.Canceled) holds). It never
+// returns a partial tree as a success. Callers route the cancellation error to a
+// quiet early-out, not a broken-file diagnostic. The tree keeps content, which
+// must not change afterwards.
 func ParseCtx(ctx context.Context, content []byte) (*Tree, error) {
-	parser := sitter.NewParser()
-	parser.SetLanguage(nixLanguage())
-
-	copied := cloneBytes(content)
-	tree, err := parser.ParseCtx(ctx, nil, copied)
+	nodes, err := parseRecords(ctx, content)
 	if err != nil {
 		return nil, fmt.Errorf("parse nix: %w", err)
 	}
-	return &Tree{tree: tree, source: &source{content: copied, lines: textpos.NewIndex(copied)}}, nil
+	return &Tree{&source{content: content, lines: textpos.NewIndex(content), nodes: nodes}}, nil
 }
 
 // Reparse reparses content. Edits are accepted for API stability; this session
@@ -116,13 +96,10 @@ func Reparse(_ *Tree, _ []Edit, content []byte) (*Tree, error) {
 
 // Root returns the root syntax node.
 func (t *Tree) Root() Node {
-	if t == nil || t.tree == nil {
+	if t == nil || t.source == nil {
 		return Node{}
 	}
-	t.nav.Lock()
-	root := t.tree.RootNode()
-	t.nav.Unlock()
-	return wrapNode(root, t.source)
+	return Node{source: t.source}
 }
 
 // Content returns a copy of the parsed content.
@@ -176,6 +153,9 @@ func (t *Tree) Faults() []Fault {
 	tokens := newTokenIndex(t.content)
 	var faults []Fault
 	t.Walk(func(node Node) bool {
+		if !node.HasError() {
+			return false
+		}
 		if node.IsMissing() {
 			faults = append(faults, Fault{Kind: FaultMissingNode, Start: node.StartByte(), End: node.EndByte(), Name: node.Kind()})
 			return true
@@ -300,7 +280,7 @@ func isBindingEntry(kind string) bool {
 func missingAnonymousTokens(node Node) []Node {
 	var missing []Node
 	for _, child := range rawChildren(node) {
-		if child.node != nil && child.node.IsMissing() && !child.node.IsNamed() {
+		if child.IsMissing() && !child.isNamed() {
 			missing = append(missing, child)
 		}
 	}
@@ -388,7 +368,7 @@ func (x *tokenIndex) classify(node Node) Fault {
 	switch text := node.Text(); {
 	case text == "in", text == "}" && node.Parent().Kind() == "binding":
 		return x.missingSemicolon(x.before(f.Start), f, "")
-	case len(raw) == 1 && closers[text] != "" && !raw[0].node.IsNamed():
+	case len(raw) == 1 && closers[text] != "" && !raw[0].isNamed():
 		f.Kind, f.Name = FaultUnclosed, text
 	}
 	return f
@@ -475,10 +455,10 @@ func singleFormalName(formals Node) (string, bool) {
 // buffer that says `wg0`), so any node that fails this proof disqualifies the
 // name-bearing hint entirely.
 func fullIdentifierText(node Node) (string, bool) {
-	if node.node == nil || node.IsMissing() || node.Kind() != "identifier" {
+	if node.IsZero() || node.IsMissing() || node.Kind() != "identifier" {
 		return "", false
 	}
-	start, end := int(node.node.StartByte()), int(node.node.EndByte())
+	start, end := node.StartByte(), node.EndByte()
 	if start >= end || end > len(node.content) {
 		return "", false
 	}
@@ -507,68 +487,74 @@ func isIdentifierByte(b byte) bool {
 // Walk calls fn for every named node, comments included, in depth-first order.
 // Returning false skips the current node's children.
 func (t *Tree) Walk(fn func(Node) bool) {
-	if t == nil || t.tree == nil || fn == nil {
+	if t == nil || t.source == nil || fn == nil {
 		return
 	}
-	t.nav.Lock()
-	root := t.tree.RootNode()
-	t.nav.Unlock()
-	walkNode(wrapNode(root, t.source), fn)
+	for i := int32(0); int(i) < len(t.nodes); {
+		if node := (Node{t.source, i}); node.isNamed() && fn(node) {
+			i++
+		} else {
+			i = t.nodes[i].next
+		}
+	}
 }
 
 // Kind returns the tree-sitter node type.
 func (n Node) Kind() string {
-	if n.node == nil {
+	if n.source == nil {
 		return ""
 	}
-	return n.node.Type()
+	symbol := n.nodes[n.index].symbol
+	if symbol == symbolError {
+		return "ERROR"
+	}
+	return symbolNames()[symbol]
 }
 
 // Text returns the source text covered by this node.
 func (n Node) Text() string {
-	if n.node == nil {
+	if n.source == nil {
 		return ""
 	}
-	return n.node.Content(n.content)
+	return string(n.content[n.StartByte():n.EndByte()])
 }
 
 // Range returns this node's LSP range.
 func (n Node) Range() Range {
-	if n.node == nil {
+	if n.source == nil {
 		return Range{}
 	}
-	return n.lines.RangeAt(int(n.node.StartByte()), int(n.node.EndByte()))
+	return n.lines.RangeAt(n.StartByte(), n.EndByte())
 }
 
 // StartByte returns the byte offset where this node starts.
 func (n Node) StartByte() int {
-	if n.node == nil {
+	if n.source == nil {
 		return 0
 	}
-	return int(n.node.StartByte())
+	return int(n.nodes[n.index].start)
 }
 
 // EndByte returns the byte offset just past this node.
 func (n Node) EndByte() int {
-	if n.node == nil {
+	if n.source == nil {
 		return 0
 	}
-	return int(n.node.EndByte())
+	return int(n.nodes[n.index].end)
 }
 
 // ChildByFieldName returns a named field child.
 func (n Node) ChildByFieldName(name string) Node {
-	if n.node == nil {
+	id := fieldID(name)
+	if n.source == nil || id == 0 {
 		return Node{}
 	}
-	n.nav.Lock()
-	child := n.node.ChildByFieldName(name)
-	n.nav.Unlock()
-	if child == nil {
-		return wrapNode(nil, n.source)
+	for i, end := n.index+1, n.nodes[n.index].next; i < end; i = n.nodes[i].next {
+		if n.nodes[i].field == id {
+			return Node{n.source, i}
+		}
 	}
-	up := n
-	return Node{node: child, source: n.source, up: &up}
+	return Node{}
 }
 
 // NamedChildren returns this node's named children without comments, which the
@@ -586,38 +572,15 @@ func (n Node) NamedChildrenWithComments() []Node {
 	return n.children(true)
 }
 
-// maxIndexedChildren is the widest node whose children are fetched by index.
-// Tree-sitter counts siblings from the first one on each indexed fetch, so wider
-// nodes use a cursor. A cursor costs an allocation, which narrow nodes avoid.
-const maxIndexedChildren = 16
-
 // children returns this node's children in source order, or only the named ones.
 func (n Node) children(named bool) []Node {
-	if n.node == nil {
+	if n.source == nil {
 		return nil
 	}
-	n.nav.Lock()
-	defer n.nav.Unlock()
-	count, fetch := int(n.node.ChildCount()), n.node.Child
-	if named {
-		count, fetch = int(n.node.NamedChildCount()), n.node.NamedChild
-	}
-	if count == 0 {
-		return nil
-	}
-	up := n
-	children := make([]Node, 0, count)
-	if n.node.ChildCount() <= maxIndexedChildren {
-		for i := range count {
-			children = append(children, Node{node: fetch(i), source: n.source, up: &up})
-		}
-		return children
-	}
-	cursor := sitter.NewTreeCursor(n.node)
-	defer cursor.Close()
-	for ok := cursor.GoToFirstChild(); ok; ok = cursor.GoToNextSibling() {
-		if child := cursor.CurrentNode(); !named || child.IsNamed() {
-			children = append(children, Node{node: child, source: n.source, up: &up})
+	var children []Node
+	for i, end := n.index+1, n.nodes[n.index].next; i < end; i = n.nodes[i].next {
+		if child := (Node{n.source, i}); !named || child.isNamed() {
+			children = append(children, child)
 		}
 	}
 	return children
@@ -626,48 +589,62 @@ func (n Node) children(named bool) []Node {
 // ChildrenTouching returns the named children whose span contains the byte offset
 // or ends at it, in source order. It does not visit the other children.
 func (n Node) ChildrenTouching(offset int) []Node {
-	if n.node == nil || offset < n.StartByte() || offset > n.EndByte() {
+	if n.source == nil || offset < n.StartByte() || offset > n.EndByte() {
 		return nil
 	}
-	n.nav.Lock()
-	defer n.nav.Unlock()
-	up := n
+	// Starts never decrease in depth-first order, so the last descendant starting
+	// at or before offset is in the last child that does. Go back from there.
+	descendants := n.nodes[n.index+1 : n.nodes[n.index].next]
+	last := n.index + int32(sort.Search(len(descendants), func(i int) bool {
+		return int(descendants[i].start) > offset
+	}))
 	var touching []Node
-	cursor := sitter.NewTreeCursor(n.node)
-	defer cursor.Close()
-	for ok := cursor.GoToFirstChildForByte(uint32(offset)) >= 0; ok; ok = cursor.GoToNextSibling() {
-		child := cursor.CurrentNode()
-		if int(child.StartByte()) > offset {
+	for last > n.index {
+		child := last
+		for n.nodes[child].parent != n.index {
+			child = n.nodes[child].parent
+		}
+		if int(n.nodes[child].end) < offset {
 			break
 		}
-		if child.IsNamed() {
-			touching = append(touching, Node{node: child, source: n.source, up: &up})
+		if node := (Node{n.source, child}); node.isNamed() {
+			touching = append(touching, node)
 		}
+		last = child - 1
 	}
+	slices.Reverse(touching)
 	return touching
 }
 
 // Parent returns the node's parent, or the zero Node at the root.
 func (n Node) Parent() Node {
-	if n.up == nil {
-		return Node{source: n.source}
+	if n.source == nil || n.nodes[n.index].parent < 0 {
+		return Node{}
 	}
-	return *n.up
+	return Node{n.source, n.nodes[n.index].parent}
 }
 
-// IsZero reports whether this wrapper has no underlying node.
+// IsZero reports whether this is the zero Node, which stands for no node.
 func (n Node) IsZero() bool {
-	return n.node == nil || n.node.IsNull()
+	return n.source == nil
 }
 
 // IsMissing reports whether this node is a tree-sitter missing node.
 func (n Node) IsMissing() bool {
-	return n.node != nil && n.node.IsMissing()
+	return n.flag(flagMissing)
 }
 
 // HasError reports whether this node is or contains a syntax error.
 func (n Node) HasError() bool {
-	return n.node != nil && n.node.HasError()
+	return n.flag(flagError)
+}
+
+func (n Node) isNamed() bool {
+	return n.flag(flagNamed)
+}
+
+func (n Node) flag(flag uint8) bool {
+	return n.source != nil && n.nodes[n.index].flags&flag != 0
 }
 
 // Typed wrappers used by early static analysis.
@@ -725,25 +702,6 @@ func (b Binding) Expression() Node {
 // Elements returns named list elements.
 func (l List) Elements() []Node {
 	return l.NamedChildren()
-}
-
-func walkNode(node Node, fn func(Node) bool) {
-	if node.IsZero() {
-		return
-	}
-	if !fn(node) {
-		return
-	}
-	for _, child := range node.NamedChildrenWithComments() {
-		walkNode(child, fn)
-	}
-}
-
-func wrapNode(node *sitter.Node, src *source) Node {
-	if node == nil || node.IsNull() {
-		return Node{source: src}
-	}
-	return Node{node: node, source: src}
 }
 
 func cloneBytes(content []byte) []byte {

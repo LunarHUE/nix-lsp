@@ -134,7 +134,6 @@ func syntaxDiagnostics(ctx context.Context, tree *syntax.Tree, data *dataset.Sna
 	if err != nil {
 		return nil, err
 	}
-	defer repair.Close()
 	found := scopes.SyntaxErrors(repair)
 	diagnostics := make([]syntax.Diagnostic, len(found))
 	for i, e := range found {

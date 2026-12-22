@@ -75,31 +75,19 @@ func Repair(ctx context.Context, tree *Tree) (*RepairResult, error) {
 		count := next.ErrorCount()
 		switch {
 		case count == 0:
-			r.Close()
 			r.Tree, r.Inserted, r.Status = next, inserted, RepairClean
 			return r, nil
 		case len(try) == 1 && count < errors:
-			r.Close()
 			r.Tree, r.Inserted, r.Status = next, inserted, RepairPartial
 			errors = count
 			candidates = r.candidates(tried)
 		default:
-			next.tree.Close()
 			if len(try) == 1 {
 				candidates = candidates[1:]
 			}
 		}
 	}
 	return r, nil
-}
-
-// Close frees the repaired tree now instead of when the garbage collector gets to
-// it, which does not see how much memory the parser holds. Neither the tree nor
-// its nodes may be used afterwards. The original tree stays usable.
-func (r *RepairResult) Close() {
-	if r.Tree != r.original {
-		r.Tree.tree.Close()
-	}
 }
 
 // candidates returns the original offsets where the current tree lacks a ';',

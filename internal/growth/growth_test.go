@@ -175,7 +175,6 @@ var known = map[string]string{
 	"deep-concat: all paths":          "step 4, stop the walk at strings",
 	"deep-concat: request/definition": "step 4, stop the walk at strings",
 	"deep-concat: request/hover":      "step 4, stop the walk at strings",
-	"workspace: index":                "step 8, tracked set and eviction by path",
 }
 
 // TestGrowth runs every stage on every shape at two sizes and compares the steps
@@ -252,8 +251,14 @@ func workspace(t testing.TB, files int) string {
 	return dir
 }
 
-// index opens dir as a workspace and waits for the initial indexing.
+// index opens dir as a workspace, waits for the initial indexing and closes it.
 func index(t testing.TB, dir string) {
+	t.Helper()
+	openWorkspace(t, dir).Close()
+}
+
+// openWorkspace opens dir as a workspace and waits for the initial indexing.
+func openWorkspace(t testing.TB, dir string) *server.Handler {
 	t.Helper()
 	uri, err := project.PathToURI(dir)
 	if err != nil {
@@ -267,13 +272,13 @@ func index(t testing.TB, dir string) {
 		t.Fatal(err)
 	}
 	handler := server.NewHandler()
-	defer handler.Close()
 	if _, err := handler.Handle(context.Background(), lsp.MethodInitialize, params); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := handler.WaitForWorkspace(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	return handler
 }
 
 func BenchmarkStage(b *testing.B) {

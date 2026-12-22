@@ -13,11 +13,7 @@ import (
 // before the fixer's assumptions silently rot.
 func sexp(t *testing.T, src string) string {
 	t.Helper()
-	tree, err := Parse([]byte(src))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	return tree.tree.RootNode().String()
+	return treeSitterRoot(t, src).String()
 }
 
 // repairCase pins, for one broken input, both its raw recovery S-expression and
@@ -64,7 +60,7 @@ func TestRepairFixesMissingSemicolon(t *testing.T) {
 			}
 			// (a) the repaired tree has no errors.
 			if res.Tree.Root().HasError() {
-				t.Errorf("repaired tree still has errors\nsexp: %s", res.Tree.tree.RootNode().String())
+				t.Errorf("repaired tree still has errors\nsexp: %s", sexp(t, string(res.Tree.content)))
 			}
 			// (b) the repaired source equals the expected fixed source.
 			if got := string(res.Tree.Content()); got != tc.wantFixed {
@@ -126,7 +122,7 @@ func TestRepairMultipleSemicolonsAndMapping(t *testing.T) {
 		t.Fatal("Status = untouched")
 	}
 	if res.Tree.Root().HasError() {
-		t.Fatalf("repaired tree still has errors\nsexp: %s", res.Tree.tree.RootNode().String())
+		t.Fatalf("repaired tree still has errors\nsexp: %s", sexp(t, string(res.Tree.content)))
 	}
 	want := "{ x = 1;\n  y = 2;\n  z = 3; }"
 	if got := string(res.Tree.Content()); got != want {

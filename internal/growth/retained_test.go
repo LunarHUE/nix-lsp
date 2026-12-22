@@ -1,0 +1,57 @@
+package growth
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
+)
+
+// maxRetained is what a closed file without diagnostics may cost in live heap
+// once indexing is done. Its path and URI alone are about 250 bytes.
+const maxRetained = 1500
+
+// TestRetainedPerClosedFile indexes files of 8 KB and of 64 KB. Neither may keep
+// more than maxRetained bytes each, so no text, tree or scope stays behind.
+func TestRetainedPerClosedFile(t *testing.T) {
+	const files = 60
+	for _, count := range []int{200, 1600} {
+		dir := t.TempDir()
+		source := []byte("{ q }:\n{\n" + lines(count, "  /* a comment */\n  x# = [ q ./f0.nix ];\n") + "}\n")
+		for i := range files {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d.nix", i)), source, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The first index also fills caches that are shared by every workspace.
+		index(t, dir)
+		before := liveHeap()
+		handler := openWorkspace(t, dir)
+		indexed := (liveHeap() - before) / files
+		// A workspace symbol search reads every closed file again.
+		if _, err := handler.Handle(context.Background(), lsp.MethodWorkspaceSymbol, json.RawMessage(`{"query":"no such name"}`)); err != nil {
+			t.Fatal(err)
+		}
+		searched := (liveHeap() - before) / files
+		handler.Close()
+		t.Logf("%d bytes of source: %d bytes retained per file after indexing, %d after a symbol search", len(source), indexed, searched)
+		if indexed > maxRetained || searched > maxRetained {
+			t.Errorf("a closed file of %d bytes keeps %d bytes after indexing and %d after a symbol search, want at most %d",
+				len(source), indexed, searched, maxRetained)
+		}
+	}
+}
+
+func liveHeap() int {
+	// The second collection frees what finalizers released after the first.
+	runtime.GC()
+	runtime.GC()
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return int(stats.HeapAlloc)
+}

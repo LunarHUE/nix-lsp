@@ -24,10 +24,6 @@ const (
 import "sync/atomic"
 
 var Steps atomic.Int64
-
-// Index charges an indexed child fetch what it costs in C, which counts siblings
-// from the first one.
-func Index(i int) int { Steps.Add(int64(i)); return i }
 `
 	enableSource = `package growth
 
@@ -120,11 +116,6 @@ func instrument(source []byte, fset *token.FileSet, file *ast.File) string {
 			count(node.Body)
 		case *ast.RangeStmt:
 			count(node.Body)
-		case *ast.CallExpr:
-			if file.Name.Name == "syntax" && isIndexedChild(node) {
-				insert(node.Args[0].Pos(), "growthwork.Index(")
-				insert(node.Args[0].End(), ")")
-			}
 		}
 		return true
 	})
@@ -137,49 +128,19 @@ func instrument(source []byte, fset *token.FileSet, file *ast.File) string {
 		last = in.at
 	}
 	out.Write(source[last:])
-	out.WriteString("\nvar _ = growthwork.Index\n")
+	out.WriteString("\nvar _ = &growthwork.Steps\n")
 	return out.String()
 }
 
-func isIndexedChild(call *ast.CallExpr) bool {
-	selector, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && len(call.Args) == 1 && (selector.Sel.Name == "Child" || selector.Sel.Name == "NamedChild")
-}
-
-// TestTreeNavigationStaysInChildren keeps the two quadratic tree-sitter calls out
-// of new code: an indexed child fetch counts siblings from the first one, and a
-// parent lookup descends from the root. Only package syntax can reach the
-// tree-sitter nodes that have them.
-func TestTreeNavigationStaysInChildren(t *testing.T) {
-	const treeSitter = `"github.com/smacker/go-tree-sitter"`
-	err := eachSource("..", func(path string, _ []byte, fset *token.FileSet, file *ast.File) error {
+// TestOnlyParserUsesTreeSitter keeps tree-sitter's nodes out of the module. They
+// live in C memory the garbage collector cannot see, and their child and parent
+// lookups are quadratic. Package syntax links the library with a blank import.
+func TestOnlyParserUsesTreeSitter(t *testing.T) {
+	err := eachSource("..", func(path string, _ []byte, _ *token.FileSet, file *ast.File) error {
 		for _, spec := range file.Imports {
-			if spec.Path.Value == treeSitter && file.Name.Name != "syntax" {
-				t.Errorf("%s imports tree-sitter; use package syntax", path)
+			if strings.Contains(spec.Path.Value, "go-tree-sitter") && (file.Name.Name != "syntax" || spec.Name == nil || spec.Name.Name != "_") {
+				t.Errorf("%s uses tree-sitter nodes; use package syntax", path)
 			}
-		}
-		if file.Name.Name != "syntax" {
-			return nil
-		}
-		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "children" {
-				continue
-			}
-			ast.Inspect(decl, func(node ast.Node) bool {
-				call, ok := node.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				if isIndexedChild(call) {
-					t.Errorf("%s fetches a child by index; use Node.children", fset.Position(call.Pos()))
-				}
-				if fn, ok := call.Fun.(*ast.SelectorExpr); ok && fn.Sel.Name == "Parent" {
-					if owner, ok := fn.X.(*ast.SelectorExpr); ok && owner.Sel.Name == "node" {
-						t.Errorf("%s asks tree-sitter for a parent; use Node.Parent", fset.Position(call.Pos()))
-					}
-				}
-				return true
-			})
 		}
 		return nil
 	})

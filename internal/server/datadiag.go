@@ -6,6 +6,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/edit"
+	"github.com/wesleybaldwin/nix-lsp/internal/memo"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -20,8 +21,8 @@ import (
 // diagnostics for the file at fileID, with their suggested replacements, or nil
 // when neither dataset is loaded or the tree cannot be parsed. Asking for a
 // snapshot starts loading that dataset; the load runs this again when it lands.
-func (h *Handler) datasetDiagnostics(ctx context.Context, fileID string) []datadiag.Diagnostic {
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
+func (h *Handler) datasetDiagnostics(ctx context.Context, engine *memo.Engine, fileID string) []datadiag.Diagnostic {
+	tree, err := facts.ParseTree(ctx, engine, fileID)
 	if err != nil || tree == nil {
 		return nil
 	}
@@ -51,7 +52,7 @@ func (h *Handler) datasetDiagnostics(ctx context.Context, fileID string) []datad
 // appended (computeFileDiagnostics) rather than in the memoized static set; the
 // datadiag helper copies before changing any message, so the memoized slice is
 // never mutated. With no index or an unparseable file it returns diags unchanged.
-func (h *Handler) enrichSyntaxDiagnostics(ctx context.Context, fileID string, diags []syntax.Diagnostic) []syntax.Diagnostic {
+func (h *Handler) enrichSyntaxDiagnostics(ctx context.Context, engine *memo.Engine, fileID string, diags []syntax.Diagnostic) []syntax.Diagnostic {
 	if len(diags) == 0 {
 		return diags
 	}
@@ -59,11 +60,11 @@ func (h *Handler) enrichSyntaxDiagnostics(ctx context.Context, fileID string, di
 	if data == nil {
 		return diags
 	}
-	errors, err := facts.SyntaxErrors(ctx, h.memo, fileID)
+	errors, err := facts.SyntaxErrors(ctx, engine, fileID)
 	if err != nil || len(errors) == 0 {
 		return diags
 	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
+	tree, err := facts.ParseTree(ctx, engine, fileID)
 	if err != nil {
 		return diags
 	}
@@ -91,7 +92,7 @@ func (h *Handler) datasetCodeActions(ctx context.Context, fileID, uri string, re
 		return nil
 	}
 	var actions []CodeAction
-	for _, d := range h.datasetDiagnostics(ctx, fileID) {
+	for _, d := range h.datasetDiagnostics(ctx, h.memo, fileID) {
 		if len(d.Suggestions) == 0 || !rangesOverlap(d.Range, requested) {
 			continue
 		}

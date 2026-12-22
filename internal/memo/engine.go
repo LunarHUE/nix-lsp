@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"sync"
 )
@@ -41,13 +42,19 @@ type Engine struct {
 	reverse map[Key]map[Key]struct{}
 
 	recomputes map[Key]uint64
+
+	// parent answers for the inputs a scratch engine does not have itself.
+	parent *Engine
 }
 
 type entry struct {
 	value any
-	deps  map[Key]struct{}
+	// deps maps each key the query read to the version it read.
+	deps  map[Key]uint64
 	dirty bool
 	input bool
+	// version goes up each time a changed value replaces an old one.
+	version uint64
 }
 
 // Context is passed to query functions and records dependency reads.
@@ -55,7 +62,7 @@ type Context struct {
 	engine  *Engine
 	current Key
 	stack   map[Key]struct{}
-	deps    map[Key]struct{}
+	deps    map[Key]uint64
 }
 
 // Stats captures observable engine behavior for tests and diagnostics.
@@ -72,6 +79,19 @@ func New() *Engine {
 		reverse:    make(map[Key]map[Key]struct{}),
 		recomputes: make(map[Key]uint64),
 	}
+}
+
+// Scratch returns an engine with e's queries that reads e's inputs. It stores
+// everything it computes itself, so dropping it frees all of that at once. A
+// scratch engine is for one short computation, because a later change to an input
+// of e does not invalidate what it stored.
+func (e *Engine) Scratch() *Engine {
+	scratch := New()
+	scratch.parent = e
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	maps.Copy(scratch.queries, e.queries)
+	return scratch
 }
 
 // Register installs a query function for kind.
@@ -92,7 +112,7 @@ func (e *Engine) SetInput(key Key, value any) {
 		return
 	}
 	e.removeDepsLocked(key)
-	e.entries[key] = entry{value: value, deps: map[Key]struct{}{}, input: true}
+	e.entries[key] = entry{value: value, input: true, version: old.version + 1}
 	e.markDependentsDirtyLocked(key)
 }
 
@@ -144,14 +164,14 @@ func (e *Engine) Len() int {
 
 // Get returns key's value, recomputing it lazily when dirty.
 func (e *Engine) Get(ctx context.Context, key Key) (any, error) {
-	return e.get(ctx, key, nil)
+	value, _, err := e.get(ctx, key, nil)
+	return value, err
 }
 
 func (c *Context) Get(ctx context.Context, key Key) (any, error) {
-	if c != nil {
-		c.deps[key] = struct{}{}
-	}
-	return c.engine.get(ctx, key, c.stack)
+	value, version, err := c.engine.get(ctx, key, c.stack)
+	c.deps[key] = version
+	return value, err
 }
 
 // Dependencies returns a snapshot of key's recorded dependencies.
@@ -182,12 +202,13 @@ func (e *Engine) Stats() Stats {
 	return Stats{Entries: len(e.entries), Recomputes: recomputes}
 }
 
-func (e *Engine) get(ctx context.Context, key Key, stack map[Key]struct{}) (any, error) {
+// get returns the value of key and the version of its entry.
+func (e *Engine) get(ctx context.Context, key Key, stack map[Key]struct{}) (any, uint64, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if _, ok := stack[key]; ok {
-		return nil, fmt.Errorf("%w: %s", ErrCycle, key)
+		return nil, 0, fmt.Errorf("%w: %s", ErrCycle, key)
 	}
 
 	e.mu.RLock()
@@ -195,14 +216,17 @@ func (e *Engine) get(ctx context.Context, key Key, stack map[Key]struct{}) (any,
 	query := e.queries[key.Kind]
 	if hasEntry && !item.dirty {
 		e.mu.RUnlock()
-		return item.value, nil
+		return item.value, item.version, nil
 	}
 	if query == nil {
 		e.mu.RUnlock()
 		if hasEntry {
-			return item.value, nil
+			return item.value, item.version, nil
 		}
-		return nil, fmt.Errorf("%w: %s", ErrNoQuery, key.Kind)
+		if e.parent != nil {
+			return e.parent.get(ctx, key, nil)
+		}
+		return nil, 0, fmt.Errorf("%w: %s", ErrNoQuery, key.Kind)
 	}
 	e.mu.RUnlock()
 
@@ -212,18 +236,29 @@ func (e *Engine) get(ctx context.Context, key Key, stack map[Key]struct{}) (any,
 		engine:  e,
 		current: key,
 		stack:   nextStack,
-		deps:    make(map[Key]struct{}),
+		deps:    make(map[Key]uint64),
 	}
 
 	value, err := query(ctx, queryCtx, key)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	version := e.entries[key].version
+	if e.entries[key].dirty {
+		version++
+	}
+	// What the query read may have changed since. Its value is then out of date
+	// already, and nothing else would mark it so.
+	stale := false
+	for dep, read := range queryCtx.deps {
+		current, ok := e.entries[dep]
+		stale = stale || ok && (current.dirty || current.version != read)
+	}
 	e.removeDepsLocked(key)
-	e.entries[key] = entry{value: value, deps: queryCtx.deps}
+	e.entries[key] = entry{value: value, deps: queryCtx.deps, dirty: stale, version: version}
 	for dep := range queryCtx.deps {
 		if e.reverse[dep] == nil {
 			e.reverse[dep] = make(map[Key]struct{})
@@ -231,7 +266,7 @@ func (e *Engine) get(ctx context.Context, key Key, stack map[Key]struct{}) (any,
 		e.reverse[dep][key] = struct{}{}
 	}
 	e.recomputes[key]++
-	return value, nil
+	return value, version, nil
 }
 
 func (e *Engine) removeDepsLocked(key Key) {
