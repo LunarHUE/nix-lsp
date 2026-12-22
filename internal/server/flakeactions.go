@@ -8,6 +8,7 @@ import (
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
+	"github.com/wesleybaldwin/nix-lsp/internal/edit"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -42,15 +43,16 @@ func (h *Handler) flakeCodeActions(ctx context.Context, fileID, uri string, requ
 	}
 
 	var actions []CodeAction
-	actions = append(actions, unusedInputActions(model, diagnostics, tree.Content(), uri, requested)...)
-	actions = append(actions, danglingFollowsActions(model, diagnostics, uri, requested)...)
+	actions = append(actions, unusedInputActions(ctx, model, diagnostics, tree, uri, requested)...)
+	actions = append(actions, danglingFollowsActions(ctx, model, diagnostics, tree, uri, requested)...)
 	return actions
 }
 
 // unusedInputActions offers, for each unused-input diagnostic overlapping the
 // requested range, a "Remove input" edit plus (when the outputs formals accept
 // it) an "Add to outputs" edit. Both anchor the same diagnostic.
-func unusedInputActions(file *flake.File, diagnostics []syntax.Diagnostic, content []byte, uri string, requested syntax.Range) []CodeAction {
+func unusedInputActions(ctx context.Context, file *flake.File, diagnostics []syntax.Diagnostic, tree *syntax.Tree, uri string, requested syntax.Range) []CodeAction {
+	content := tree.Content()
 	var actions []CodeAction
 	for _, in := range file.Inputs {
 		if !rangesOverlap(in.NameRange, requested) {
@@ -60,66 +62,45 @@ func unusedInputActions(file *flake.File, diagnostics []syntax.Diagnostic, conte
 		if !ok {
 			continue
 		}
-		protoDiags := toProtocolDiagnostics([]syntax.Diagnostic{diag})
-		if action, ok := removeInputAction(in, content, uri, protoDiags); ok {
-			actions = append(actions, action)
+		if edits, ok := edit.Delete(content, in.Targets...); ok {
+			actions = appendEditAction(ctx, actions, fmt.Sprintf("Remove input '%s'", in.Name), diag, tree, uri, edits)
 		}
-		if action, ok := addInputToOutputsAction(file, in, uri, protoDiags); ok {
-			actions = append(actions, action)
+		if file.Outputs == nil {
+			continue
+		}
+		if edits, ok := edit.InsertFormal(file.Outputs.FormalSlot, in.Name); ok {
+			actions = appendEditAction(ctx, actions, fmt.Sprintf("Add '%s' to outputs", in.Name), diag, tree, uri, edits)
 		}
 	}
 	return actions
 }
 
-// removeInputAction deletes every binding that contributed to in. Each deletion
-// covers the whole binding (including its trailing semicolon), expanded to full
-// lines when the binding sits alone on its line(s). Edits are sorted descending
-// by start position so sequential application never invalidates an earlier one.
-func removeInputAction(in *flake.Input, content []byte, uri string, diags []protocolDiagnostic) (CodeAction, bool) {
-	if len(in.BindingRanges) == 0 {
-		return CodeAction{}, false
+// appendEditAction appends a quick fix for diag that applies edits, unless
+// applying them would add a syntax error.
+func appendEditAction(ctx context.Context, actions []CodeAction, title string, diag syntax.Diagnostic, tree *syntax.Tree, uri string, edits []edit.Edit) []CodeAction {
+	if !edit.Check(ctx, tree.Content(), edits) {
+		return actions
 	}
-	edits := make([]TextEdit, 0, len(in.BindingRanges))
-	for _, r := range in.BindingRanges {
-		edits = append(edits, TextEdit{Range: toProtocolRange(expandDeletionRange(r, content)), NewText: ""})
+	textEdits := make([]TextEdit, 0, len(edits))
+	for _, e := range edits {
+		textEdits = append(textEdits, TextEdit{
+			Range:   protocolRange{Start: toProtocolPosition(tree.PositionAt(e.Start)), End: toProtocolPosition(tree.PositionAt(e.End))},
+			NewText: e.Text,
+		})
 	}
-	sort.SliceStable(edits, func(i, j int) bool {
-		return protocolRangeLess(edits[j].Range, edits[i].Range)
+	return append(actions, CodeAction{
+		Title:       title,
+		Kind:        "quickfix",
+		Diagnostics: toProtocolDiagnostics([]syntax.Diagnostic{diag}),
+		Edit:        &WorkspaceEdit{Changes: map[string][]TextEdit{uri: textEdits}},
 	})
-	return CodeAction{
-		Title:       fmt.Sprintf("Remove input '%s'", in.Name),
-		Kind:        "quickfix",
-		Diagnostics: diags,
-		Edit:        &WorkspaceEdit{Changes: map[string][]TextEdit{uri: edits}},
-	}, true
-}
-
-// addInputToOutputsAction inserts `, <name>` after the last outputs formal so an
-// unused input becomes consumed. It applies only to a strict formals list with a
-// known insert anchor, and never when the input is already a formal.
-func addInputToOutputsAction(file *flake.File, in *flake.Input, uri string, diags []protocolDiagnostic) (CodeAction, bool) {
-	out := file.Outputs
-	if out == nil || !out.HasFormals || !out.HasInsertAnchor {
-		return CodeAction{}, false
-	}
-	if _, present := out.Formals[in.Name]; present {
-		return CodeAction{}, false
-	}
-	anchor := toProtocolPosition(out.InsertAnchor)
-	edit := TextEdit{Range: protocolRange{Start: anchor, End: anchor}, NewText: ", " + in.Name}
-	return CodeAction{
-		Title:       fmt.Sprintf("Add '%s' to outputs", in.Name),
-		Kind:        "quickfix",
-		Diagnostics: diags,
-		Edit:        &WorkspaceEdit{Changes: map[string][]TextEdit{uri: {edit}}},
-	}, true
 }
 
 // danglingFollowsActions offers up to three did-you-mean replacements for each
 // dangling follows target overlapping the requested range. Each edit rewrites
 // the whole target string literal, preserving any nested path after the first
 // slash.
-func danglingFollowsActions(file *flake.File, diagnostics []syntax.Diagnostic, uri string, requested syntax.Range) []CodeAction {
+func danglingFollowsActions(ctx context.Context, file *flake.File, diagnostics []syntax.Diagnostic, tree *syntax.Tree, uri string, requested syntax.Range) []CodeAction {
 	names := declaredInputNames(file)
 	var actions []CodeAction
 	consider := func(target string, r syntax.Range) {
@@ -130,16 +111,11 @@ func danglingFollowsActions(file *flake.File, diagnostics []syntax.Diagnostic, u
 		if !ok {
 			return
 		}
-		protoDiags := toProtocolDiagnostics([]syntax.Diagnostic{diag})
 		seg, rest := splitFollowsTarget(target)
+		start, end := tree.OffsetAt(r.Start), tree.OffsetAt(r.End)
 		for _, name := range suggestFollowsNames(seg, names) {
-			edit := TextEdit{Range: toProtocolRange(r), NewText: "\"" + name + rest + "\""}
-			actions = append(actions, CodeAction{
-				Title:       fmt.Sprintf("Change follows target to '%s'", name),
-				Kind:        "quickfix",
-				Diagnostics: protoDiags,
-				Edit:        &WorkspaceEdit{Changes: map[string][]TextEdit{uri: {edit}}},
-			})
+			edits := []edit.Edit{{Start: start, End: end, Text: syntax.QuoteString(name + rest)}}
+			actions = appendEditAction(ctx, actions, fmt.Sprintf("Change follows target to '%s'", name), diag, tree, uri, edits)
 		}
 	}
 	for _, in := range file.Inputs {
@@ -162,38 +138,6 @@ func matchDiagnostic(diagnostics []syntax.Diagnostic, code string, r syntax.Rang
 		}
 	}
 	return syntax.Diagnostic{}, false
-}
-
-// expandDeletionRange grows r to cover its full line(s) plus the trailing
-// newline when only whitespace surrounds the binding on those lines; otherwise
-// it returns r unchanged so an inline binding is deleted exactly.
-func expandDeletionRange(r syntax.Range, content []byte) syntax.Range {
-	lines := strings.Split(string(content), "\n")
-	if r.Start.Line < 0 || r.Start.Line >= len(lines) || r.End.Line < 0 || r.End.Line >= len(lines) {
-		return r
-	}
-	first := []rune(lines[r.Start.Line])
-	last := []rune(lines[r.End.Line])
-	if r.Start.Character > len(first) || !allWhitespace(first[:r.Start.Character]) {
-		return r
-	}
-	if r.End.Character > len(last) || !allWhitespace(last[r.End.Character:]) {
-		return r
-	}
-	return syntax.Range{
-		Start: syntax.Position{Line: r.Start.Line, Character: 0},
-		End:   syntax.Position{Line: r.End.Line + 1, Character: 0},
-	}
-}
-
-// allWhitespace reports whether every rune in rs is a space or tab.
-func allWhitespace(rs []rune) bool {
-	for _, ru := range rs {
-		if ru != ' ' && ru != '\t' {
-			return false
-		}
-	}
-	return true
 }
 
 // declaredInputNames returns the names of every declared input.

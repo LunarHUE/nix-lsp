@@ -1,7 +1,6 @@
 package syntax
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -51,7 +50,7 @@ var repairCases = []repairCase{
 	},
 }
 
-func TestRepairParseFixesMissingSemicolon(t *testing.T) {
+func TestRepairFixesMissingSemicolon(t *testing.T) {
 	for _, tc := range repairCases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Pin the raw recovery shape first (dump-before-code).
@@ -59,12 +58,9 @@ func TestRepairParseFixesMissingSemicolon(t *testing.T) {
 				t.Fatalf("recovery S-expression drifted:\n got: %s\nwant: %s", got, tc.wantSexp)
 			}
 
-			res, err := RepairParse(context.Background(), []byte(tc.src))
-			if err != nil {
-				t.Fatalf("RepairParse: %v", err)
-			}
-			if !res.Repaired {
-				t.Fatalf("Repaired = false, want true for %q", tc.src)
+			res := repaired(t, tc.src)
+			if res.Status == RepairUntouched {
+				t.Fatalf("Status = untouched for %q", tc.src)
 			}
 			// (a) the repaired tree has no errors.
 			if res.Tree.Root().HasError() {
@@ -80,17 +76,14 @@ func TestRepairParseFixesMissingSemicolon(t *testing.T) {
 	}
 }
 
-func TestRepairParseCleanInputIsUntouched(t *testing.T) {
+func TestRepairCleanInputIsUntouched(t *testing.T) {
 	src := "{ x = 1; y = 2; }"
-	res, err := RepairParse(context.Background(), []byte(src))
-	if err != nil {
-		t.Fatalf("RepairParse: %v", err)
+	res := repaired(t, src)
+	if res.Status != RepairUntouched {
+		t.Errorf("Status = repaired for clean input")
 	}
-	if res.Repaired {
-		t.Errorf("Repaired = true for clean input")
-	}
-	if len(res.Edits) != 0 {
-		t.Errorf("Edits = %v, want none for clean input", res.Edits)
+	if len(res.Inserted) != 0 {
+		t.Errorf("Inserted = %v, want none for clean input", res.Inserted)
 	}
 	if got := string(res.Tree.Content()); got != src {
 		t.Errorf("content = %q, want unchanged %q", got, src)
@@ -100,23 +93,20 @@ func TestRepairParseCleanInputIsUntouched(t *testing.T) {
 	}
 }
 
-func TestRepairParseUnrepairableInputKeepsOriginal(t *testing.T) {
+func TestRepairUnrepairableInputKeepsOriginal(t *testing.T) {
 	// A lone attribute / unterminated string the missing-';' fixer does not touch:
-	// it must return the ORIGINAL tree with Repaired=false, never invent an edit.
+	// it must return the ORIGINAL tree with an untouched status, never invent an edit.
 	for _, src := range []string{
 		`{ "unterminated`,
 		`{ name }`,
 		`{ x = { y = 1 } }`, // whole-attrset ERROR blob, not a missing-';' shape
 	} {
-		res, err := RepairParse(context.Background(), []byte(src))
-		if err != nil {
-			t.Fatalf("RepairParse(%q): %v", src, err)
+		res := repaired(t, src)
+		if res.Status != RepairUntouched {
+			t.Errorf("Status = repaired for unrepairable %q", src)
 		}
-		if res.Repaired {
-			t.Errorf("Repaired = true for unrepairable %q", src)
-		}
-		if len(res.Edits) != 0 {
-			t.Errorf("Edits = %v for unrepairable %q, want none", res.Edits, src)
+		if len(res.Inserted) != 0 {
+			t.Errorf("Inserted = %v for unrepairable %q, want none", res.Inserted, src)
 		}
 		if got := string(res.Tree.Content()); got != src {
 			t.Errorf("content = %q, want original %q", got, src)
@@ -127,16 +117,13 @@ func TestRepairParseUnrepairableInputKeepsOriginal(t *testing.T) {
 	}
 }
 
-func TestRepairParseMultipleSemicolonsAndMapping(t *testing.T) {
+func TestRepairMultipleSemicolonsAndMapping(t *testing.T) {
 	// Two missing ';' in a row: the loop fixes both, and the edit list maps a
 	// position past both insertions correctly (nontrivial mapping case (c)).
 	src := "{ x = 1\n  y = 2\n  z = 3; }"
-	res, err := RepairParse(context.Background(), []byte(src))
-	if err != nil {
-		t.Fatalf("RepairParse: %v", err)
-	}
-	if !res.Repaired {
-		t.Fatal("Repaired = false, want true")
+	res := repaired(t, src)
+	if res.Status == RepairUntouched {
+		t.Fatal("Status = untouched")
 	}
 	if res.Tree.Root().HasError() {
 		t.Fatalf("repaired tree still has errors\nsexp: %s", res.Tree.tree.RootNode().String())
@@ -145,52 +132,24 @@ func TestRepairParseMultipleSemicolonsAndMapping(t *testing.T) {
 	if got := string(res.Tree.Content()); got != want {
 		t.Fatalf("repaired source = %q, want %q", got, want)
 	}
-	if len(res.Edits) != 2 {
-		t.Fatalf("Edits = %v, want 2 insertions", res.Edits)
+	if len(res.Inserted) != 2 {
+		t.Fatalf("Inserted = %v, want 2 insertions", res.Inserted)
 	}
 	assertOnlySemicolonInsertions(t, src, string(res.Tree.Content()))
 
-	// Original offset 0 is before every insertion: unchanged.
-	if got := res.MapOffset(0); got != 0 {
-		t.Errorf("MapOffset(0) = %d, want 0", got)
+	// Each ';' shifts what follows it by one. The end of a value stays before the
+	// ';' inserted there.
+	index := textpos.NewIndex([]byte(src))
+	for _, tc := range []struct{ off, want int }{
+		{0, 0},
+		{strings.Index(src, "1") + 1, strings.Index(want, "1") + 1},
+		{strings.Index(src, "2") + 1, strings.Index(want, "2") + 1},
+		{strings.Index(src, "3") + 1, strings.Index(want, "3") + 1},
+	} {
+		if got := res.Tree.OffsetAt(res.MapPosition(index.PositionAt(tc.off))); got != tc.want {
+			t.Errorf("offset %d maps to %d, want %d", tc.off, got, tc.want)
+		}
 	}
-	// The two ';' are inserted at original offsets 7 (end of "1") and 15 (end of
-	// "2"). A position after both shifts right by 2.
-	origEndOfThree := strings.Index(src, "3") + 1 // offset just past the "3"
-	if got := res.MapOffset(origEndOfThree); got != origEndOfThree+2 {
-		t.Errorf("MapOffset(%d) = %d, want %d", origEndOfThree, got, origEndOfThree+2)
-	}
-	// A position between the two insertions shifts by exactly one.
-	origEndOfTwo := strings.Index(src, "2") + 1
-	if got := res.MapOffset(origEndOfTwo); got != origEndOfTwo+1 {
-		t.Errorf("MapOffset(%d) = %d, want %d", origEndOfTwo, got, origEndOfTwo+1)
-	}
-	// The mapped position round-trips through the repaired content and lands on
-	// the same character it named in the original.
-	origPos := textpos.NewIndex([]byte(src)).PositionAt(origEndOfThree)
-	mapped := res.MapPosition(origPos)
-	if got := res.Tree.OffsetAt(mapped); got != origEndOfThree+2 {
-		t.Errorf("MapPosition round-trip byte = %d, want %d", got, origEndOfThree+2)
-	}
-}
-
-func TestRepairParseBounded(t *testing.T) {
-	// A deep pile of unterminated bindings settles well within the bound; this
-	// guards the loop terminates and does not exceed maxRepairIterations edits.
-	var b strings.Builder
-	b.WriteString("{")
-	for i := 0; i < 5; i++ {
-		b.WriteString(" a = 1")
-	}
-	b.WriteString(" }")
-	res, err := RepairParse(context.Background(), []byte(b.String()))
-	if err != nil {
-		t.Fatalf("RepairParse: %v", err)
-	}
-	if len(res.Edits) > maxRepairIterations {
-		t.Errorf("emitted %d edits, exceeds bound %d", len(res.Edits), maxRepairIterations)
-	}
-	assertOnlySemicolonInsertions(t, b.String(), string(res.Tree.Content()))
 }
 
 // assertOnlySemicolonInsertions verifies fixed is original with only ";" bytes

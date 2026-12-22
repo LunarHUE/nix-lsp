@@ -76,6 +76,7 @@ type input struct {
 	path     string
 	tree     *syntax.Tree
 	scopes   *scopes.File
+	repair   *syntax.RepairResult
 	syntax   []syntax.Diagnostic
 	middle   syntax.Position
 	options  *options.Index
@@ -94,7 +95,10 @@ func newInput(t testing.TB, source string) *input {
 		t.Fatal(err)
 	}
 	in.scopes = scopes.Analyze(in.tree)
-	in.syntax = in.tree.Diagnostics()
+	if in.repair, err = syntax.Repair(context.Background(), in.tree); err != nil {
+		t.Fatal(err)
+	}
+	in.syntax = in.repair.Diagnostics()
 	in.options, err = options.Parse([]byte(`{"services.openssh.enable":{"type":"boolean","loc":["services","openssh","enable"]}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -143,9 +147,9 @@ var stages = map[string]func(in *input){
 	"flake inputs":        func(in *input) { flake.AnalyzeInputs(in.tree) },
 	"option diagnostics":  func(in *input) { datadiag.OptionDiagnostics(in.tree, in.options) },
 	"option types":        func(in *input) { datadiag.OptionTypeDiagnostics(in.tree, in.options) },
-	"repair":              func(in *input) { syntax.RepairParse(context.Background(), in.source) },
+	"repair":              func(in *input) { syntax.Repair(context.Background(), in.tree) },
 	"enrichment": func(in *input) {
-		datadiag.EnrichSyntaxDiagnostics(context.Background(), in.tree, in.options, in.syntax)
+		datadiag.EnrichSyntaxDiagnostics(in.tree, scopes.SyntaxErrors(in.repair), in.options, in.syntax)
 	},
 	"option path":          func(in *input) { scopes.OptionPathAt(in.tree, in.middle) },
 	"package path":         func(in *input) { scopes.WithPkgsAttrAt(in.scopes, in.tree, in.middle) },
@@ -168,7 +172,6 @@ func request(method string) func(in *input) {
 // change that fixes each. Delete an entry once its case passes.
 var known = map[string]string{
 	"deep-let: scopes":                "no step: a lookup visits every enclosing scope",
-	"no-semicolon: enrichment":        "step 2, bindingAt using ChildrenTouching",
 	"deep-concat: all paths":          "step 4, stop the walk at strings",
 	"deep-concat: request/definition": "step 4, stop the walk at strings",
 	"deep-concat: request/hover":      "step 4, stop the walk at strings",

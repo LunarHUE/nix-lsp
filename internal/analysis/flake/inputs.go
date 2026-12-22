@@ -30,11 +30,12 @@ type Input struct {
 	HasTopFollows   bool
 	Flake           *bool
 	Follows         []FollowsEdge
-	// BindingRanges is the CST range of every binding entry that contributed to
-	// this input: the whole top-level binding in the sugar form
-	// (`inputs.foo.url = ...;`), and the inner `foo = ...;` binding inside the
-	// inputs attrset in the nested form. Ranges include the trailing semicolon.
-	BindingRanges []syntax.Range
+	// Targets covers every binding that contributed to this input: the whole
+	// top-level binding in the sugar form (`inputs.foo.url = ...;`), and the
+	// inner `foo = ...;` binding in the nested form. It is nil when any of them
+	// holds a syntax error, so the input can only be removed as a whole.
+	Targets []syntax.Target
+	broken  bool
 }
 
 // FollowsEdge is a nested `inputs.<child>.follows = "<target>"` override on an
@@ -52,11 +53,8 @@ type Outputs struct {
 	FormalsRange syntax.Range
 	HasEllipsis  bool
 	HasAtPattern bool
-	// InsertAnchor is the position immediately after the last formal's range end,
-	// where `, <name>` can be inserted to add an input to the outputs formals.
-	// HasInsertAnchor is false when there are zero formals.
-	InsertAnchor    syntax.Position
-	HasInsertAnchor bool
+	// FormalSlot is where another formal can go, zero when that is not certain.
+	FormalSlot syntax.FormalSlot
 }
 
 // AnalyzeInputs extracts the inputs and outputs model from the top-level
@@ -187,14 +185,11 @@ func parseOutputs(value syntax.Node) *Outputs {
 	}
 	out.HasFormals = true
 	out.FormalsRange = formals.Range()
+	out.FormalSlot, _ = formals.FormalSlot()
 	out.HasAtPattern = !node.ChildByFieldName("universal").IsZero()
 	for _, child := range formals.NamedChildren() {
 		switch child.Kind() {
 		case "formal":
-			// Children iterate in source order, so the last formal seen is the
-			// source-last one; its range end is where `, <name>` inserts.
-			out.InsertAnchor = child.Range().End
-			out.HasInsertAnchor = true
 			name := child.ChildByFieldName("name")
 			if !name.IsZero() && name.Kind() == "identifier" {
 				if _, exists := out.Formals[name.Text()]; !exists {
@@ -209,8 +204,7 @@ func parseOutputs(value syntax.Node) *Outputs {
 }
 
 // ensureInput returns the Input named name, creating it on first sight, and
-// records entry as one of the bindings that contributed to it (entry is the
-// whole binding node whose range covers the trailing semicolon).
+// records entry as one of the bindings that contributed to it.
 func ensureInput(byName map[string]*Input, file *File, name string, nameRange syntax.Range, entry syntax.Node) *Input {
 	input, ok := byName[name]
 	if !ok {
@@ -218,8 +212,11 @@ func ensureInput(byName map[string]*Input, file *File, name string, nameRange sy
 		byName[name] = input
 		file.Inputs = append(file.Inputs, input)
 	}
-	if !entry.IsZero() {
-		input.BindingRanges = append(input.BindingRanges, entry.Range())
+	target, healthy := entry.EditTarget()
+	if input.broken = input.broken || !healthy; input.broken {
+		input.Targets = nil
+	} else {
+		input.Targets = append(input.Targets, target)
 	}
 	return input
 }

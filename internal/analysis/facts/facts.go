@@ -20,7 +20,7 @@ const (
 	QueryFileInput       = "FileInput"
 	QueryWorkspace       = "Workspace"
 	QueryParseTree       = "ParseTree"
-	QueryRepairedTree    = "RepairedParseTree"
+	QuerySyntaxErrors    = "SyntaxErrors"
 	QueryImportEdges     = "ImportEdges"
 	QueryScopes          = "Scopes"
 	QueryFileDiagnostics = "FileDiagnostics"
@@ -62,7 +62,7 @@ func FileID(path, hash string) string {
 // Register installs the production analysis queries.
 func Register(engine *memo.Engine) {
 	engine.Register(QueryParseTree, parseTree)
-	engine.Register(QueryRepairedTree, repairedParseTree)
+	engine.Register(QuerySyntaxErrors, syntaxErrors)
 	engine.Register(QueryImportEdges, importEdges)
 	engine.Register(QueryScopes, scopesQuery)
 	engine.Register(QueryFlakeModel, flakeModel)
@@ -181,13 +181,9 @@ func ParseTreeKey(fileID string) memo.Key {
 	return memo.Key{Kind: QueryParseTree, ID: fileID}
 }
 
-// RepairedParseTreeKey returns the repaired-parse-tree query key for fileID. The
-// repaired tree caches under the ORIGINAL fileID: repaired source bytes are an
-// internal artifact of this query, never a new file input, so they mint no new
-// FileID and the entry is evicted with the rest of the file's subgraph on the
-// next edit.
-func RepairedParseTreeKey(fileID string) memo.Key {
-	return memo.Key{Kind: QueryRepairedTree, ID: fileID}
+// SyntaxErrorsKey returns the syntax-errors query key for fileID.
+func SyntaxErrorsKey(fileID string) memo.Key {
+	return memo.Key{Kind: QuerySyntaxErrors, ID: fileID}
 }
 
 // ImportEdgesKey returns the import edge query key for fileID.
@@ -263,21 +259,18 @@ func ParseTree(ctx context.Context, engine *memo.Engine, fileID string) (*syntax
 	return tree, nil
 }
 
-// RepairedParseTree reads the repaired parse tree for fileID from the memo
-// engine. fileID must be a composite produced by FileID(path, hash). The result
-// carries a well-formed tree for consumers that must walk a clean structure
-// (completion/hover context, option-path enrichment); its Repaired flag reports
-// whether any repair was applied, and its edit list maps positions back to the
-// original coordinates. Diagnostics never read this — they come from ParseTree,
-// the untouched original.
-func RepairedParseTree(ctx context.Context, engine *memo.Engine, fileID string) (*syntax.RepairResult, error) {
-	value, err := engine.Get(ctx, RepairedParseTreeKey(fileID))
+// SyntaxErrors reads the syntax errors of fileID from the memo engine, with every
+// missing-';' message checked by repairing the file. A file without errors gives
+// nil and costs nothing beyond its parse. fileID must be a composite produced by
+// FileID(path, hash), and the result must not be changed.
+func SyntaxErrors(ctx context.Context, engine *memo.Engine, fileID string) ([]scopes.SyntaxError, error) {
+	value, err := engine.Get(ctx, SyntaxErrorsKey(fileID))
 	if err != nil {
 		return nil, err
 	}
-	result, ok := value.(*syntax.RepairResult)
+	result, ok := value.([]scopes.SyntaxError)
 	if !ok {
-		return nil, fmt.Errorf("facts: RepairedParseTree returned %T", value)
+		return nil, fmt.Errorf("facts: SyntaxErrors returned %T", value)
 	}
 	return result, nil
 }
@@ -329,26 +322,19 @@ func parseTree(ctx context.Context, q *memo.Context, key memo.Key) (any, error) 
 	return syntax.ParseCtx(ctx, input.Content)
 }
 
-// repairedParseTree runs the bounded source-repair loop, but only when the plain
-// parse already has errors. On the happy path it depends on and returns the
-// memoized plain ParseTree wrapped with Repaired=false, so a clean file pays no
-// extra parse. On the broken path it reads the file content and runs
-// syntax.RepairParse, whose repaired bytes stay internal to this entry (they mint
-// no new FileID). Depending on both the plain tree and the file input keeps this
-// entry invalidated on every edit exactly like the rest of the file's subgraph.
-func repairedParseTree(ctx context.Context, q *memo.Context, key memo.Key) (any, error) {
+// syntaxErrors repairs the file, but keeps only what the repair found out. The
+// repaired tree is freed here.
+func syntaxErrors(ctx context.Context, q *memo.Context, key memo.Key) (any, error) {
 	tree, err := getParseTree(ctx, q, key.ID)
 	if err != nil {
 		return nil, err
 	}
-	if !tree.Root().HasError() {
-		return syntax.UnrepairedResult(tree), nil
-	}
-	input, err := getFileInput(ctx, q, key.ID)
+	repair, err := syntax.Repair(ctx, tree)
 	if err != nil {
 		return nil, err
 	}
-	return syntax.RepairParse(ctx, input.Content)
+	defer repair.Close()
+	return scopes.SyntaxErrors(repair), nil
 }
 
 func importEdges(ctx context.Context, q *memo.Context, key memo.Key) (any, error) {
@@ -413,7 +399,16 @@ func fileDiagnostics(ctx context.Context, q *memo.Context, key memo.Key) (any, e
 		return nil, err
 	}
 
-	diagnostics := tree.Diagnostics()
+	diagnostics := []syntax.Diagnostic{}
+	if tree.Root().HasError() {
+		syntaxErrors, err := getSyntaxErrors(ctx, q, key.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range syntaxErrors {
+			diagnostics = append(diagnostics, e.Diagnostic)
+		}
+	}
 	diagnostics = append(diagnostics, static.ImportDiagnostics(workspace, edges)...)
 	diagnostics = append(diagnostics, static.BindingDiagnostics(file, tree)...)
 
@@ -482,6 +477,18 @@ func getParseTree(ctx context.Context, q *memo.Context, fileID string) (*syntax.
 		return nil, fmt.Errorf("facts: ParseTree returned %T", value)
 	}
 	return tree, nil
+}
+
+func getSyntaxErrors(ctx context.Context, q *memo.Context, fileID string) ([]scopes.SyntaxError, error) {
+	value, err := q.Get(ctx, SyntaxErrorsKey(fileID))
+	if err != nil {
+		return nil, err
+	}
+	repaired, ok := value.([]scopes.SyntaxError)
+	if !ok {
+		return nil, fmt.Errorf("facts: SyntaxErrors returned %T", value)
+	}
+	return repaired, nil
 }
 
 func getScopes(ctx context.Context, q *memo.Context, fileID string) (*scopes.File, error) {

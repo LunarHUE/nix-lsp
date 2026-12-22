@@ -257,7 +257,7 @@ func TestAnalyzeInputs(t *testing.T) {
 	}
 }
 
-func TestAnalyzeInputsBindingRanges(t *testing.T) {
+func TestAnalyzeInputsTargets(t *testing.T) {
 	t.Run("sugar form records whole top-level bindings", func(t *testing.T) {
 		src := "{\n" +
 			"  inputs.hm.url = \"github:x/hm\";\n" +
@@ -268,16 +268,16 @@ func TestAnalyzeInputsBindingRanges(t *testing.T) {
 		if hm == nil {
 			t.Fatal("hm missing")
 		}
-		if len(hm.BindingRanges) != 2 {
-			t.Fatalf("BindingRanges = %d, want 2 (one per sugar binding)", len(hm.BindingRanges))
+		if len(hm.Targets) != 2 {
+			t.Fatalf("Targets = %d, want 2 (one per sugar binding)", len(hm.Targets))
 		}
-		// Each binding range covers its own line including the trailing semicolon.
+		// Each target covers its own line including the trailing semicolon.
 		for i, want := range []string{
 			"inputs.hm.url = \"github:x/hm\";",
 			"inputs.hm.flake = false;",
 		} {
-			if got := textAt(src, hm.BindingRanges[i]); got != want {
-				t.Errorf("BindingRanges[%d] text = %q, want %q", i, got, want)
+			if got := src[hm.Targets[i].Start():hm.Targets[i].End()]; got != want {
+				t.Errorf("Targets[%d] text = %q, want %q", i, got, want)
 			}
 		}
 	})
@@ -288,40 +288,32 @@ func TestAnalyzeInputsBindingRanges(t *testing.T) {
 			"}\n"
 		f := analyze(t, src)
 		hm := inputByName(f, "hm")
-		if hm == nil || len(hm.BindingRanges) != 1 {
-			t.Fatalf("hm BindingRanges = %+v, want one", hm)
+		if hm == nil || len(hm.Targets) != 1 {
+			t.Fatalf("hm Targets = %+v, want one", hm)
 		}
-		if got, want := textAt(src, hm.BindingRanges[0]), "hm.url = \"github:x/hm\";"; got != want {
+		if got, want := src[hm.Targets[0].Start():hm.Targets[0].End()], "hm.url = \"github:x/hm\";"; got != want {
 			t.Errorf("hm binding text = %q, want inner binding %q", got, want)
 		}
 	})
 }
 
-func TestAnalyzeInputsInsertAnchor(t *testing.T) {
-	src := `{ outputs = { self, nixpkgs }: {}; }`
-	f := analyze(t, src)
-	if f.Outputs == nil || !f.Outputs.HasInsertAnchor {
-		t.Fatalf("outputs = %+v, want an insert anchor", f.Outputs)
-	}
-	// The anchor sits immediately after the last formal (`nixpkgs`); inserting
-	// `, extra` there yields `{ self, nixpkgs, extra }`.
-	nixpkgs := f.Outputs.Formals["nixpkgs"]
-	if f.Outputs.InsertAnchor != nixpkgs.End {
-		t.Errorf("InsertAnchor = %+v, want end of last formal %+v", f.Outputs.InsertAnchor, nixpkgs.End)
+func TestAnalyzeInputsTargetsAbsentWhenBroken(t *testing.T) {
+	f := analyze(t, "{ inputs.hm.flake = false; inputs.hm.url = \"u\"\n inputs.b.url = \"v\"; }")
+	if hm := inputByName(f, "hm"); hm == nil || hm.Targets != nil {
+		t.Fatalf("hm = %+v, want an input without targets", hm)
 	}
 }
 
-func TestAnalyzeInputsInsertAnchorAbsentWithoutFormals(t *testing.T) {
-	f := analyze(t, `{ outputs = args: {}; }`)
-	if f.Outputs == nil {
-		t.Fatal("Outputs nil")
+func TestAnalyzeInputsFormalSlot(t *testing.T) {
+	f := analyze(t, `{ outputs = { self, nixpkgs }: {}; }`)
+	if got, want := f.Outputs.FormalSlot.Offset(), len(`{ outputs = { self, nixpkgs`); got != want {
+		t.Errorf("FormalSlot at %d, want %d", got, want)
 	}
-	if f.Outputs.HasInsertAnchor {
-		t.Error("HasInsertAnchor = true, want false for a plain-arg outputs")
+	f = analyze(t, `{ outputs = inputs: {}; }`)
+	if f.Outputs.FormalSlot.Offset() != 0 {
+		t.Error("FormalSlot set for a plain-argument outputs")
 	}
 }
-
-// textAt returns the source substring covered by an ASCII single-line range.
 func textAt(src string, r syntax.Range) string {
 	lines := splitLines(src)
 	if r.Start.Line != r.End.Line || r.Start.Line >= len(lines) {

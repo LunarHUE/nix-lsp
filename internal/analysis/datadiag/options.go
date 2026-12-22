@@ -211,7 +211,7 @@ func buildOptionDiagnostic(pathSoFar []string, r syntax.Range, suggestions []str
 			Code:     CodeUnknownOption,
 			Severity: syntax.SeverityWarning,
 		},
-		Suggestions: suggestions,
+		Suggestions: quoteNames(suggestions),
 	}
 }
 
@@ -297,5 +297,14 @@ func concatRanges(a, b []syntax.Range) []syntax.Range {
 	out := make([]syntax.Range, 0, len(a)+len(b))
 	out = append(out, a...)
 	out = append(out, b...)
+	return out
+}
+
+// quoteNames returns names as they have to be written in an attribute path.
+func quoteNames(names []string) []string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = syntax.QuoteAttr(name)
+	}
 	return out
 }

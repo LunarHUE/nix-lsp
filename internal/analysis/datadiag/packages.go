@@ -63,6 +63,11 @@ func PackageDiagnostics(tree *syntax.Tree, index *packages.Index) []Diagnostic {
 			// likely a package we simply do not know than a typo, so stay silent.
 			return true
 		}
+		// A dot in an index key separates segments, so quote each one alone.
+		replacements := make([]string, len(suggestions))
+		for i, name := range suggestions {
+			replacements[i] = strings.Join(quoteNames(strings.Split(name, ".")), ".")
+		}
 		out = append(out, Diagnostic{
 			Diagnostic: syntax.Diagnostic{
 				Message:  "unknown package: pkgs." + attr + " (did you mean " + suggestions[0] + "?)",
@@ -70,7 +75,7 @@ func PackageDiagnostics(tree *syntax.Tree, index *packages.Index) []Diagnostic {
 				Code:     CodeUnknownPackage,
 				Severity: syntax.SeverityWarning,
 			},
-			Suggestions: suggestions,
+			Suggestions: replacements,
 		})
 		return true
 	})
@@ -80,7 +85,7 @@ func PackageDiagnostics(tree *syntax.Tree, index *packages.Index) []Diagnostic {
 
 // packageSuggestions returns up to maxSuggestions channel-package attrs within
 // maxDistance edits of attr, drawn from the index completions for attr's first two
-// characters. The full dotted attr key is both the candidate and the replacement.
+// characters. Each candidate is a full dotted attr key.
 func packageSuggestions(index *packages.Index, attr string) []string {
 	prefix := attr
 	if len(prefix) > 2 {

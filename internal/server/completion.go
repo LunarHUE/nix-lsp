@@ -89,13 +89,14 @@ func (h *Handler) valueStringCompletion(cctx scopes.CompletionContext) *Completi
 	edit := toProtocolRange(cctx.Replace)
 	items := make([]CompletionItem, 0, len(values))
 	for _, v := range values {
-		if !strings.HasPrefix(v, cctx.Partial) {
+		text := syntax.EscapeString(v)
+		if !strings.HasPrefix(text, cctx.Partial) {
 			continue
 		}
 		items = append(items, CompletionItem{
 			Label:    v,
 			Kind:     completionItemKindValue,
-			TextEdit: &TextEditItem{Range: edit, NewText: v},
+			TextEdit: &TextEditItem{Range: edit, NewText: text},
 		})
 	}
 	if len(items) == 0 {
@@ -123,7 +124,7 @@ func (h *Handler) optionPathCompletion(cctx scopes.CompletionContext) *Completio
 		}
 		item := CompletionItem{
 			Label:    child.Name,
-			TextEdit: &TextEditItem{Range: edit, NewText: child.Name},
+			TextEdit: &TextEditItem{Range: edit, NewText: syntax.QuoteAttr(child.Name)},
 		}
 		if child.Doc != nil {
 			// A documented node is a leaf even when it also has sub-options. Its
@@ -160,7 +161,7 @@ func (h *Handler) pkgAttrCompletion(cctx scopes.CompletionContext) *CompletionLi
 	if len(cctx.Prefix) > 0 {
 		typed = strings.Join(cctx.Prefix, ".") + "."
 	}
-	return pkgSegmentCompletion(index, typed, cctx.Partial, cctx.Replace)
+	return pkgSegmentCompletion(index, typed, cctx.Partial, cctx.Replace, syntax.QuoteAttr)
 }
 
 // withPkgsCompletion offers bare nixpkgs attribute names supplied by an enclosing
@@ -178,7 +179,13 @@ func (h *Handler) withPkgsCompletion(cctx scopes.CompletionContext) *CompletionL
 		return nil
 	}
 
-	list := pkgSegmentCompletion(index, "", cctx.Partial, cctx.Replace)
+	// A bare name cannot be quoted, so a name that needs quotes is left out.
+	list := pkgSegmentCompletion(index, "", cctx.Partial, cctx.Replace, func(name string) string {
+		if !syntax.IsPlainAttr(name) {
+			return ""
+		}
+		return name
+	})
 	edit := toProtocolRange(cctx.Replace)
 	var items []CompletionItem
 	incomplete := false
@@ -216,8 +223,9 @@ func (h *Handler) withPkgsCompletion(cctx scopes.CompletionContext) *CompletionL
 // dot, and dedupes: a candidate with a remaining dot is an intermediate group
 // (Module kind, no detail), a full leaf is a package (Field kind, version detail,
 // rendered doc). The list is incomplete when the raw scan saturated or the cap
-// truncated the deduped items. It returns nil when nothing matches.
-func pkgSegmentCompletion(index *packages.Index, typed, partial string, replace syntax.Range) *CompletionList {
+// truncated the deduped items. write gives the text to insert for a segment, or
+// "" to leave it out. It returns nil when nothing matches.
+func pkgSegmentCompletion(index *packages.Index, typed, partial string, replace syntax.Range, write func(string) string) *CompletionList {
 	docs := index.Complete(typed+partial, pkgCompleteQueryLimit)
 	if len(docs) == 0 {
 		return nil
@@ -232,7 +240,8 @@ func pkgSegmentCompletion(index *packages.Index, typed, partial string, replace 
 			continue
 		}
 		seg, _, hasDot := strings.Cut(rest, ".")
-		if seen[seg] {
+		text := write(seg)
+		if seen[seg] || text == "" {
 			continue
 		}
 		if len(items) >= completionItemCap {
@@ -242,7 +251,7 @@ func pkgSegmentCompletion(index *packages.Index, typed, partial string, replace 
 		seen[seg] = true
 		item := CompletionItem{
 			Label:    seg,
-			TextEdit: &TextEditItem{Range: edit, NewText: seg},
+			TextEdit: &TextEditItem{Range: edit, NewText: text},
 		}
 		if hasDot {
 			item.Kind = completionItemKindModule
@@ -270,7 +279,7 @@ func (h *Handler) localNameCompletion(file *scopes.File, pos syntax.Position, cc
 	seen := make(map[string]bool)
 	items := make([]CompletionItem, 0)
 	for _, b := range scopes.VisibleBindings(file, pos) {
-		if !strings.HasPrefix(b.Name, cctx.Partial) || seen[b.Name] {
+		if !strings.HasPrefix(b.Name, cctx.Partial) || seen[b.Name] || !syntax.IsPlainAttr(b.Name) {
 			continue
 		}
 		if len(items) >= completionItemCap {

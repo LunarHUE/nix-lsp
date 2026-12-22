@@ -3,7 +3,10 @@ package server
 import (
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/textpos"
 )
 
 // flakeActionWorkspace writes src as the root flake.nix, discovers the
@@ -60,26 +63,15 @@ func applyEdits(t *testing.T, src string, edits []TextEdit) string {
 	return out
 }
 
-// offsetOf converts an ASCII protocol position into a byte offset in src.
+// offsetOf converts a protocol position into a byte offset in src.
 func offsetOf(t *testing.T, src string, pos protocolPosition) int {
 	t.Helper()
-	line, col := 0, 0
-	for i := 0; i <= len(src); i++ {
-		if line == pos.Line && col == pos.Character {
-			return i
-		}
-		if i == len(src) {
-			break
-		}
-		if src[i] == '\n' {
-			line++
-			col = 0
-		} else {
-			col++
-		}
+	index := textpos.NewIndex([]byte(src))
+	offset := index.OffsetAt(textpos.Position{Line: pos.Line, Character: pos.Character})
+	if toProtocolPosition(index.PositionAt(offset)) != pos {
+		t.Fatalf("position %+v out of range in %q", pos, src)
 	}
-	t.Fatalf("position %+v out of range in %q", pos, src)
-	return 0
+	return offset
 }
 
 // editsFor returns the single document's edits from an action's WorkspaceEdit.
@@ -369,5 +361,127 @@ func TestFlakeActionAbsentOnNonRootFile(t *testing.T) {
 	line, char := posOf(t, unusedSugarFlake, "dead", 0)
 	if actions := requestCodeActions(t, handler, otherURI, line, char, line, char+4, nil); actions != nil {
 		t.Fatalf("actions on non-root file = %+v, want null", actions)
+	}
+}
+
+// flakeActionsAt opens src as the root flake and requests the actions at the
+// first occurrence of needle. Code actions compute their own diagnostics, so no
+// wait is needed.
+func flakeActionsAt(t *testing.T, src, needle string) (string, []CodeAction) {
+	t.Helper()
+	handler := NewHandler()
+	t.Cleanup(handler.Close)
+	handler.SetNotifier(&captureNotifier{messages: make(chan publishDiagnosticsParams, 32)})
+	root := t.TempDir()
+	flakePath := filepath.Join(root, "flake.nix")
+	writeFile(t, flakePath, src)
+	initWorkspace(t, handler, root)
+	uri := mustURI(t, flakePath)
+	openDocument(t, handler, uri, src)
+	line, char := posOf(t, src, needle, 0)
+	return uri, requestCodeActions(t, handler, uri, line, char, line, char+len(needle), nil)
+}
+
+func hasTitle(actions []CodeAction, title string) bool {
+	for _, a := range actions {
+		if a.Title == title {
+			return true
+		}
+	}
+	return false
+}
+
+// A missing ';' makes the parser fold the next input into this binding. The
+// edit used to delete both, and the damage hid the syntax error.
+func TestRemoveInputKeepsNeighbourAfterMissingSemicolon(t *testing.T) {
+	for name, src := range map[string]string{
+		"sugar": "{\n" +
+			"  inputs.dead.url = \"github:x/dead\"\n" +
+			"  inputs.hm.url = \"github:x/hm\";\n" +
+			"  outputs = { self, hm }: {};\n" +
+			"}\n",
+		"nested": "{\n" +
+			"  inputs = {\n" +
+			"    dead.url = \"github:x/dead\"\n" +
+			"    hm.url = \"github:x/hm\";\n" +
+			"  };\n" +
+			"  outputs = { self, hm }: {};\n" +
+			"}\n",
+		"one of two bindings": "{\n" +
+			"  inputs.dead.flake = false;\n" +
+			"  inputs.dead.url = \"github:x/dead\"\n" +
+			"  inputs.hm.url = \"github:x/hm\";\n" +
+			"  outputs = { self, hm }: {};\n" +
+			"}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, actions := flakeActionsAt(t, src, "dead")
+			if hasTitle(actions, "Remove input 'dead'") {
+				t.Fatalf("Remove offered on a binding without its ';': %+v", actions)
+			}
+		})
+	}
+}
+
+// The column after an emoji differs between runes and UTF-16 units. The edit
+// used to run one unit long and take the closing brace.
+func TestRemoveInputKeepsCloserAfterEmoji(t *testing.T) {
+	src := "{ /* 😀 */ inputs.dead.url = \"x\";}  # tail\n"
+	src = strings.Replace(src, "{ /*", "{ outputs = { self }: {}; /*", 1)
+	uri, actions := flakeActionsAt(t, src, "dead")
+	got := applyEdits(t, src, editsFor(t, actionByTitle(t, actions, "Remove input 'dead'"), uri))
+	want := "{ outputs = { self }: {}; /* 😀 */ }  # tail\n"
+	if got != want {
+		t.Errorf("after Remove:\n got %q\nwant %q", got, want)
+	}
+
+	// Alone on its lines, with the emoji inside the binding.
+	src = "{\n  inputs.dead = { /* 😀 */ url = \"x\"; };}\n"
+	src = strings.Replace(src, "{\n", "{ outputs = { self }: {};\n", 1)
+	uri, actions = flakeActionsAt(t, src, "dead")
+	got = applyEdits(t, src, editsFor(t, actionByTitle(t, actions, "Remove input 'dead'"), uri))
+	want = "{ outputs = { self }: {};\n  }\n"
+	if got != want {
+		t.Errorf("after Remove:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestRemoveInputCRLF(t *testing.T) {
+	src := strings.ReplaceAll(unusedSugarFlake, "\n", "\r\n")
+	uri, actions := flakeActionsAt(t, src, "dead")
+	got := applyEdits(t, src, editsFor(t, actionByTitle(t, actions, "Remove input 'dead'"), uri))
+	want := strings.Replace(src, "  inputs.dead.url = \"github:x/dead\";\r\n", "", 1)
+	if got != want {
+		t.Errorf("after Remove:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestAddToOutputsRefusesBrokenFormals(t *testing.T) {
+	for _, formals := range []string{"{ self, hm nixpkgs }", "{ self, hm, , }", "{ self, hm"} {
+		src := "{\n" +
+			"  inputs.dead.url = \"github:x/dead\";\n" +
+			"  outputs = " + formals + ": {};\n" +
+			"}\n"
+		_, actions := flakeActionsAt(t, src, "dead")
+		if hasTitle(actions, "Add 'dead' to outputs") {
+			t.Errorf("Add offered on broken formals %q", formals)
+		}
+	}
+}
+
+func TestAddToOutputsRefusesKeyword(t *testing.T) {
+	for _, tc := range []struct{ input, outputs string }{
+		{"or", "{ self }: {}"},
+		// A formal may not repeat the name bound by '@'.
+		{"dead", "{ self }@dead: {}"},
+	} {
+		src := "{\n" +
+			"  inputs." + tc.input + ".url = \"github:x/dead\";\n" +
+			"  outputs = " + tc.outputs + ";\n" +
+			"}\n"
+		_, actions := flakeActionsAt(t, src, tc.input)
+		if hasTitle(actions, "Add '"+tc.input+"' to outputs") {
+			t.Errorf("Add offered for input %q on outputs %q", tc.input, tc.outputs)
+		}
 	}
 }

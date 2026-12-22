@@ -127,7 +127,7 @@ func enumValueDiagnostic(doc *options.Doc, b moduleBinding) (Diagnostic, bool) {
 	var suggestions []string
 	for _, v := range values {
 		if levenshtein(content, v) <= maxDistance {
-			suggestions = append(suggestions, strconv.Quote(v))
+			suggestions = append(suggestions, syntax.QuoteString(v))
 			if len(suggestions) == maxSuggestions {
 				break
 			}

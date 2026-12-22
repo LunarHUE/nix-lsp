@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -18,9 +19,36 @@ const userSnippetModule = "{ config, ... }:\n{\n  networking.wireguard.interface
 func enriched(t *testing.T, src string) ([]syntax.Diagnostic, []syntax.Diagnostic) {
 	t.Helper()
 	tree := mustParse(t, src)
-	in := tree.Diagnostics()
-	out := EnrichSyntaxDiagnostics(context.Background(), tree, loadOptionsIndex(t), in)
-	return in, out
+	errors, in := syntaxErrors(t, tree)
+	return in, EnrichSyntaxDiagnostics(tree, errors, loadOptionsIndex(t), in)
+}
+
+func syntaxErrors(t *testing.T, tree *syntax.Tree) ([]scopes.SyntaxError, []syntax.Diagnostic) {
+	t.Helper()
+	repair, err := syntax.Repair(context.Background(), tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return scopes.SyntaxErrors(repair), repair.Diagnostics()
+}
+
+// TestHintSkipsLetAndBrokenRegions: a `let` binding is not an option, and a
+// region that stays broken after repair has no reliable path.
+func TestHintSkipsLetAndBrokenRegions(t *testing.T) {
+	for _, src := range []string{
+		"{ config, ... }:\n{\n  networking.wireguard.interfaces = let\n    lan = {\n    }\n    wan = { };\n  in { };\n}\n",
+		"{ config, ... }:\n{\n  networking.firewall = {\n    enable = true;\n    )\n  };\n}\n",
+	} {
+		in, out := enriched(t, src)
+		if len(in) == 0 {
+			t.Errorf("no syntax error in %q", src)
+		}
+		for i := range out {
+			if out[i].Message != in[i].Message {
+				t.Errorf("%q\ngot the hint %q", src, out[i].Message)
+			}
+		}
+	}
 }
 
 func TestEnrichSyntaxUserSnippetAddsOptionGuidance(t *testing.T) {
@@ -101,12 +129,10 @@ func TestEnrichSyntaxErrorOutsideBindingUnchanged(t *testing.T) {
 	// A parse error at the top level of a module (not inside any binding) has no
 	// enclosing option path; nothing is appended.
 	src := "{ config, ... }:\n{\n  networking.firewall.enable = true;\n  ;\n}\n"
-	tree := mustParse(t, src)
-	in := tree.Diagnostics()
+	in, out := enriched(t, src)
 	if len(in) == 0 {
 		t.Skip("probe produced no syntax error; recovery changed")
 	}
-	out := EnrichSyntaxDiagnostics(context.Background(), tree, loadOptionsIndex(t), in)
 	for i := range out {
 		if out[i].Message != in[i].Message {
 			t.Errorf("message %d changed to %q for an error outside bindings", i, out[i].Message)
@@ -116,14 +142,14 @@ func TestEnrichSyntaxErrorOutsideBindingUnchanged(t *testing.T) {
 
 func TestEnrichSyntaxNilInputsUnchanged(t *testing.T) {
 	tree := mustParse(t, userSnippetModule)
-	in := tree.Diagnostics()
-	if out := EnrichSyntaxDiagnostics(context.Background(), nil, loadOptionsIndex(t), in); len(out) != len(in) || out[0].Message != in[0].Message {
+	errors, in := syntaxErrors(t, tree)
+	if out := EnrichSyntaxDiagnostics(nil, errors, loadOptionsIndex(t), in); len(out) != len(in) || out[0].Message != in[0].Message {
 		t.Errorf("nil tree changed diagnostics: %+v", out)
 	}
-	if out := EnrichSyntaxDiagnostics(context.Background(), tree, nil, in); len(out) != len(in) || out[0].Message != in[0].Message {
+	if out := EnrichSyntaxDiagnostics(tree, errors, nil, in); len(out) != len(in) || out[0].Message != in[0].Message {
 		t.Errorf("nil index changed diagnostics: %+v", out)
 	}
-	if out := EnrichSyntaxDiagnostics(context.Background(), tree, loadOptionsIndex(t), nil); out != nil {
+	if out := EnrichSyntaxDiagnostics(tree, errors, loadOptionsIndex(t), nil); out != nil {
 		t.Errorf("nil diags = %+v, want nil", out)
 	}
 }

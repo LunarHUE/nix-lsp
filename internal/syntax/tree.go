@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sort"
 	"sync"
 
 	sitter "github.com/smacker/go-tree-sitter"
@@ -132,64 +133,155 @@ func (t *Tree) Content() []byte {
 	return cloneBytes(t.content)
 }
 
-// Diagnostics returns syntax diagnostics derived from ERROR and MISSING nodes.
-func (t *Tree) Diagnostics() []Diagnostic {
-	if t == nil {
+// FaultKind says what is wrong at a Fault.
+type FaultKind int
+
+const (
+	// FaultUnknown is an error the parser reported and nothing below explains.
+	FaultUnknown FaultKind = iota
+	// FaultMissingNode is syntax the grammar demanded, such as the value in
+	// `{ x = ; }`. Name is the node kind.
+	FaultMissingNode
+	// FaultMissingToken is a closing token that was never typed. Name is the token.
+	FaultMissingToken
+	// FaultMissingSemicolon is a binding that looks unterminated. A ';' belongs at
+	// Anchor. Name is the start of the next binding, when there is one.
+	FaultMissingSemicolon
+	// FaultNoValue is an attribute name with nothing after it. Name is the name.
+	FaultNoValue
+	// FaultUnclosed is an opening delimiter with nothing after it. Name is the
+	// delimiter.
+	FaultUnclosed
+)
+
+// Fault is one syntax error, as byte offsets into the tree's content.
+type Fault struct {
+	Kind FaultKind
+	// Anchor is the end of the last token before a missing ';', comments skipped.
+	Anchor int
+	// Start and End delimit the text the diagnostic marks.
+	Start, End int
+	Name       string
+	// covers is where the misread text after a missing ';' ends. Another
+	// unexplained error up to there has the same cause.
+	covers int
+}
+
+// Faults returns the tree's syntax errors in document order of their nodes. A
+// tree without errors costs nothing.
+func (t *Tree) Faults() []Fault {
+	if t == nil || !t.Root().HasError() {
 		return nil
 	}
-
-	diagnostics := make([]Diagnostic, 0)
-	var preciseAnchors []Position
+	tokens := newTokenIndex(t.content)
+	var faults []Fault
 	t.Walk(func(node Node) bool {
 		if node.IsMissing() {
-			// A named MISSING node (an identifier the grammar demanded, as in
-			// `{ x = ;}`): its kind is exactly the expected token.
-			diagnostics = append(diagnostics, Diagnostic{
-				Message: "syntax error: expected " + node.Kind(),
-				Range:   node.Range(),
-				Code:    "missing-syntax",
-			})
-			preciseAnchors = append(preciseAnchors, node.Range().Start)
+			faults = append(faults, Fault{Kind: FaultMissingNode, Start: node.StartByte(), End: node.EndByte(), Name: node.Kind()})
 			return true
 		}
+		if !node.HasError() {
+			return false
+		}
 		if node.Kind() == "ERROR" {
-			d := classifyError(node)
-			diagnostics = append(diagnostics, d)
-			if d.Message != genericSyntaxError {
-				preciseAnchors = append(preciseAnchors, d.Range.Start)
-			}
+			faults = append(faults, tokens.classify(node))
 		}
 		// Walk visits only named nodes, but the parser records a demanded token
-		// that was never typed as an anonymous zero-width MISSING token — the `;`
-		// of a set's last binding (`{ x = 1 }`), the `}` of an unclosed attrset
-		// (`{ x = 1;`), the `]` of an unclosed list, the `)` of unclosed parens.
-		// A MISSING token's kind IS the expected token, so each renders as a
-		// precise expected-token diagnostic with zero guesswork.
+		// that was never typed as an anonymous zero-width MISSING token.
 		for _, missing := range missingAnonymousTokens(node) {
-			message := "syntax error: expected '" + missing.Kind() + "'"
+			f := Fault{Kind: FaultMissingToken, Start: missing.StartByte(), End: missing.EndByte(), Name: missing.Kind()}
 			if missing.Kind() == ";" && isBindingEntry(node.Kind()) {
-				message = missingSemicolonMessage
+				f = tokens.missingSemicolon(tokens.before(f.Start), f, "")
 			}
-			diagnostics = append(diagnostics, Diagnostic{
-				Message: message,
-				Range:   missing.Range(),
-				Code:    "syntax-error",
-			})
-			preciseAnchors = append(preciseAnchors, missing.Range().Start)
+			faults = append(faults, f)
 		}
 		return true
 	})
-	return dropShadowedGenerics(diagnostics, preciseAnchors)
+	return faults
 }
 
-// genericSyntaxError is the unclassified parse-error message; every classifier
-// below falls back to it, and dedupe only ever drops diagnostics carrying it.
-const genericSyntaxError = "syntax error"
+// Diagnostics returns syntax diagnostics derived from ERROR and MISSING nodes.
+// It trusts the parser's guess about a missing ';'. RepairResult.Diagnostics
+// reports the same errors with that guess checked.
+func (t *Tree) Diagnostics() []Diagnostic {
+	return t.diagnose(func(Fault) bool { return true })
+}
 
-// missingSemicolonMessage is the classified hint for a binding (or inherit)
-// whose terminating semicolon is absent, shared by the MISSING-token and the
-// ERROR-recovery detections so both spellings of the mistake read identically.
-const missingSemicolonMessage = "syntax error: missing ';' after binding"
+// diagnose renders the tree's faults. confirmed decides whether a missing ';'
+// may be named; an unconfirmed one keeps its place with the generic message.
+func (t *Tree) diagnose(confirmed func(Fault) bool) []Diagnostic {
+	faults := t.Faults()
+	var precise []int
+	covers := map[int]int{}
+	for _, f := range faults {
+		if f.Kind != FaultUnknown {
+			precise = append(precise, f.Start)
+			covers[f.Start] = max(covers[f.Start], f.covers)
+		}
+	}
+	sort.Ints(precise)
+	diagnostics := make([]Diagnostic, 0, len(faults))
+	for _, f := range faults {
+		if f.Kind == FaultUnknown {
+			// A fault inside this one, or one whose misread text reaches this one,
+			// says more about the same problem.
+			i := sort.SearchInts(precise, f.Start)
+			if i < len(precise) && precise[i] <= f.End || i > 0 && covers[precise[i-1]] > f.Start {
+				continue
+			}
+		}
+		code := "syntax-error"
+		if f.Kind == FaultMissingNode {
+			code = "missing-syntax"
+		}
+		if f.Kind == FaultMissingSemicolon && !confirmed(f) {
+			f.Kind = FaultUnknown
+		}
+		diagnostics = append(diagnostics, Diagnostic{
+			Message: f.message(),
+			Range:   t.lines.RangeAt(f.Start, f.End),
+			Code:    code,
+		})
+	}
+	return diagnostics
+}
+
+func (f Fault) message() string {
+	switch f.Kind {
+	case FaultMissingNode:
+		return "syntax error: expected " + f.Name
+	case FaultMissingToken:
+		return "syntax error: expected '" + f.Name + "'"
+	case FaultMissingSemicolon:
+		if f.Name != "" {
+			return "syntax error: missing ';' before '" + f.Name + "'"
+		}
+		return "syntax error: missing ';' after binding"
+	case FaultNoValue:
+		return "syntax error: attribute '" + f.Name + "' has no value (expected '" + f.Name + " = <value>;')"
+	case FaultUnclosed:
+		return "syntax error: unclosed '" + f.Name + "' (expected '" + closers[f.Name] + "')"
+	}
+	return "syntax error"
+}
+
+var closers = map[string]string{"{": "}", "[": "]", "(": ")", `"`: `"`}
+
+// ErrorCount returns the number of ERROR and MISSING nodes in the tree.
+func (t *Tree) ErrorCount() int {
+	count := 0
+	t.Walk(func(node Node) bool {
+		if node.IsMissing() || node.Kind() == "ERROR" {
+			count++
+		}
+		if !node.HasError() {
+			return false
+		}
+		count += len(missingAnonymousTokens(node))
+		return true
+	})
+	return count
+}
 
 // isBindingEntry reports whether kind is a binding-set entry terminated by `;`,
 // where a MISSING ";" reads better as the classified missing-semicolon hint.
@@ -220,181 +312,142 @@ func rawChildren(node Node) []Node {
 	return node.children(false)
 }
 
-// dropShadowedGenerics removes generic (unclassified) syntax-error diagnostics
-// whose range covers the anchor of a precise diagnostic: a broad ERROR region
-// and the exact expected-token (or classified) diagnostic inside it report the
-// same problem, and the precise one says what is actually wrong. Classified
-// messages are never dropped.
-func dropShadowedGenerics(diagnostics []Diagnostic, preciseAnchors []Position) []Diagnostic {
-	if len(preciseAnchors) == 0 {
-		return diagnostics
-	}
-	kept := diagnostics[:0]
-	for _, d := range diagnostics {
-		if d.Message == genericSyntaxError && rangeCoversAny(d.Range, preciseAnchors) {
+// tokenIndex answers questions about the tokens around a fault. Tokens are read
+// left to right, so they stay reliable where the parser had to guess.
+type tokenIndex struct {
+	src    []byte
+	tokens []Token
+	// inString[i] is set when the text after tokens[i] is string content.
+	inString []bool
+}
+
+func newTokenIndex(src []byte) *tokenIndex {
+	x := &tokenIndex{src: src}
+	var open []TokenKind
+	for _, tok := range Lex(src) {
+		switch tok.Kind {
+		case TokenComment:
 			continue
-		}
-		kept = append(kept, d)
-	}
-	return kept
-}
-
-// rangeCoversAny reports whether r contains any of the positions, inclusive at
-// both ends since precise anchors are zero-width and may sit on a region's edge.
-func rangeCoversAny(r Range, positions []Position) bool {
-	for _, p := range positions {
-		afterStart := p.Line > r.Start.Line || (p.Line == r.Start.Line && p.Character >= r.Start.Character)
-		beforeEnd := p.Line < r.End.Line || (p.Line == r.End.Line && p.Character <= r.End.Character)
-		if afterStart && beforeEnd {
-			return true
-		}
-	}
-	return false
-}
-
-// classifyError renders a diagnostic for an ERROR node, enriching the message
-// (and, for the swallowed-binding recovery, re-anchoring the range to where the
-// missing token belongs) when the shape is a recognizable mid-edit mistake, and
-// falling back to the generic message at the ERROR's own range otherwise. It
-// only rewords and re-anchors an ERROR the parser already reported; it never
-// changes whether a diagnostic exists.
-func classifyError(node Node) Diagnostic {
-	d := Diagnostic{Message: genericSyntaxError, Range: node.Range(), Code: "syntax-error"}
-	if name, ok := loneAttributeName(node); ok {
-		d.Message = "syntax error: attribute '" + name + "' has no value (expected '" + name + " = <value>;')"
-		return d
-	}
-	if swallowed, ok := swallowedBindingDiagnostic(node); ok {
-		return swallowed
-	}
-	if isMissingSeparator(node) || isStrayCloseAfterValue(node) {
-		d.Message = missingSemicolonMessage
-		return d
-	}
-	if open, close, ok := unclosedDelimiter(node); ok {
-		d.Message = "syntax error: unclosed '" + open + "' (expected '" + close + "')"
-		return d
-	}
-	return d
-}
-
-// swallowedBindingDiagnostic classifies the recovery for a `;` deleted between
-// two bindings when the parser swallows the next binding's name into the first
-// binding's value: `pkgs = import nixpkgs { ... } corePackages = with pkgs; ...`
-// becomes an apply chain `(value) corePackages` followed by an ERROR starting
-// with the orphaned `=`. The diagnostic re-anchors zero-width at the end of the
-// real value — where the `;` belongs — and names the swallowed identifier when
-// it is provably complete: "missing ';' before 'corePackages'". An unprovable
-// name keeps the unnamed missing-semicolon message at the same corrected anchor.
-func swallowedBindingDiagnostic(errNode Node) (Diagnostic, bool) {
-	raw := rawChildren(errNode)
-	if len(raw) == 0 || raw[0].node == nil || raw[0].node.IsNamed() || raw[0].Kind() != "=" {
-		return Diagnostic{}, false
-	}
-	parent := errNode.Parent()
-	if parent.Kind() != "apply_expression" {
-		return Diagnostic{}, false
-	}
-	// The apply chain left of the orphaned `=` holds the previous binding's real
-	// value and, as its final application argument, the swallowed name.
-	siblings := parent.NamedChildren()
-	idx := -1
-	errRange := errNode.Range()
-	for i, sib := range siblings {
-		if sib.Range() == errRange && sib.Kind() == "ERROR" {
-			idx = i
-			break
-		}
-	}
-	if idx < 1 {
-		return Diagnostic{}, false
-	}
-	chain := siblings[idx-1]
-	if chain.Kind() != "apply_expression" {
-		return Diagnostic{}, false
-	}
-	inner := chain.NamedChildren()
-	if len(inner) < 2 {
-		return Diagnostic{}, false
-	}
-	value, swallowed := inner[len(inner)-2], inner[len(inner)-1]
-
-	message := missingSemicolonMessage
-	if name, ok := swallowedName(swallowed); ok {
-		message = "syntax error: missing ';' before '" + name + "'"
-	}
-	anchor := value.Range().End
-	return Diagnostic{
-		Message: message,
-		Range:   Range{Start: anchor, End: anchor},
-		Code:    "syntax-error",
-	}, true
-}
-
-// swallowedName returns the provably complete first identifier of a swallowed
-// binding name: the identifier of a bare variable, or the base identifier of a
-// multi-segment path (`b` of `b.c`, the token the missing `;` sits before).
-func swallowedName(node Node) (string, bool) {
-	switch node.Kind() {
-	case "variable_expression":
-		return fullIdentifierText(node.ChildByFieldName("name"))
-	case "select_expression":
-		base := node.ChildByFieldName("expression")
-		if base.Kind() != "variable_expression" {
-			return "", false
-		}
-		return fullIdentifierText(base.ChildByFieldName("name"))
-	default:
-		return "", false
-	}
-}
-
-// unclosedDelimiter reports whether an ERROR node is the recovery for an opening
-// delimiter with nothing usable after it (`{`, `[`, `(`, or `"` at the end of
-// input): the ERROR wraps exactly that one anonymous token. It returns the
-// opening token and its expected closer.
-func unclosedDelimiter(errNode Node) (open, close string, ok bool) {
-	raw := rawChildren(errNode)
-	if len(raw) != 1 || raw[0].node == nil || raw[0].node.IsNamed() || raw[0].IsMissing() {
-		return "", "", false
-	}
-	switch raw[0].Kind() {
-	case "{":
-		return "{", "}", true
-	case "[":
-		return "[", "]", true
-	case "(":
-		return "(", ")", true
-	case "\"":
-		return "\"", "\"", true
-	default:
-		return "", "", false
-	}
-}
-
-// loneAttributeName reports the single bare attribute name an ERROR node wraps,
-// the shape produced by a name written in binding position with no `= value;`.
-// Two recovery shapes are recognized: a `{ name }` value, which tree-sitter turns
-// into a `formals` node holding one plain formal (seen both for a whole-file
-// `{ wg0 }` and for a binding value `interfaces = { wg0 }`, whose ERROR is an
-// attrpath followed by that formals); and a bare name with nothing after it, whose
-// ERROR has the identifier as its only child. Requiring a single plain formal
-// keeps a partial function like `{ a, b }` or `{ pkgs, ... }` from matching, and
-// the hint is only ever emitted with a provably complete identifier (see
-// fullIdentifierText), so no recovery can put a truncated name in the message.
-func loneAttributeName(errNode Node) (string, bool) {
-	children := errNode.NamedChildren()
-	for _, child := range children {
-		if child.Kind() == "formals" {
-			if name, ok := singleFormalName(child); ok {
-				return name, true
+		case TokenStringOpen, TokenInterpOpen:
+			open = append(open, tok.Kind)
+		case TokenStringClose, TokenInterpClose:
+			if len(open) > 0 {
+				open = open[:len(open)-1]
 			}
 		}
+		x.tokens = append(x.tokens, tok)
+		x.inString = append(x.inString, len(open) > 0 && open[len(open)-1] == TokenStringOpen)
 	}
-	if len(children) == 1 {
-		return fullIdentifierText(children[0])
+	return x
+}
+
+// before returns the index of the last token that starts before off, or -1.
+func (x *tokenIndex) before(off int) int {
+	return sort.Search(len(x.tokens), func(i int) bool { return x.tokens[i].Start >= off }) - 1
+}
+
+// text returns the text of token i, or "" when there is none.
+func (x *tokenIndex) text(i int) string {
+	if i < 0 || i >= len(x.tokens) {
+		return ""
 	}
-	return "", false
+	return string(x.src[x.tokens[i].Start:x.tokens[i].End])
+}
+
+// missingSemicolon returns the fault for a binding whose last token is i and
+// which name follows, or otherwise when a ';' cannot go there.
+func (x *tokenIndex) missingSemicolon(i int, otherwise Fault, name string) Fault {
+	switch x.text(i) {
+	case "", ";", "{", "=", ",":
+		return otherwise
+	}
+	if x.inString[i] {
+		return otherwise
+	}
+	end := x.tokens[i].End
+	return Fault{Kind: FaultMissingSemicolon, Anchor: end, Start: end, End: end, Name: name}
+}
+
+// classify explains an ERROR node when its shape is a common half-typed one.
+func (x *tokenIndex) classify(node Node) Fault {
+	f := Fault{Start: node.StartByte(), End: node.EndByte()}
+	if name, ok := x.loneName(node); ok {
+		f.Kind, f.Name = FaultNoValue, name
+		return f
+	}
+	raw := rawChildren(node)
+	if len(raw) > 0 && raw[0].Kind() == "=" {
+		// The parser read the next binding's name as part of this one's value.
+		if last, name, ok := x.beforeName(raw[0].StartByte()); ok {
+			f = x.missingSemicolon(last, f, name)
+			f.covers = raw[0].StartByte()
+			return f
+		}
+		return f
+	}
+	switch text := node.Text(); {
+	case text == "in", text == "}" && node.Parent().Kind() == "binding":
+		return x.missingSemicolon(x.before(f.Start), f, "")
+	case len(raw) == 1 && closers[text] != "" && !raw[0].node.IsNamed():
+		f.Kind, f.Name = FaultUnclosed, text
+	}
+	return f
+}
+
+// beforeName steps left over the attribute path that ends at the '=' at off. It
+// returns the token before the path and the path's first name, which is "" when
+// that is quoted.
+func (x *tokenIndex) beforeName(off int) (last int, name string, ok bool) {
+	i := x.before(off)
+	if i+1 >= len(x.tokens) || x.tokens[i+1].Start != off {
+		return 0, "", false // off is inside a longer token
+	}
+	for ; i >= 0; i -= 2 {
+		switch x.tokens[i].Kind {
+		case TokenIdent:
+			name = x.text(i)
+		case TokenStringClose:
+			for name = ""; i > 0 && x.tokens[i].Kind != TokenStringOpen; i-- {
+				if x.tokens[i].Kind == TokenInterpClose {
+					return 0, "", false
+				}
+			}
+		default:
+			return 0, "", false
+		}
+		if x.text(i-1) != "." {
+			return i - 1, name, true
+		}
+	}
+	return 0, "", false
+}
+
+// loneName returns the attribute name an ERROR node wraps when nothing follows
+// it. The parser reads `{ name }` as a formals node with one formal, and a name
+// after other bindings as a bare identifier. Reading the next token keeps
+// `name.` and `name b = 2;` out.
+func (x *tokenIndex) loneName(node Node) (string, bool) {
+	if node.Parent().Kind() == "formals" {
+		return "", false
+	}
+	children := node.NamedChildren()
+	for _, child := range children {
+		if child.Kind() != "formals" {
+			continue
+		}
+		if name, ok := singleFormalName(child); ok {
+			next := x.text(x.before(child.EndByte()) + 1)
+			return name, next != ":" && next != "@"
+		}
+	}
+	if len(children) != 1 {
+		return "", false
+	}
+	next := x.text(x.before(children[0].EndByte()) + 1)
+	if next != "" && next != "}" {
+		return "", false
+	}
+	return fullIdentifierText(children[0])
 }
 
 // singleFormalName returns the name of a formals node holding exactly one plain
@@ -449,28 +502,6 @@ func isIdentifierByte(b byte) bool {
 	default:
 		return false
 	}
-}
-
-// isMissingSeparator reports whether an ERROR node is the lone `=` tree-sitter
-// leaves behind when a `;` is missing between two bindings (`a = 1 b = 2;`
-// recovers as an apply of `1 b` followed by an orphan `=`). The `=` text plus an
-// apply_expression parent pins this to the missing-separator recovery.
-func isMissingSeparator(errNode Node) bool {
-	if errNode.Text() != "=" {
-		return false
-	}
-	return errNode.Parent().Kind() == "apply_expression"
-}
-
-// isStrayCloseAfterValue reports whether an ERROR node is the lone `}` recovery
-// left when a binding's `;` is missing and the enclosing set's closing brace
-// arrives in its place (`wg0 = { ... } };` recovers as the binding swallowing
-// `};` with the stray `}` wrapped in an ERROR child of the binding).
-func isStrayCloseAfterValue(errNode Node) bool {
-	if errNode.Text() != "}" {
-		return false
-	}
-	return errNode.Parent().Kind() == "binding"
 }
 
 // Walk calls fn for every named node, comments included, in depth-first order.

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -27,10 +29,9 @@ const (
 	completionItemKindValue = 12
 )
 
-// CompletionItem is one LSP completion candidate. Flake input-name completions
-// set only Label/Kind/Detail; the dataset- and scope-aware completions also set a
-// TextEdit (so a partially typed segment is replaced rather than appended),
-// optional Documentation, and SortText.
+// CompletionItem is one LSP completion candidate. Every item sets a TextEdit, so
+// a partially typed name is replaced rather than appended to. Documentation and
+// SortText are optional.
 type CompletionItem struct {
 	Label         string          `json:"label"`
 	Kind          int             `json:"kind,omitempty"`
@@ -85,8 +86,10 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 	// contextual path below.
 	if fileID, ok := h.rootFlakeInputForURI(decoded.TextDocument.URI); ok {
 		if model, err := facts.FlakeModel(ctx, h.memo, fileID); err == nil && model != nil {
-			if items := flakeCompletionAt(model, pos); len(items) > 0 {
-				return items, nil
+			if tree, err := facts.ParseTree(ctx, h.memo, fileID); err == nil && tree != nil {
+				if items := flakeCompletionAt(model, tree, pos); len(items) > 0 {
+					return items, nil
+				}
 			}
 		}
 	}
@@ -99,69 +102,81 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 
 // flakeCompletionAt returns the input-name completions for pos, or nil when pos
 // sits in neither a follows target string nor the outputs formals.
-func flakeCompletionAt(file *flake.File, pos syntax.Position) []CompletionItem {
-	if file == nil {
-		return nil
-	}
-	if owner, ok := followsOwnerAt(file, pos); ok {
-		return sortItems(inputItemsExcluding(file, owner))
+func flakeCompletionAt(file *flake.File, tree *syntax.Tree, pos syntax.Position) []CompletionItem {
+	if cctx, ok := scopes.CompletionContextAt(nil, tree, pos); ok && cctx.Kind == scopes.ValueString {
+		owner, ok := followsOwner(cctx.Prefix)
+		if !ok {
+			return nil
+		}
+		return sortItems(followsItems(file, owner, cctx))
 	}
 	out := file.Outputs
 	if out != nil && out.HasFormals && rangeContainsPosition(out.FormalsRange, pos) {
-		return sortItems(formalsItems(file))
+		if word, ok := scopes.FormalNameAt(tree, pos); ok {
+			return sortItems(formalsItems(file, word))
+		}
 	}
 	return nil
 }
 
-// followsOwnerAt returns the name of the input whose follows-target string
-// strictly contains pos. The target ranges span the string literal including its
-// quotes, so a strict check keeps a cursor resting on a quote out of context.
-func followsOwnerAt(file *flake.File, pos syntax.Position) (string, bool) {
-	for _, in := range file.Inputs {
-		if in.HasTopFollows && rangeContainsPositionStrict(in.TopFollowsRange, pos) {
-			return in.Name, true
-		}
-		for _, edge := range in.Follows {
-			if rangeContainsPositionStrict(edge.TargetRange, pos) {
-				return in.Name, true
-			}
+// followsOwner returns the input X that a path `inputs.X.follows` or
+// `inputs.X.inputs.Y.follows` configures. It accepts any nesting depth.
+func followsOwner(path []string) (string, bool) {
+	n := len(path)
+	if n < 3 || n%2 == 0 || path[n-1] != "follows" {
+		return "", false
+	}
+	for i := 0; i < n-1; i += 2 {
+		if path[i] != "inputs" {
+			return "", false
 		}
 	}
-	return "", false
+	return path[1], true
 }
 
-// inputItemsExcluding offers every declared input except exclude (the input
-// whose own follows override is being completed).
-func inputItemsExcluding(file *flake.File, exclude string) []CompletionItem {
-	items := make([]CompletionItem, 0, len(file.Inputs))
+// followsItems offers every declared input except owner, the input whose own
+// follows is being written. A target with a slash names an input of another
+// flake, which is not known here, so it matches nothing.
+func followsItems(file *flake.File, owner string, cctx scopes.CompletionContext) []CompletionItem {
+	var items []CompletionItem
 	for _, in := range file.Inputs {
-		if in.Name == exclude {
-			continue
+		text := syntax.EscapeString(in.Name)
+		if in.Name != owner && strings.HasPrefix(text, cctx.Partial) {
+			items = append(items, inputCompletionItem(in, cctx.Replace, text))
 		}
-		items = append(items, inputCompletionItem(in))
 	}
 	return items
 }
 
 // formalsItems offers every declared input not already destructured in the
-// outputs formals, plus `self` when it too is absent.
-func formalsItems(file *flake.File) []CompletionItem {
+// outputs formals, plus `self` when it too is absent. A formal cannot be quoted,
+// so an input whose name needs quotes is left out.
+func formalsItems(file *flake.File, word syntax.Range) []CompletionItem {
 	formals := file.Outputs.Formals
 	items := make([]CompletionItem, 0, len(file.Inputs)+1)
 	for _, in := range file.Inputs {
-		if _, present := formals[in.Name]; present {
+		if _, present := formals[in.Name]; present || !syntax.IsPlainAttr(in.Name) {
 			continue
 		}
-		items = append(items, inputCompletionItem(in))
+		items = append(items, inputCompletionItem(in, word, in.Name))
 	}
 	if _, present := formals["self"]; !present {
-		items = append(items, CompletionItem{Label: "self", Kind: completionItemKindVariable, Detail: "flake self reference"})
+		items = append(items, CompletionItem{
+			Label:    "self",
+			Kind:     completionItemKindVariable,
+			Detail:   "flake self reference",
+			TextEdit: &TextEditItem{Range: toProtocolRange(word), NewText: "self"},
+		})
 	}
 	return items
 }
 
-func inputCompletionItem(in *flake.Input) CompletionItem {
-	item := CompletionItem{Label: in.Name, Kind: completionItemKindVariable}
+func inputCompletionItem(in *flake.Input, replace syntax.Range, text string) CompletionItem {
+	item := CompletionItem{
+		Label:    in.Name,
+		Kind:     completionItemKindVariable,
+		TextEdit: &TextEditItem{Range: toProtocolRange(replace), NewText: text},
+	}
 	if in.HasURL {
 		item.Detail = in.URL
 	}
@@ -171,10 +186,4 @@ func inputCompletionItem(in *flake.Input) CompletionItem {
 func sortItems(items []CompletionItem) []CompletionItem {
 	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
 	return items
-}
-
-// rangeContainsPositionStrict reports whether pos lies strictly inside r, past
-// both endpoints.
-func rangeContainsPositionStrict(r syntax.Range, pos syntax.Position) bool {
-	return positionLess(r.Start, pos) && positionLess(pos, r.End)
 }

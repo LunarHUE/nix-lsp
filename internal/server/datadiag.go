@@ -7,6 +7,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
+	"github.com/wesleybaldwin/nix-lsp/internal/edit"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -59,11 +60,15 @@ func (h *Handler) enrichSyntaxDiagnostics(ctx context.Context, fileID string, di
 	if optionsIndex == nil || len(diags) == 0 {
 		return diags
 	}
-	tree, err := facts.ParseTree(ctx, h.memo, fileID)
-	if err != nil || tree == nil {
+	errors, err := facts.SyntaxErrors(ctx, h.memo, fileID)
+	if err != nil || len(errors) == 0 {
 		return diags
 	}
-	return datadiag.EnrichSyntaxDiagnostics(ctx, tree, optionsIndex, diags)
+	tree, err := facts.ParseTree(ctx, h.memo, fileID)
+	if err != nil {
+		return diags
+	}
+	return datadiag.EnrichSyntaxDiagnostics(tree, errors, optionsIndex, diags)
 }
 
 // appendDataset appends the plain syntax.Diagnostic of each rich dataset
@@ -78,7 +83,7 @@ func appendDataset(dst []syntax.Diagnostic, rich []datadiag.Diagnostic) []syntax
 
 // datasetCodeActions offers, for each unknown-option / unknown-package diagnostic
 // overlapping the requested range, one "Change to '<name>'" quick fix per
-// suggestion whose TextEdit replaces exactly the flagged range. It recomputes the
+// suggestion whose edit replaces exactly the flagged range. It recomputes the
 // rich diagnostics from the same tree and indexes the publish path used, so each
 // action pairs with the exact diagnostic it fixes, mirroring danglingFollowsActions.
 func (h *Handler) datasetCodeActions(ctx context.Context, fileID, uri string, requested syntax.Range) []CodeAction {
@@ -114,15 +119,10 @@ func (h *Handler) datasetCodeActions(ctx context.Context, fileID, uri string, re
 		if len(d.Suggestions) == 0 || !rangesOverlap(d.Range, requested) {
 			continue
 		}
-		protoDiags := toProtocolDiagnostics([]syntax.Diagnostic{d.Diagnostic})
-		for _, name := range d.Suggestions {
-			edit := TextEdit{Range: toProtocolRange(d.Range), NewText: name}
-			actions = append(actions, CodeAction{
-				Title:       "Change to '" + name + "'",
-				Kind:        "quickfix",
-				Diagnostics: protoDiags,
-				Edit:        &WorkspaceEdit{Changes: map[string][]TextEdit{uri: {edit}}},
-			})
+		start, end := tree.OffsetAt(d.Range.Start), tree.OffsetAt(d.Range.End)
+		for _, text := range d.Suggestions {
+			edits := []edit.Edit{{Start: start, End: end, Text: text}}
+			actions = appendEditAction(ctx, actions, "Change to '"+text+"'", d.Diagnostic, tree, uri, edits)
 		}
 	}
 	return actions
