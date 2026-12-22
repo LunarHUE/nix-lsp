@@ -102,10 +102,7 @@ func TestCrawlSkipsCacheAndHiddenVCSDirs(t *testing.T) {
 	writeFile(t, filepath.Join(root, ".hidden", "kept.nix"), "{}")
 	writeFile(t, filepath.Join(root, "note.txt"), "not nix")
 
-	files, err := Crawl(root)
-	if err != nil {
-		t.Fatalf("Crawl() error = %v", err)
-	}
+	files := discoverForTest(t, root).Files
 
 	got := relativePaths(t, root, files)
 	want := []string{
@@ -114,10 +111,10 @@ func TestCrawlSkipsCacheAndHiddenVCSDirs(t *testing.T) {
 		"pkg/b.nix",
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Crawl() paths = %v, want %v", got, want)
+		t.Fatalf("Discover() paths = %v, want %v", got, want)
 	}
 	if !sort.StringsAreSorted(got) {
-		t.Fatalf("Crawl() paths are not sorted: %v", got)
+		t.Fatalf("Discover() paths are not sorted: %v", got)
 	}
 	for _, file := range files {
 		if !strings.HasPrefix(file.URI, "file://") {
@@ -130,15 +127,12 @@ func TestCrawlGracefullyMarksUntrackedOutsideGit(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "flake.nix"), "{}")
 
-	files, err := Crawl(root)
-	if err != nil {
-		t.Fatalf("Crawl() error = %v", err)
-	}
+	files := discoverForTest(t, root).Files
 	if len(files) != 1 {
-		t.Fatalf("Crawl() returned %d files, want 1", len(files))
+		t.Fatalf("Discover() returned %d files, want 1", len(files))
 	}
 	if files[0].GitTracked {
-		t.Fatal("Crawl() GitTracked = true outside git, want false")
+		t.Fatal("Discover() GitTracked = true outside git, want false")
 	}
 }
 

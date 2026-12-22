@@ -2,16 +2,16 @@
 package project
 
 import (
-	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 )
 
 // File describes a discovered Nix source file.
@@ -40,91 +40,44 @@ type Workspace struct {
 
 // Discover finds the workspace root for start and crawls Nix files below it.
 func Discover(start string) (Workspace, error) {
-	root, err := DetectRoot(start)
+	state, err := discover(context.Background(), start)
 	if err != nil {
 		return Workspace{}, err
 	}
-	files, err := Crawl(root)
+	rootURI, err := PathToURI(state.Root)
 	if err != nil {
 		return Workspace{}, err
 	}
-	rootURI, err := PathToURI(root)
-	if err != nil {
-		return Workspace{}, err
+	prober := newProber(state)
+	files := make([]File, 0, len(state.Files))
+	for _, path := range state.Files {
+		uri, err := PathToURI(path)
+		if err != nil {
+			return Workspace{}, err
+		}
+		files = append(files, File{Path: path, URI: uri, GitTracked: prober.status(path) == imports.Tracked})
 	}
 	return Workspace{
-		Root:     root,
+		Root:     state.Root,
 		RootURI:  rootURI,
-		HasFlake: fileExists(filepath.Join(root, "flake.nix")),
-		HasGit:   gitRoot(root),
+		HasFlake: state.HasFlake,
+		HasGit:   state.repo.tracked != nil,
 		Files:    files,
 	}, nil
 }
 
-// DetectRoot finds the nearest flake.nix, then nearest .git, else start's
-// normalized directory.
+// DetectRoot returns the nearest directory at or above start that has a
+// flake.nix or a .git, else start's normalized directory. A flake outside the
+// repository holding start is not its flake.
 func DetectRoot(start string) (string, error) {
 	dir, err := normalizeStartDir(start)
 	if err != nil {
 		return "", err
 	}
-
-	if root, ok := findAncestor(dir, "flake.nix"); ok {
-		return root, nil
-	}
-	if root, ok := findAncestor(dir, ".git"); ok {
-		return root, nil
+	if marker := nearest(dir, "flake.nix", ".git"); marker != "" {
+		return filepath.Dir(marker), nil
 	}
 	return dir, nil
-}
-
-// Crawl returns all .nix files under root in deterministic path order.
-func Crawl(root string) ([]File, error) {
-	normalizedRoot, err := NormalizePath(root)
-	if err != nil {
-		return nil, err
-	}
-
-	tracked := gitTrackedNixFiles(normalizedRoot)
-	files := make([]File, 0)
-	err = filepath.WalkDir(normalizedRoot, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		name := entry.Name()
-		if entry.IsDir() {
-			if path != normalizedRoot && shouldSkipDir(name) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if filepath.Ext(name) != ".nix" {
-			return nil
-		}
-
-		normalizedPath, err := NormalizePath(path)
-		if err != nil {
-			return err
-		}
-		uri, err := PathToURI(normalizedPath)
-		if err != nil {
-			return err
-		}
-		files = append(files, File{
-			Path:       normalizedPath,
-			URI:        uri,
-			GitTracked: tracked[normalizedPath],
-		})
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	sort.Slice(files, func(i, j int) bool {
-		return files[i].Path < files[j].Path
-	})
-	return files, nil
 }
 
 // NormalizePath returns a cleaned absolute filesystem path.
@@ -196,15 +149,20 @@ func normalizeStartDir(start string) (string, error) {
 	return normalized, nil
 }
 
-func findAncestor(start, marker string) (string, bool) {
-	for dir := start; ; dir = filepath.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
-			return dir, true
+// nearest returns the path of the first of names found at or above dir, or "".
+func nearest(dir string, names ...string) string {
+	for {
+		for _, name := range names {
+			path := filepath.Join(dir, name)
+			if _, err := os.Stat(path); err == nil {
+				return path
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", false
+			return ""
 		}
+		dir = parent
 	}
 }
 
@@ -216,51 +174,7 @@ func shouldSkipDir(name string) bool {
 	return strings.HasPrefix(name, "result-")
 }
 
-func gitTrackedNixFiles(root string) map[string]bool {
-	tracked := make(map[string]bool)
-	cmd := exec.Command("git", "-C", root, "ls-files", "--", "*.nix")
-	output, err := cmd.Output()
-	if err != nil {
-		return tracked
-	}
-
-	scanner := bufio.NewScanner(strings.NewReader(string(output)))
-	for scanner.Scan() {
-		rel := scanner.Text()
-		if rel == "" {
-			continue
-		}
-		path, err := NormalizePath(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			continue
-		}
-		tracked[path] = true
-	}
-	return tracked
-}
-
-// GitAdd stages path in the git repository rooted at root by running
-// `git -C root add -- path`. On failure it returns an error that includes the
-// trimmed git output so the caller can surface why staging failed.
-func GitAdd(root, path string) error {
-	cmd := exec.Command("git", "-C", root, "add", "--", path)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		trimmed := strings.TrimSpace(string(output))
-		if trimmed != "" {
-			return fmt.Errorf("git add %s: %w: %s", path, err, trimmed)
-		}
-		return fmt.Errorf("git add %s: %w", path, err)
-	}
-	return nil
-}
-
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
-}
-
-func gitRoot(root string) bool {
-	cmd := exec.Command("git", "-C", root, "rev-parse", "--is-inside-work-tree")
-	output, err := cmd.Output()
-	return err == nil && strings.TrimSpace(string(output)) == "true"
 }
