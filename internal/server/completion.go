@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
@@ -12,9 +13,6 @@ import (
 )
 
 const (
-	// pkgCompleteQueryLimit bounds the raw package-attr scan a single request
-	// pulls from the index before dedupe; hitting it marks the list incomplete.
-	pkgCompleteQueryLimit = 200
 	// completionItemCap bounds how many items any single contextual completion
 	// returns after dedupe; hitting it also marks the list incomplete.
 	completionItemCap = 100
@@ -74,15 +72,15 @@ func (h *Handler) contextCompletion(ctx context.Context, uri string, pos syntax.
 // unresolvable path, or an unloaded dataset — no other completion is meaningful
 // inside a string.
 func (h *Handler) valueStringCompletion(cctx scopes.CompletionContext) *CompletionList {
-	index := h.optionsSnapshot()
-	if index == nil {
+	data := h.options.Snapshot()
+	if data == nil {
 		return nil
 	}
-	doc, ok := index.Lookup(cctx.Prefix)
-	if !ok || doc == nil {
+	typ, ok := data.Index.Type(cctx.Prefix)
+	if !ok {
 		return nil
 	}
-	values, _, ok := options.EnumValues(doc.Type)
+	values, _, ok := options.EnumValues(typ)
 	if !ok {
 		return nil
 	}
@@ -112,13 +110,13 @@ func (h *Handler) valueStringCompletion(cctx scopes.CompletionContext) *Completi
 // groups so a concrete option is offered ahead of a deeper path. It returns nil
 // when the options dataset is unloaded or nothing matches.
 func (h *Handler) optionPathCompletion(cctx scopes.CompletionContext) *CompletionList {
-	index := h.optionsSnapshot()
-	if index == nil {
+	data := h.options.Snapshot()
+	if data == nil {
 		return nil
 	}
 	edit := toProtocolRange(cctx.Replace)
 	items := make([]CompletionItem, 0)
-	for _, child := range index.Children(cctx.Prefix) {
+	for _, child := range data.Index.Children(cctx.Prefix) {
 		if !strings.HasPrefix(child.Name, cctx.Partial) {
 			continue
 		}
@@ -126,13 +124,13 @@ func (h *Handler) optionPathCompletion(cctx scopes.CompletionContext) *Completio
 			Label:    child.Name,
 			TextEdit: &TextEditItem{Range: edit, NewText: syntax.QuoteAttr(child.Name)},
 		}
-		if child.Doc != nil {
+		if child.IsOption {
 			// A documented node is a leaf even when it also has sub-options. Its
 			// markdown is filled lazily on completionItem/resolve, so the item ships
 			// with only the type detail and the concrete path resolve looks up.
 			path := append(append([]string{}, cctx.Prefix...), child.Name)
 			item.Kind = completionItemKindField
-			item.Detail = child.Doc.Type
+			item.Detail = child.Type
 			item.Data = &CompletionData{Source: "option", Path: path}
 			item.SortText = "0" + child.Name
 		} else {
@@ -148,20 +146,13 @@ func (h *Handler) optionPathCompletion(cctx scopes.CompletionContext) *Completio
 }
 
 // pkgAttrCompletion offers nixpkgs attribute segments under a `pkgs.<path>`
-// select. It queries the flat, dotted package index with the completed prefix and
-// collapses each candidate to just its next segment, deduping so many deeper
-// attrs sharing a segment yield a single group. It returns nil when the packages
-// dataset is unloaded or nothing matches.
+// select. It returns nil when the packages dataset is unloaded or nothing matches.
 func (h *Handler) pkgAttrCompletion(cctx scopes.CompletionContext) *CompletionList {
-	index := h.packagesSnapshot()
-	if index == nil {
+	data := h.packages.Snapshot()
+	if data == nil {
 		return nil
 	}
-	typed := ""
-	if len(cctx.Prefix) > 0 {
-		typed = strings.Join(cctx.Prefix, ".") + "."
-	}
-	return pkgSegmentCompletion(index, typed, cctx.Partial, cctx.Replace, syntax.QuoteAttr)
+	return pkgSegmentCompletion(data.Index, cctx.Prefix, cctx.Partial, cctx.Replace, syntax.QuoteAttr)
 }
 
 // withPkgsCompletion offers bare nixpkgs attribute names supplied by an enclosing
@@ -171,8 +162,8 @@ func (h *Handler) pkgAttrCompletion(cctx scopes.CompletionContext) *CompletionLi
 // name carries the fragment. It returns nil when the dataset is unloaded, the
 // fragment is too short, or nothing matches.
 func (h *Handler) withPkgsCompletion(cctx scopes.CompletionContext) *CompletionList {
-	index := h.packagesSnapshot()
-	if index == nil {
+	data := h.packages.Snapshot()
+	if data == nil {
 		return nil
 	}
 	if len(cctx.Partial) < withPkgsMinPartial {
@@ -180,7 +171,7 @@ func (h *Handler) withPkgsCompletion(cctx scopes.CompletionContext) *CompletionL
 	}
 
 	// A bare name cannot be quoted, so a name that needs quotes is left out.
-	list := pkgSegmentCompletion(index, "", cctx.Partial, cctx.Replace, func(name string) string {
+	list := pkgSegmentCompletion(data.Index, nil, cctx.Partial, cctx.Replace, func(name string) string {
 		if !syntax.IsPlainAttr(name) {
 			return ""
 		}
@@ -217,57 +208,36 @@ func (h *Handler) withPkgsCompletion(cctx scopes.CompletionContext) *CompletionL
 	return &CompletionList{IsIncomplete: incomplete, Items: items}
 }
 
-// pkgSegmentCompletion builds the shared next-segment package completion for a
-// completed dotted prefix (typed, "" or ending in a dot) plus a typed fragment.
-// It trims typed off each candidate attr, keeps only the segment up to the next
-// dot, and dedupes: a candidate with a remaining dot is an intermediate group
-// (Module kind, no detail), a full leaf is a package (Field kind, version detail,
-// rendered doc). The list is incomplete when the raw scan saturated or the cap
-// truncated the deduped items. write gives the text to insert for a segment, or
+// pkgSegmentCompletion offers the names below the attribute path ns that carry the
+// typed fragment. A package is a Field item with its version; a name that only
+// groups packages is a Module item. write gives the text to insert for a name, or
 // "" to leave it out. It returns nil when nothing matches.
-func pkgSegmentCompletion(index *packages.Index, typed, partial string, replace syntax.Range, write func(string) string) *CompletionList {
-	docs := index.Complete(typed+partial, pkgCompleteQueryLimit)
-	if len(docs) == 0 {
-		return nil
-	}
+func pkgSegmentCompletion(index *packages.Index, ns []string, partial string, replace syntax.Range, write func(string) string) *CompletionList {
+	children, more := index.Children(ns, partial, completionItemCap)
 	edit := toProtocolRange(replace)
-	incomplete := len(docs) == pkgCompleteQueryLimit
-	seen := make(map[string]bool)
-	items := make([]CompletionItem, 0)
-	for _, doc := range docs {
-		rest, ok := strings.CutPrefix(doc.Attr, typed)
-		if !ok || rest == "" {
+	items := make([]CompletionItem, 0, len(children))
+	for _, child := range children {
+		text := write(child.Name)
+		if text == "" {
 			continue
 		}
-		seg, _, hasDot := strings.Cut(rest, ".")
-		text := write(seg)
-		if seen[seg] || text == "" {
-			continue
-		}
-		if len(items) >= completionItemCap {
-			incomplete = true
-			break
-		}
-		seen[seg] = true
 		item := CompletionItem{
-			Label:    seg,
+			Label:    child.Name,
+			Kind:     completionItemKindModule,
 			TextEdit: &TextEditItem{Range: edit, NewText: text},
 		}
-		if hasDot {
-			item.Kind = completionItemKindModule
-		} else {
-			// A full-attr leaf keeps its tiny version detail (it drives selection);
-			// the markdown is filled lazily on resolve via the full dotted attr.
+		if child.IsPackage {
+			// The markdown is filled on resolve, which looks the package up by Attr.
 			item.Kind = completionItemKindField
-			item.Detail = doc.Version
-			item.Data = &CompletionData{Source: "package", Attr: doc.Attr}
+			item.Detail = child.Version
+			item.Data = &CompletionData{Source: "package", Attr: packages.JoinAttr(append(slices.Clone(ns), child.Name))}
 		}
 		items = append(items, item)
 	}
 	if len(items) == 0 {
 		return nil
 	}
-	return &CompletionList{IsIncomplete: incomplete, Items: items}
+	return &CompletionList{IsIncomplete: more, Items: items}
 }
 
 // localNameCompletion offers the lexically visible binding names carrying the

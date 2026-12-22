@@ -317,9 +317,9 @@ func TestDatasetRefreshOnLoadRepublishes(t *testing.T) {
 		t.Fatalf("unexpected unknown-option before the index loaded")
 	}
 
-	// Inject the index through the same seam the async loader uses; its re-publish
-	// hook must recompute diagnostics for the open document with no further edit.
-	handler.loadOptionsFromFile(optionsFixturePath(t))
+	// Choose the options file after the document is open. The store's change hook
+	// must recompute diagnostics for the open document with no further edit.
+	handler.options.WantFile(optionsFixturePath(t))
 	waitForDiagnosticCode(t, handler, uri, datadiag.CodeUnknownOption)
 }
 

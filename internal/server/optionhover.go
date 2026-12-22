@@ -19,8 +19,8 @@ import (
 // not loaded, the position is not on a static option path, or no prefix of the
 // path is a known option, so the hover degrades to null.
 func (h *Handler) optionHover(ctx context.Context, uri string, pos syntax.Position) *Hover {
-	index := h.optionsSnapshot()
-	if index == nil {
+	data := h.options.Snapshot()
+	if data == nil {
 		return nil
 	}
 	fileID, ok := h.optionFileInputForURI(uri)
@@ -35,14 +35,14 @@ func (h *Handler) optionHover(ctx context.Context, uri string, pos syntax.Positi
 	if !ok {
 		return nil
 	}
-	doc, matched, ok := index.LookupNearest(path)
+	doc, matched, ok := data.Index.LookupNearest(path)
 	if !ok {
 		return nil
 	}
 	// The hover range stays the hovered segment even when a shorter prefix
 	// matched; the header names the matched path so it never overclaims.
 	return &Hover{
-		Contents: MarkupContent{Kind: "markdown", Value: doc.MarkdownForChannel(matched, h.optionsChannelString())},
+		Contents: MarkupContent{Kind: "markdown", Value: doc.MarkdownForChannel(matched, data.ID.Channel)},
 		Range:    toProtocolRange(r),
 	}
 }

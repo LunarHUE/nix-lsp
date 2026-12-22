@@ -41,8 +41,8 @@ func OptionTypeDiagnostics(tree *syntax.Tree, index *options.Index) []Diagnostic
 
 	var out []Diagnostic
 	for _, b := range bindings {
-		doc, ok := index.Lookup(b.segs)
-		if !ok || doc == nil {
+		typ, ok := index.Type(b.segs)
+		if !ok {
 			// Not a documented leaf (a group prefix, a wildcard placeholder with no
 			// doc, or an unknown path): the type check has nothing to compare against.
 			continue
@@ -52,15 +52,15 @@ func OptionTypeDiagnostics(tree *syntax.Tree, index *options.Index) []Diagnostic
 		// string), so at most one ever fires, but the ordering keeps a kind
 		// mismatch (string where an integer belongs) ahead of a value check that
 		// would never see a non-string literal anyway.
-		if d, ok := kindMismatchDiagnostic(doc, b); ok {
+		if d, ok := kindMismatchDiagnostic(typ, b); ok {
 			out = append(out, d)
 			continue
 		}
-		if d, ok := enumValueDiagnostic(doc, b); ok {
+		if d, ok := enumValueDiagnostic(typ, b); ok {
 			out = append(out, d)
 			continue
 		}
-		if d, ok := stringConstraintDiagnostic(doc, b); ok {
+		if d, ok := stringConstraintDiagnostic(typ, b); ok {
 			out = append(out, d)
 			continue
 		}
@@ -75,8 +75,8 @@ func OptionTypeDiagnostics(tree *syntax.Tree, index *options.Index) []Diagnostic
 // checks below can share the same per-binding loop. ok is false when the type
 // maps to no single kind, the value is not a judgeable literal, or the kinds
 // agree (including a null literal under a nullable type).
-func kindMismatchDiagnostic(doc *options.Doc, b moduleBinding) (Diagnostic, bool) {
-	want, allowNull, ok := optionExpectedKind(doc.Type)
+func kindMismatchDiagnostic(typ string, b moduleBinding) (Diagnostic, bool) {
+	want, allowNull, ok := optionExpectedKind(typ)
 	if !ok {
 		return Diagnostic{}, false
 	}
@@ -108,8 +108,8 @@ func kindMismatchDiagnostic(doc *options.Doc, b moduleBinding) (Diagnostic, bool
 // a legal value, that value (quotes included) is offered as a did-you-mean
 // replacement for the flagged range, wired through datasetCodeActions exactly
 // like the unknown-option fix.
-func enumValueDiagnostic(doc *options.Doc, b moduleBinding) (Diagnostic, bool) {
-	values, _, ok := options.EnumValues(doc.Type)
+func enumValueDiagnostic(typ string, b moduleBinding) (Diagnostic, bool) {
+	values, _, ok := options.EnumValues(typ)
 	if !ok {
 		return Diagnostic{}, false
 	}
@@ -152,12 +152,12 @@ func enumValueDiagnostic(doc *options.Doc, b moduleBinding) (Diagnostic, bool) {
 // is skipped, and an interpolated value is never a plain literal so never judged.
 // These constraints carry no did-you-mean fix, so the diagnostic has no
 // suggestions.
-func stringConstraintDiagnostic(doc *options.Doc, b moduleBinding) (Diagnostic, bool) {
+func stringConstraintDiagnostic(typ string, b moduleBinding) (Diagnostic, bool) {
 	content, r, ok := plainStringLiteral(b.value)
 	if !ok {
 		return Diagnostic{}, false
 	}
-	t := strings.TrimSpace(doc.Type)
+	t := strings.TrimSpace(typ)
 	if rest, found := strings.CutPrefix(t, "null or "); found {
 		t = strings.TrimSpace(rest)
 	}

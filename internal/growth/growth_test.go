@@ -99,7 +99,7 @@ func newInput(t testing.TB, source string) *input {
 		t.Fatal(err)
 	}
 	in.syntax = in.repair.Diagnostics()
-	in.options, err = options.Parse([]byte(`{"services.openssh.enable":{"type":"boolean","loc":["services","openssh","enable"]}}`))
+	in.options, err = options.Parse(strings.NewReader(`{"services.openssh.enable":{"type":"boolean","loc":["services","openssh","enable"]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

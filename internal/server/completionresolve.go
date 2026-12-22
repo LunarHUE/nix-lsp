@@ -37,32 +37,31 @@ func (h *Handler) completionResolve(params json.RawMessage) (any, error) {
 // documented prefix of the concrete path. It leaves the item untouched when the
 // index is unloaded, the payload carries no path, or no prefix resolves.
 func (h *Handler) resolveOptionDoc(item *CompletionItem) {
-	index := h.optionsSnapshot()
-	if index == nil || len(item.Data.Path) == 0 {
+	data := h.options.Snapshot()
+	if data == nil || len(item.Data.Path) == 0 {
 		return
 	}
-	doc, matched, ok := index.LookupNearest(item.Data.Path)
+	doc, matched, ok := data.Index.LookupNearest(item.Data.Path)
 	if !ok {
 		return
 	}
-	item.Documentation = &MarkupContent{Kind: "markdown", Value: doc.MarkdownForChannel(matched, h.optionsChannelString())}
+	item.Documentation = &MarkupContent{Kind: "markdown", Value: doc.MarkdownForChannel(matched, data.ID.Channel)}
 }
 
 // resolvePackageDoc fills a package item's markdown from the packages dataset,
 // appending the channel provenance line through the same packageHoverMarkdown
-// helper package hover uses (the item's source is the dataset, so fromDataset is
-// true). It leaves the item untouched when the index is unloaded, the payload
-// carries no attr, or the attr is not a known package.
+// helper package hover uses. It leaves the item untouched when the index is
+// unloaded, the payload carries no attr, or the attr is not a known package.
 func (h *Handler) resolvePackageDoc(item *CompletionItem) {
-	index := h.packagesSnapshot()
-	if index == nil || item.Data.Attr == "" {
+	data := h.packages.Snapshot()
+	if data == nil || item.Data.Attr == "" {
 		return
 	}
-	doc, ok := index.Lookup(item.Data.Attr)
+	doc, ok := data.Index.Lookup(packages.SplitAttr(item.Data.Attr))
 	if !ok {
 		return
 	}
-	item.Documentation = &MarkupContent{Kind: "markdown", Value: h.packageHoverMarkdown(doc, true)}
+	item.Documentation = &MarkupContent{Kind: "markdown", Value: packageHoverMarkdown(doc, data.ID.Channel)}
 }
 
 // resolveWellknownDoc fills a well-known helper item's markdown from the curated

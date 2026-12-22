@@ -431,14 +431,6 @@ func TestHandlerCompletionResolvePackageProvenance(t *testing.T) {
 	if strings.Contains(item.Documentation.Value, "channel data") {
 		t.Errorf("resolved package markdown = %q, want no provenance line without a channel", item.Documentation.Value)
 	}
-
-	// With a channel recorded, the same resolve appends the provenance line, exactly
-	// as package hover does.
-	handler.setPackagesChannel("nixpkgs-unstable")
-	item = requestResolve(t, handler, leaf)
-	if item.Documentation == nil || !strings.Contains(item.Documentation.Value, "nixpkgs-unstable channel data") {
-		t.Errorf("resolved package markdown = %+v, want the nixpkgs-unstable provenance line", item.Documentation)
-	}
 }
 
 func TestHandlerCompletionResolveWellknown(t *testing.T) {

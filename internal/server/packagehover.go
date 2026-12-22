@@ -18,8 +18,8 @@ import (
 // index is not loaded, the position names no nixpkgs attribute, or the attr is
 // not a known package, so the hover degrades to null.
 func (h *Handler) packageHover(ctx context.Context, uri string, pos syntax.Position) *Hover {
-	index := h.packagesSnapshot()
-	if index == nil {
+	data := h.packages.Snapshot()
+	if data == nil {
 		return nil
 	}
 	fileID, ok := h.optionFileInputForURI(uri)
@@ -44,32 +44,29 @@ func (h *Handler) packageHover(ctx context.Context, uri string, pos syntax.Posit
 			return nil
 		}
 	}
-	doc, fromDataset := index.Lookup(attr)
-	if !fromDataset {
+	channel := data.ID.Channel
+	doc, ok := data.Index.Lookup(packages.SplitAttr(attr))
+	if !ok {
 		// Not in the dataset: fall back to the curated well-known table of stable
 		// non-derivation attrs (runtimeShell, lib, callPackage, ...), which never
-		// appear in packages.json because they are not derivations.
+		// appear in packages.json because they are not derivations. They are not
+		// channel data either.
+		channel = ""
 		if doc, ok = packages.Wellknown(attr); !ok {
 			return nil
 		}
 	}
 	return &Hover{
-		Contents: MarkupContent{Kind: "markdown", Value: h.packageHoverMarkdown(doc, fromDataset)},
+		Contents: MarkupContent{Kind: "markdown", Value: packageHoverMarkdown(doc, channel)},
 		Range:    toProtocolRange(r),
 	}
 }
 
-// packageHoverMarkdown renders a package Doc plus, for dataset hits when the
-// dataset's channel is known (auto mode only), a provenance line that keeps
-// channel data from being read as evaluated truth. Explicit-path and fixture
-// loads record no channel, and well-known fallback docs are curated rather than
-// channel data, so neither carries the line.
-func (h *Handler) packageHoverMarkdown(doc *packages.Doc, fromDataset bool) string {
+// packageHoverMarkdown renders a package Doc plus, when channel is not "", a
+// provenance line that keeps channel data from being read as evaluated truth.
+func packageHoverMarkdown(doc *packages.Doc, channel string) string {
 	value := doc.Markdown()
-	if !fromDataset {
-		return value
-	}
-	if channel := h.packagesChannelString(); channel != "" {
+	if channel != "" {
 		value += "\n\n*" + channel + " channel data — an overlay may change the actual version*"
 	}
 	return value

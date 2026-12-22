@@ -8,38 +8,44 @@ package options
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"slices"
 	"strings"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/dataset/table"
 )
 
 // Doc is the documentation for one option, rendered ready for display. Default
 // and Example hold Nix source text (empty when the field was absent); the
 // matching IsMD flag is true when the value originated from a literalMD block
 // and should be rendered as prose rather than a nix code fence.
+//
+// The JSON form is what an Index stores per option; Loc and Type are stored apart.
 type Doc struct {
-	Loc          []string // path segments as declared, wildcards kept as "<name>" / "*"
-	Description  string
-	Type         string
-	Default      string // Nix source text, "" if absent
-	DefaultIsMD  bool   // true when default came from a literalMD (render as prose, not code)
-	Example      string
-	ExampleIsMD  bool
-	Declarations []string
-	ReadOnly     bool
+	Loc          []string `json:"-"` // path segments as declared, placeholders such as "<name>" and "*" kept
+	Type         string   `json:"-"`
+	Description  string   `json:",omitempty"`
+	Default      string   `json:",omitempty"` // Nix source text, "" if absent
+	DefaultIsMD  bool     `json:",omitempty"` // true when default came from a literalMD (render as prose, not code)
+	Example      string   `json:",omitempty"`
+	ExampleIsMD  bool     `json:",omitempty"`
+	Declarations []string `json:",omitempty"`
+	ReadOnly     bool     `json:",omitempty"`
 }
 
-// Index is a lookup structure over parsed options, keyed by path segment. It is
-// built by Parse and queried with Lookup.
+// FormatVersion is the version of the bytes that Bytes returns. Bump it when the
+// JSON form of Doc or the table encoding changes.
+const FormatVersion = 1
+
+// Index is a lookup structure over parsed options. The options sit in a table
+// whose nodes form a tree by path segment; names, types and tree walks need no
+// decoding, and the other fields of a Doc are decompressed when it is looked up.
 type Index struct {
-	root *node
-	n    int
+	table *table.Table
 }
 
-// node is one level of the segment trie. A node holds a Doc only when it is the
-// terminal segment of a declared option; interior nodes (option groups) do not.
-type node struct {
-	children map[string]*node
-	doc      *Doc
+func isPlaceholder(seg string) bool {
+	return seg == "*" || strings.HasPrefix(seg, "<") && strings.HasSuffix(seg, ">")
 }
 
 // rawEntry mirrors the on-disk shape of a single options.json value. Fields
@@ -55,81 +61,106 @@ type rawEntry struct {
 	ReadOnly     bool              `json:"readOnly"`
 }
 
-// Parse decodes the official options.json (a JSON object keyed by dotted path)
-// into an Index. Unknown fields are ignored and a malformed individual entry is
-// skipped rather than failing the whole parse. It returns an error only when the
-// top level is not a JSON object.
-func Parse(data []byte) (*Index, error) {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, err
-	}
-
-	ix := &Index{root: &node{}}
-	for key, rawMsg := range raw {
+// Parse decodes the official options.json (a JSON object keyed by dotted path),
+// one entry at a time, into an Index. Unknown fields are ignored, a field of an
+// unexpected type is left empty, and an entry that is not an object is skipped.
+// It returns an error when r does not hold exactly one JSON object.
+func Parse(r io.Reader) (*Index, error) {
+	dec := json.NewDecoder(r)
+	var b table.Builder
+	err := table.Members(dec, func(key string) error {
 		var e rawEntry
-		if err := json.Unmarshal(rawMsg, &e); err != nil {
-			continue
+		if ok, err := table.Entry(dec, &e); !ok {
+			return err
 		}
-
 		loc := e.Loc
 		if len(loc) == 0 {
 			loc = strings.Split(key, ".")
 		}
-		if len(loc) == 0 {
-			continue
+		if strings.HasPrefix(loc[0], "<imports") {
+			// Options of a modular service, listed under the import that provides
+			// them ("<imports = [ pkgs.php.services.default ]>"). No attribute path
+			// in a file leads there.
+			return nil
 		}
 
-		doc := &Doc{
-			Loc:          loc,
+		doc := Doc{
 			Description:  e.Description,
-			Type:         e.Type,
 			Declarations: parseDeclarations(e.Declarations),
 			ReadOnly:     e.ReadOnly,
 		}
 		doc.Default, doc.DefaultIsMD = renderRawValue(e.Default)
 		doc.Example, doc.ExampleIsMD = renderRawValue(e.Example)
-		ix.insert(loc, doc)
+		body, err := json.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		b.Add(loc, e.Type, body)
+		return nil
+	})
+	if err == nil {
+		err = table.End(dec)
 	}
-	return ix, nil
+	if err != nil {
+		return nil, err
+	}
+	return &Index{table: b.Build()}, nil
 }
 
-// insert places doc at the terminal node for path, creating interior nodes as
-// needed. A path that already holds a doc is overwritten without inflating Len.
-func (ix *Index) insert(path []string, doc *Doc) {
-	n := ix.root
-	for _, seg := range path {
-		if n.children == nil {
-			n.children = make(map[string]*node)
-		}
-		child, ok := n.children[seg]
-		if !ok {
-			child = &node{}
-			n.children[seg] = child
-		}
-		n = child
+// Open restores an Index from what Bytes returned and keeps data.
+func Open(data []byte) (*Index, error) {
+	t, err := table.Open(data)
+	if err != nil {
+		return nil, err
 	}
-	if n.doc == nil {
-		ix.n++
-	}
-	n.doc = doc
+	return &Index{table: t}, nil
 }
+
+// Bytes returns the encoded index, which the caller must not change.
+func (ix *Index) Bytes() []byte { return ix.table.Bytes() }
 
 // Len reports the number of options held in the index.
 func (ix *Index) Len() int {
-	return ix.n
+	return ix.table.Len()
 }
 
-// Lookup resolves an attribute path to its Doc. At each level it tries, in
-// priority order, an exact child, then a "<name>" wildcard child, then a "*"
-// wildcard child, backtracking when a greedy branch dead-ends. It succeeds only
-// when the final node holds a Doc, so an option group (interior node) reports
+// Lookup resolves an attribute path to its Doc. At each level it tries an exact
+// child, then the wildcard children, backtracking when a branch dead-ends. It
+// succeeds only when the final node holds a Doc, so an option group (interior node) reports
 // found=false.
 func (ix *Index) Lookup(path []string) (*Doc, bool) {
-	if ix == nil || ix.root == nil {
+	rec, ok := ix.record(path)
+	if !ok {
 		return nil, false
 	}
-	return lookup(ix.root, path)
+	doc := &Doc{Loc: ix.table.Path(rec), Type: ix.table.Label(rec)}
+	// The table's checksum covers the body, so this is what Parse wrote.
+	_ = json.Unmarshal(ix.table.Body(rec), doc)
+	return doc, true
+}
+
+// Type resolves an attribute path like Lookup and returns only the option's type,
+// which needs no decompression.
+func (ix *Index) Type(path []string) (string, bool) {
+	rec, ok := ix.record(path)
+	if !ok {
+		return "", false
+	}
+	return ix.table.Label(rec), true
+}
+
+func (ix *Index) record(path []string) (int, bool) {
+	if ix == nil {
+		return 0, false
+	}
+	n, ok := find(ix.table.Root(), path, func(n table.Node) bool {
+		_, ok := n.Record()
+		return ok
+	})
+	if !ok {
+		return 0, false
+	}
+	return n.Record()
 }
 
 // LookupNearest resolves an attribute path to its Doc, falling back to the
@@ -152,95 +183,71 @@ func (ix *Index) LookupNearest(path []string) (*Doc, []string, bool) {
 // dot-triggered completion offers under a resolved option path.
 type Child struct {
 	Name        string // concrete segment name ("firewall", "enable")
-	Doc         *Doc   // non-nil when this child is itself a documented option (leaf)
+	IsOption    bool   // true when this child is itself a documented option (leaf)
+	Type        string // the option's type, "" for a group
 	HasChildren bool   // true when deeper segments exist under it
 }
 
 // Children lists the completable child segments of the option group reached by
-// descending path with the same wildcard tolerance as Lookup (exact, then
-// "<name>", then "*" at each level, backtracking on a dead end). An empty path
-// returns the top-level groups. The children are sorted by Name; a "<name>" or
-// "*" placeholder child is never listed itself, since a placeholder is not a
-// concrete completion. It returns nil when path does not reach a node or the
+// descending path with the same wildcard tolerance as Lookup. An empty path
+// returns the top-level groups. The children are sorted by Name; a placeholder is
+// never listed, since it is not a name to insert. It returns nil when path does not reach a node or the
 // reached node has no concrete children. nil-receiver safe.
 func (ix *Index) Children(path []string) []Child {
-	if ix == nil || ix.root == nil {
+	if ix == nil {
 		return nil
 	}
-	n := descend(ix.root, path)
-	if n == nil || len(n.children) == 0 {
+	n, ok := find(ix.table.Root(), path, func(table.Node) bool { return true })
+	if !ok {
 		return nil
 	}
 	var out []Child
-	for name, child := range n.children {
-		if name == "<name>" || name == "*" {
+	for name, node := range n.Children("") {
+		if isPlaceholder(name) {
 			continue
 		}
-		out = append(out, Child{
-			Name:        name,
-			Doc:         child.doc,
-			HasChildren: len(child.children) > 0,
-		})
+		child := Child{Name: name, HasChildren: node.HasChildren()}
+		if rec, ok := node.Record(); ok {
+			child.IsOption, child.Type = true, ix.table.Label(rec)
+		}
+		out = append(out, child)
 	}
-	slices.SortFunc(out, func(a, b Child) int {
-		return strings.Compare(a.Name, b.Name)
-	})
 	return out
 }
 
-// descend walks the trie to the node at the end of path, using the same
-// exact/"<name>"/"*" priority and backtracking as lookup, but succeeding on any
-// reached node rather than only one that holds a Doc. It returns nil when no
-// branch consumes the whole path.
-func descend(n *node, path []string) *node {
+// find returns the first node at the end of path that accept allows.
+func find(n table.Node, path []string, accept func(table.Node) bool) (table.Node, bool) {
 	if len(path) == 0 {
-		return n
+		return n, accept(n)
 	}
-	seg := path[0]
-	keys := []string{seg}
-	if seg != "<name>" {
-		keys = append(keys, "<name>")
-	}
-	if seg != "*" {
-		keys = append(keys, "*")
-	}
-	for _, key := range keys {
-		child, ok := n.children[key]
-		if !ok {
-			continue
-		}
-		if reached := descend(child, path[1:]); reached != nil {
-			return reached
+	if child, ok := n.Child(path[0]); ok {
+		if found, ok := find(child, path[1:], accept); ok {
+			return found, true
 		}
 	}
-	return nil
+	for _, w := range wildcards(n) {
+		if found, ok := find(w, path[1:], accept); ok {
+			return found, true
+		}
+	}
+	return table.Node{}, false
 }
 
-func lookup(n *node, path []string) (*Doc, bool) {
-	if len(path) == 0 {
-		if n.doc != nil {
-			return n.doc, true
-		}
-		return nil, false
-	}
-	seg := path[0]
-	keys := []string{seg}
-	if seg != "<name>" {
-		keys = append(keys, "<name>")
-	}
-	if seg != "*" {
-		keys = append(keys, "*")
-	}
-	for _, key := range keys {
-		child, ok := n.children[key]
-		if !ok {
-			continue
-		}
-		if doc, ok := lookup(child, path[1:]); ok {
-			return doc, true
+// wildcards returns the children that stand for any instance name, in matching
+// order: attribute set placeholders ("<name>", "<config-name>") in descending
+// order, then the list element "*".
+func wildcards(n table.Node) []table.Node {
+	var out []table.Node
+	for name, child := range n.Children("<") {
+		if isPlaceholder(name) {
+			out = append(out, child)
 		}
 	}
-	return nil, false
+	slices.Reverse(out)
+	if child, ok := n.Child("*"); ok {
+		out = append(out, child)
+	}
+	return out
 }
 
 // renderRawValue turns a raw default/example value into display text and a flag

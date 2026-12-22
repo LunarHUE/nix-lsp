@@ -90,7 +90,8 @@
         #                       internal/syntax)
         #   - testdata/        (fixtures the internal/* tests load)
         #   - examples/        (sample configurations the scope tests walk)
-        # No package uses //go:embed, so nothing else at the repo root is read.
+        # The one //go:embed file, internal/analysis/packages/names.txt, is under
+        # internal/, so nothing else at the repo root is read.
         serverSrc = mkAllowlistSrc {
           allowed = [
             "go.mod"
@@ -199,6 +200,19 @@
             nixfmt --check ${./flake.nix}
             touch $out
           '';
+
+          # nixls warns about top-level names it does not know, so its list must
+          # hold every name of the locked nixpkgs. This fails after a lock update
+          # that adds names. Only attribute names are evaluated.
+          package-names =
+            let
+              known = nixpkgs.lib.splitString "\n" (builtins.readFile ./internal/analysis/packages/names.txt);
+              missing = builtins.attrNames (builtins.removeAttrs pkgs known);
+            in
+            if missing == [ ] then
+              pkgs.runCommand "check-package-names" { } "touch $out"
+            else
+              throw "names.txt lacks ${toString missing}; run internal/analysis/packages/names.sh";
         }
         // nixpkgs.lib.optionalAttrs (vsceTarget != null) { inherit vsix; };
 

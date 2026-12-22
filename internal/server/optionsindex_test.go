@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 )
 
 // optionsFixturePath returns the absolute path to the shared decompressed
@@ -46,11 +44,11 @@ func TestOptionsLoadFromFixture(t *testing.T) {
 
 	initWithOptions(t, handler, t.TempDir(), optionsFixturePath(t))
 
-	index := handler.optionsSnapshot()
-	if index == nil {
-		t.Fatal("optionsSnapshot = nil, want loaded index")
+	data := handler.options.Snapshot()
+	if data == nil {
+		t.Fatal("options snapshot = nil, want loaded index")
 	}
-	if got := index.Len(); got != 21 {
+	if got := data.Index.Len(); got != 21 {
 		t.Errorf("index.Len() = %d, want 21", got)
 	}
 }
@@ -61,8 +59,8 @@ func TestOptionsPathOffStaysNil(t *testing.T) {
 
 	initWithOptions(t, handler, t.TempDir(), "off")
 
-	if index := handler.optionsSnapshot(); index != nil {
-		t.Errorf("optionsSnapshot = %v, want nil for optionsPath \"off\"", index)
+	if data := handler.options.Snapshot(); data != nil {
+		t.Errorf("options snapshot = %v, want nil for optionsPath \"off\"", data)
 	}
 }
 
@@ -73,63 +71,8 @@ func TestOptionsPathMissingFileStaysNil(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist.json")
 	initWithOptions(t, handler, t.TempDir(), missing)
 
-	if index := handler.optionsSnapshot(); index != nil {
-		t.Errorf("optionsSnapshot = %v, want nil for a missing file", index)
-	}
-}
-
-func TestOptionsChannelSelection(t *testing.T) {
-	release := `{
-  "version": 7,
-  "root": "root",
-  "nodes": {
-    "root": { "inputs": { "nixpkgs": "nixpkgs" } },
-    "nixpkgs": { "original": { "type": "github", "owner": "NixOS", "repo": "nixpkgs", "ref": "nixos-25.05" } }
-  }
-}`
-	branch := `{
-  "version": 7,
-  "root": "root",
-  "nodes": {
-    "root": { "inputs": { "nixpkgs": "nixpkgs" } },
-    "nixpkgs": { "original": { "type": "github", "owner": "NixOS", "repo": "nixpkgs", "ref": "master" } }
-  }
-}`
-
-	tests := []struct {
-		name string
-		lock string
-		want string
-	}{
-		{name: "release ref used verbatim", lock: release, want: "nixos-25.05"},
-		{name: "git branch falls back", lock: branch, want: "nixos-unstable"},
-		{name: "no lock falls back", lock: "", want: "nixos-unstable"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var lock *flake.Lock
-			hasLock := false
-			if tt.lock != "" {
-				parsed, err := flake.ParseLock([]byte(tt.lock))
-				if err != nil {
-					t.Fatalf("ParseLock error = %v", err)
-				}
-				lock, hasLock = parsed, true
-			}
-			if got := optionsChannel(lock, hasLock); got != tt.want {
-				t.Errorf("optionsChannel = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestOptionsCacheFresh(t *testing.T) {
-	now := time.Now()
-	if !optionsCacheFresh(now.Add(-time.Hour), now) {
-		t.Error("cacheFresh(1h old) = false, want true")
-	}
-	if optionsCacheFresh(now.Add(-8*24*time.Hour), now) {
-		t.Error("cacheFresh(8d old) = true, want false")
+	if data := handler.options.Snapshot(); data != nil {
+		t.Errorf("options snapshot = %v, want nil for a missing file", data)
 	}
 }
 
@@ -172,34 +115,6 @@ func TestHandlerHoverOptionDoc(t *testing.T) {
 	wantEnd := char + len("allowedTCPPorts")
 	if hover.Range.End.Line != line || hover.Range.End.Character != wantEnd {
 		t.Errorf("range end = %d:%d, want %d:%d", hover.Range.End.Line, hover.Range.End.Character, line, wantEnd)
-	}
-}
-
-// TestHandlerHoverOptionDeclarationLink mirrors the packages provenance test: it
-// records an options channel directly (as an auto-mode load would) and asserts
-// the "Declared in" path renders as a GitHub blob link on that channel branch.
-func TestHandlerHoverOptionDeclarationLink(t *testing.T) {
-	handler := NewHandler()
-	defer handler.Close()
-
-	root := t.TempDir()
-	modPath := filepath.Join(root, "mod.nix")
-	writeFile(t, modPath, modFixture)
-	initWithOptions(t, handler, root, optionsFixturePath(t))
-	// Simulate an auto-mode load having recorded the channel.
-	handler.setOptionsChannel("nixos-25.05")
-	modURI := mustURI(t, modPath)
-	openDocument(t, handler, modURI, modFixture)
-
-	line, char := posOf(t, modFixture, "allowedTCPPorts", 0)
-	hover := requestHover(t, handler, modURI, line, char+1)
-	if hover == nil {
-		t.Fatal("hover = null, want option-doc hover")
-	}
-	value := hover.Contents.Value
-	want := "https://github.com/NixOS/nixpkgs/blob/nixos-25.05/nixos/modules/services/networking/firewall.nix"
-	if !strings.Contains(value, want) {
-		t.Errorf("hover value missing declaration link %q:\n%s", want, value)
 	}
 }
 

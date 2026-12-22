@@ -5,8 +5,6 @@ import (
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/edit"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -18,16 +16,11 @@ import (
 // for publishing (computeFileDiagnostics), and a fresh index publish re-runs that
 // path for every open document via refreshOpenDiagnostics.
 
-// datasetDiagnostics computes the unknown-option and unknown-package diagnostics
-// for the file at fileID, or nil when neither dataset is loaded or the tree cannot
-// be parsed. It reads the current index snapshots, so a caller invoked after a
-// dataset load sees the new warnings.
-func (h *Handler) datasetDiagnostics(ctx context.Context, fileID string) []syntax.Diagnostic {
-	optionsIndex := h.optionsSnapshot()
-	packagesIndex := h.packagesSnapshot()
-	if optionsIndex == nil && packagesIndex == nil {
-		return nil
-	}
+// datasetDiagnostics computes the unknown-option, option-type and unknown-package
+// diagnostics for the file at fileID, with their suggested replacements, or nil
+// when neither dataset is loaded or the tree cannot be parsed. Asking for a
+// snapshot starts loading that dataset; the load runs this again when it lands.
+func (h *Handler) datasetDiagnostics(ctx context.Context, fileID string) []datadiag.Diagnostic {
 	tree, err := facts.ParseTree(ctx, h.memo, fileID)
 	if err != nil || tree == nil {
 		return nil
@@ -41,11 +34,14 @@ func (h *Handler) datasetDiagnostics(ctx context.Context, fileID string) []synta
 		return nil
 	}
 
-	var out []syntax.Diagnostic
-	out = appendDataset(out, datadiag.OptionDiagnostics(tree, optionsIndex))
-	out = appendDataset(out, datadiag.OptionTypeDiagnostics(tree, optionsIndex))
-	out = appendDataset(out, datadiag.PackageDiagnostics(tree, packagesIndex))
-	return out
+	var out []datadiag.Diagnostic
+	if optionsData := h.options.Snapshot(); optionsData != nil {
+		if optionsData.ID.Exact {
+			out = append(out, datadiag.OptionDiagnostics(tree, optionsData.Index)...)
+		}
+		out = append(out, datadiag.OptionTypeDiagnostics(tree, optionsData.Index)...)
+	}
+	return append(out, datadiag.PackageDiagnostics(tree, h.packages.Snapshot)...)
 }
 
 // enrichSyntaxDiagnostics appends option-schema guidance ("— <path> accepts
@@ -56,8 +52,11 @@ func (h *Handler) datasetDiagnostics(ctx context.Context, fileID string) []synta
 // datadiag helper copies before changing any message, so the memoized slice is
 // never mutated. With no index or an unparseable file it returns diags unchanged.
 func (h *Handler) enrichSyntaxDiagnostics(ctx context.Context, fileID string, diags []syntax.Diagnostic) []syntax.Diagnostic {
-	optionsIndex := h.optionsSnapshot()
-	if optionsIndex == nil || len(diags) == 0 {
+	if len(diags) == 0 {
+		return diags
+	}
+	data := h.options.Snapshot()
+	if data == nil {
 		return diags
 	}
 	errors, err := facts.SyntaxErrors(ctx, h.memo, fileID)
@@ -68,7 +67,7 @@ func (h *Handler) enrichSyntaxDiagnostics(ctx context.Context, fileID string, di
 	if err != nil {
 		return diags
 	}
-	return datadiag.EnrichSyntaxDiagnostics(tree, errors, optionsIndex, diags)
+	return datadiag.EnrichSyntaxDiagnostics(tree, errors, data.Index, diags)
 }
 
 // appendDataset appends the plain syntax.Diagnostic of each rich dataset
@@ -87,35 +86,12 @@ func appendDataset(dst []syntax.Diagnostic, rich []datadiag.Diagnostic) []syntax
 // rich diagnostics from the same tree and indexes the publish path used, so each
 // action pairs with the exact diagnostic it fixes, mirroring danglingFollowsActions.
 func (h *Handler) datasetCodeActions(ctx context.Context, fileID, uri string, requested syntax.Range) []CodeAction {
-	optionsIndex := h.optionsSnapshot()
-	packagesIndex := h.packagesSnapshot()
-	if optionsIndex == nil && packagesIndex == nil {
-		return nil
-	}
 	tree, err := facts.ParseTree(ctx, h.memo, fileID)
 	if err != nil || tree == nil {
 		return nil
 	}
-	// Mirror datasetDiagnostics: no quick-fixes for warnings that a broken tree
-	// suppresses (see the gate there; revisit with adoption plan #5's repair pass).
-	if tree.Root().HasError() {
-		return nil
-	}
-
-	var rich []datadiag.Diagnostic
-	if optionsIndex != nil {
-		rich = append(rich, datadiag.OptionDiagnostics(tree, optionsIndex)...)
-		// Enum type mismatches carry did-you-mean replacements (a legal value close
-		// to the wrong literal); the kind and string-constraint mismatches carry
-		// none and so add no action below.
-		rich = append(rich, datadiag.OptionTypeDiagnostics(tree, optionsIndex)...)
-	}
-	if packagesIndex != nil {
-		rich = append(rich, datadiag.PackageDiagnostics(tree, packagesIndex)...)
-	}
-
 	var actions []CodeAction
-	for _, d := range rich {
+	for _, d := range h.datasetDiagnostics(ctx, fileID) {
 		if len(d.Suggestions) == 0 || !rangesOverlap(d.Range, requested) {
 			continue
 		}
@@ -126,21 +102,6 @@ func (h *Handler) datasetCodeActions(ctx context.Context, fileID, uri string, re
 		}
 	}
 	return actions
-}
-
-// storeOptionsIndex publishes a freshly loaded options index and re-runs
-// diagnostics for every open document so a module opened before the dataset
-// existed gains its unknown-option warnings without a further edit.
-func (h *Handler) storeOptionsIndex(index *options.Index) {
-	h.optionsIndex.Store(index)
-	h.refreshOpenDiagnostics()
-}
-
-// storePackagesIndex publishes a freshly loaded packages index and re-runs
-// diagnostics for every open document, the packages twin of storeOptionsIndex.
-func (h *Handler) storePackagesIndex(index *packages.Index) {
-	h.packagesIndex.Store(index)
-	h.refreshOpenDiagnostics()
 }
 
 // refreshOpenDiagnostics recomputes and republishes diagnostics for every open

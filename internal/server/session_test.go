@@ -23,6 +23,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
+	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -777,7 +778,7 @@ func TestRandomEventsMatchFreshSession(t *testing.T) {
 	}
 }
 
-func randomEvents(t *testing.T, seed uint64, root string, opts *options.Index, pkgs *packages.Index) {
+func randomEvents(t *testing.T, seed uint64, root string, opts *dataset.Snapshot[*options.Index], pkgs *dataset.Snapshot[*packages.Index]) {
 	rng := rand.New(rand.NewPCG(seed, 0))
 	r := newRig(t, root)
 	defer r.stop()
@@ -848,13 +849,14 @@ func randomEvents(t *testing.T, seed uint64, root string, opts *options.Index, p
 	}
 }
 
-func loadDatasets(t *testing.T) (*options.Index, *packages.Index) {
+func loadDatasets(t *testing.T) (*dataset.Snapshot[*options.Index], *dataset.Snapshot[*packages.Index]) {
 	t.Helper()
-	data, err := os.ReadFile(optionsFixturePath(t))
+	optionsFile, err := os.Open(optionsFixturePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts, err := options.Parse(data)
+	defer optionsFile.Close()
+	opts, err := options.Parse(optionsFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -867,5 +869,6 @@ func loadDatasets(t *testing.T) (*options.Index, *packages.Index) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return opts, pkgs
+	id := dataset.ID{Channel: "nixos-unstable", Exact: true}
+	return &dataset.Snapshot[*options.Index]{ID: id, Index: opts}, &dataset.Snapshot[*packages.Index]{ID: id, Index: pkgs}
 }

@@ -1,6 +1,7 @@
 package datadiag
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
@@ -240,7 +241,7 @@ func TestOptionExpectedKind(t *testing.T) {
 // the shared fixture does not carry.
 func mustIndex(t *testing.T, data string) *options.Index {
 	t.Helper()
-	index, err := options.Parse([]byte(data))
+	index, err := options.Parse(strings.NewReader(data))
 	if err != nil {
 		t.Fatalf("parse inline options: %v", err)
 	}

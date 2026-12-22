@@ -1,7 +1,9 @@
 package options
 
 import (
+	"bytes"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +15,7 @@ func loadFixture(t *testing.T) *Index {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	ix, err := Parse(data)
+	ix, err := Parse(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("Parse fixture: %v", err)
 	}
@@ -54,6 +56,37 @@ func TestParseFieldsRoundTrip(t *testing.T) {
 	}
 	if doc.ReadOnly {
 		t.Error("ReadOnly = true, want false")
+	}
+}
+
+func TestReopen(t *testing.T) {
+	ix := loadFixture(t)
+	back, err := Open(ix.Bytes())
+	if err != nil || back.Len() != ix.Len() {
+		t.Fatalf("Open = %v, %v; want %d options", back.Len(), err, ix.Len())
+	}
+	path := []string{"systemd", "services", "x", "description"}
+	want, _ := ix.Lookup(path)
+	if got, ok := back.Lookup(path); !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("Lookup = %+v, want %+v", got, want)
+	}
+	if typ, ok := back.Type(path); !ok || typ != want.Type {
+		t.Errorf("Type = %q, %v; want %q", typ, ok, want.Type)
+	}
+	if _, err := Open([]byte("{}")); err == nil {
+		t.Error("opened something else")
+	}
+}
+
+func TestParseRejectsDamage(t *testing.T) {
+	const whole = `{"a.b":{"type":"string"}}`
+	for n := range len(whole) {
+		if _, err := Parse(strings.NewReader(whole[:n])); err == nil {
+			t.Errorf("Parse(%s) = nil error, want one for a cut document", whole[:n])
+		}
+	}
+	if _, err := Parse(strings.NewReader(whole + "x")); err == nil {
+		t.Error("Parse accepted data after the document")
 	}
 }
 
@@ -159,7 +192,7 @@ func TestLookupExactOverWildcard(t *testing.T) {
       "a.<name>.x": {"type":"wild","loc":["a","<name>","x"],"declarations":["wild.nix"]},
       "a.b.x": {"type":"exact","loc":["a","b","x"],"declarations":["exact.nix"]}
     }`
-	ix, err := Parse([]byte(src))
+	ix, err := Parse(strings.NewReader(src))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -176,7 +209,7 @@ func TestLookupExactOverWildcard(t *testing.T) {
 }
 
 func TestParseTopLevelArrayErrors(t *testing.T) {
-	if _, err := Parse([]byte(`[1,2,3]`)); err == nil {
+	if _, err := Parse(strings.NewReader(`[1,2,3]`)); err == nil {
 		t.Fatal("Parse(array) = nil error, want rejection")
 	}
 }
@@ -187,7 +220,7 @@ func TestParseSkipsMalformedEntry(t *testing.T) {
       "broken": [1,2,3],
       "also.broken": "not an object"
     }`
-	ix, err := Parse([]byte(src))
+	ix, err := Parse(strings.NewReader(src))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -210,10 +243,10 @@ func TestChildrenTopLevel(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("Children(nil) names = %v, want %v", names, want)
 	}
-	// Top-level groups are interior nodes: no Doc, deeper segments present.
+	// Top-level groups are interior nodes: no option, deeper segments present.
 	for _, c := range children {
-		if c.Doc != nil {
-			t.Errorf("child %q Doc = %+v, want nil (group)", c.Name, c.Doc)
+		if c.IsOption || c.Type != "" {
+			t.Errorf("child %q = %+v, want a group", c.Name, c)
 		}
 		if !c.HasChildren {
 			t.Errorf("child %q HasChildren = false, want true (group)", c.Name)
@@ -232,8 +265,8 @@ func TestChildrenLeafOptions(t *testing.T) {
 		t.Fatalf("names = [%q %q], want [allowedTCPPorts enable]", children[0].Name, children[1].Name)
 	}
 	for _, c := range children {
-		if c.Doc == nil {
-			t.Errorf("child %q Doc = nil, want the leaf option doc", c.Name)
+		if !c.IsOption || c.Type == "" {
+			t.Errorf("child %q = %+v, want a typed option", c.Name, c)
 		}
 		if c.HasChildren {
 			t.Errorf("child %q HasChildren = true, want false (leaf)", c.Name)
@@ -256,8 +289,8 @@ func TestChildrenThroughWildcard(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("Children(systemd.services.demo-web) = %v, want %v", names, want)
 	}
-	if byName["description"].Doc == nil {
-		t.Error("description child Doc = nil, want the wildcard-instance doc")
+	if !byName["description"].IsOption {
+		t.Error("description is not an option, want the wildcard-instance one")
 	}
 	if byName["description"].HasChildren {
 		t.Error("description HasChildren = true, want false")
@@ -416,5 +449,70 @@ func TestMarkdownGoldenNoDefault(t *testing.T) {
 	// The note stands in for the Default block, so no Default block is rendered.
 	if strings.Contains(got, "*Default:*") {
 		t.Errorf("Markdown carries a Default block for a defaultless option:\n%s", got)
+	}
+}
+
+func parseString(t *testing.T, src string) *Index {
+	t.Helper()
+	ix, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	return ix
+}
+
+func TestOddFieldKeepsEntry(t *testing.T) {
+	ix := parseString(t, `{
+      "a.one": {"description":{"_type":"mdDoc","text":"x"},"type":"boolean","loc":["a","one"]},
+      "a.two": {"type":"boolean","loc":"a.two","readOnly":"yes"},
+      "a.three": {"type":"boolean","declarations":"x.nix","loc":["a","three"]}
+    }`)
+	for _, name := range []string{"one", "two", "three"} {
+		if doc, ok := ix.Lookup([]string{"a", name}); !ok || doc.Type != "boolean" {
+			t.Errorf("a.%s = %+v, %v; want the entry with its other fields", name, doc, ok)
+		}
+	}
+}
+
+func TestCustomPlaceholderMatches(t *testing.T) {
+	ix := parseString(t, `{
+      "s.<config-name>.<path>.mode": {"type":"string","loc":["s","<config-name>","<path>","mode"]}
+    }`)
+	if _, ok := ix.Lookup([]string{"s", "10-mine", "/run/x", "mode"}); !ok {
+		t.Error("Lookup did not match <config-name> and <path>")
+	}
+	if got := ix.Children([]string{"s", "10-mine", "/run/x"}); len(got) != 1 || got[0].Name != "mode" {
+		t.Errorf("Children = %+v, want mode", got)
+	}
+	if got := ix.Children([]string{"s"}); got != nil {
+		t.Errorf("Children(s) = %+v, want no placeholder offered", got)
+	}
+	root, _ := ix.Root()
+	s, _ := root.Child("s")
+	if _, ok := s.Wildcard(); !ok {
+		t.Error("Cursor.Wildcard did not see <config-name>")
+	}
+	if got := s.ChildNames(); len(got) != 0 {
+		t.Errorf("ChildNames = %v, want none", got)
+	}
+}
+
+// nixpkgs documents modular services under a pseudo segment that is an import
+// statement, not an attribute name.
+func TestImportsPlaceholderHidden(t *testing.T) {
+	const imports = "<imports = [ pkgs.php.services.default ]>"
+	ix := parseString(t, `{
+      "x": {"type":"string","loc":["`+imports+`","php-fpm","package"]},
+      "services.a": {"type":"string","loc":["services","a"]}
+    }`)
+	if got := ix.Children(nil); len(got) != 1 || got[0].Name != "services" {
+		t.Errorf("Children(nil) = %+v, want only services", got)
+	}
+	if _, ok := ix.Lookup([]string{"anything", "php-fpm", "package"}); ok {
+		t.Error("the import statement matched an arbitrary first segment")
+	}
+	root, _ := ix.Root()
+	if _, ok := root.Wildcard(); ok {
+		t.Error("the import statement made the root accept any name")
 	}
 }

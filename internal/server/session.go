@@ -13,6 +13,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
+	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 )
 
@@ -36,10 +37,10 @@ type Document struct {
 // Snapshot is one immutable view of everything diagnostics depend on, except
 // the content of closed files, which is read from disk.
 type Snapshot struct {
-	Open     map[string]*Document // by normalized path
-	Disk     *project.State       // nil until the first discovery
-	Options  *options.Index       // nil until loaded
-	Packages *packages.Index      // nil until loaded
+	Open     map[string]*Document               // by normalized path
+	Disk     *project.State                     // nil until the first discovery
+	Options  *dataset.Snapshot[*options.Index]  // nil until loaded
+	Packages *dataset.Snapshot[*packages.Index] // nil until loaded
 }
 
 // Session owns the current Snapshot and the diagnostics published from it.

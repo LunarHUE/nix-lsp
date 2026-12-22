@@ -16,6 +16,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
+	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/memo"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
@@ -59,17 +60,14 @@ type Handler struct {
 	progressSupported bool
 	progressSeq       uint64
 
-	// options holds the NixOS option-documentation dataset. optionsIndex is
-	// swapped atomically once a load publishes it (nil until then, or when the
-	// feature is disabled). optionsOnce guards the single load kicked off from
-	// initialize. optionsDownloadEnabled gates auto mode's network fetch: the real
-	// server enables it, tests leave it off so none performs network I/O.
-	// optionsCtx is cancelled by Close to abort an in-flight download.
-	optionsIndex           atomic.Pointer[options.Index]
-	optionsOnce            sync.Once
-	optionsDownloadEnabled bool
-	optionsCtx             context.Context
-	optionsCancel          context.CancelFunc
+	// options and packages hold the downloaded nixpkgs data (see datasets.go).
+	options  *dataset.Store[*options.Index]
+	packages *dataset.Store[*packages.Index]
+	download bool // set before initialize, then read-only
+
+	// datasetMu guards the fields below and orders channel selections.
+	datasetMu                 sync.Mutex
+	autoOptions, autoPackages bool // follow the project's channel
 
 	// bgCtx is the parent context for coalesced background diagnostics work. It is
 	// cancelled by Close so an in-flight recompute stops promptly on shutdown; the
@@ -80,56 +78,6 @@ type Handler struct {
 	// tree-sitter parse.
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
-	// optionsChannel names the channel an auto-mode options load resolved the
-	// dataset from (e.g. "nixos-25.05"). It is recorded only when auto mode
-	// resolves the channel and drives option hover's "Declared in" source links;
-	// explicit-path and fixture loads leave it empty, so those hovers keep the
-	// declarations backticked. Guarded by mu.
-	optionsChannel string
-
-	// packages holds the channel packages dataset for package-version hover. It
-	// mirrors the options fields: packagesIndex is swapped atomically once a load
-	// publishes it, and packagesOnce guards the single load kicked off from
-	// initialize. Auto mode reuses optionsDownloadEnabled (the one download gate)
-	// and optionsCtx (cancelled by Close).
-	packagesIndex atomic.Pointer[packages.Index]
-	packagesOnce  sync.Once
-	// packagesChannel names the channel an auto-mode load resolved the dataset
-	// from (e.g. "nixpkgs-unstable"). It is recorded only when auto mode publishes
-	// an index and drives package hover's provenance line; explicit-path and
-	// fixture loads leave it empty, so those hovers append no provenance. Guarded
-	// by mu.
-	packagesChannel string
-}
-
-// setPackagesChannel records the channel an auto-mode packages load resolved.
-func (h *Handler) setPackagesChannel(channel string) {
-	h.mu.Lock()
-	h.packagesChannel = channel
-	h.mu.Unlock()
-}
-
-// packagesChannelString returns the recorded auto-mode packages channel, or ""
-// when the dataset came from an explicit path or has not loaded.
-func (h *Handler) packagesChannelString() string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.packagesChannel
-}
-
-// setOptionsChannel records the channel an auto-mode options load resolved.
-func (h *Handler) setOptionsChannel(channel string) {
-	h.mu.Lock()
-	h.optionsChannel = channel
-	h.mu.Unlock()
-}
-
-// optionsChannelString returns the recorded auto-mode options channel, or ""
-// when the dataset came from an explicit path or has not loaded.
-func (h *Handler) optionsChannelString() string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.optionsChannel
 }
 
 // NewHandler creates a handler with empty in-memory state.
@@ -149,13 +97,13 @@ func NewHandler() *Handler {
 		diagGeneration: make(map[string]uint64),
 		diagPublished:  make(chan struct{}),
 	}
-	handler.optionsCtx, handler.optionsCancel = context.WithCancel(context.Background())
 	handler.bgCtx, handler.bgCancel = context.WithCancel(context.Background())
 	// Give the publisher a way to ask for a URI's CURRENT document version at
 	// publish time, so it can drop diagnostics computed from a superseded buffer.
 	// Injected as a func (like the notifier) rather than coupling the publisher to
 	// the Handler.
 	handler.publisher.SetVersionLookup(handler.currentDocumentVersion)
+	handler.openDatasets(nil, "")
 	handler.diag = newDiagScheduler(handler.enqueueBackground, handler.runFileDiagnostics)
 	handler.tasks.Start(context.Background(), 2)
 	return handler
@@ -196,10 +144,9 @@ func (h *Handler) SetCaller(caller lsp.Caller) {
 
 // Close stops background work owned by the handler.
 func (h *Handler) Close() {
-	// Cancel before stopping the scheduler so an in-flight options download aborts
-	// rather than making the scheduler's Stop wait out its timeout.
-	h.optionsCancel()
 	h.bgCancel()
+	h.options.Close()
+	h.packages.Close()
 	h.tasks.Stop()
 	h.publisher.Stop()
 }
@@ -244,9 +191,8 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		h.mu.Lock()
 		h.progressSupported = initializeProgressSupported(params)
 		h.mu.Unlock()
+		h.configureDatasets(params)
 		h.startWorkspaceDiscovery(params)
-		h.startOptionsLoad(params)
-		h.startPackagesLoad(params)
 		return lsp.InitializeResult{
 			Capabilities: lsp.ServerCapabilities{
 				TextDocumentSync:          1,
@@ -346,6 +292,7 @@ func (h *Handler) Snapshot() *vfs.Snapshot {
 func (h *Handler) startWorkspaceDiscovery(params json.RawMessage) {
 	start := initializeStartPath(params)
 	if start == "" {
+		h.selectChannels()
 		return
 	}
 
@@ -404,6 +351,8 @@ func (h *Handler) startWorkspaceDiscovery(params json.RawMessage) {
 				}
 			}
 			endMessage = fmt.Sprintf("Indexed %d files", total)
+		} else {
+			h.selectChannels()
 		}
 
 		h.mu.Lock()
@@ -710,7 +659,8 @@ func (h *Handler) republishFileDiagnostics(ctx context.Context, uri string, path
 }
 
 // refreshFlakeLock reads flake.lock from snapshot for the known workspace root
-// and stores it as the memo lock input (nil on a missing or unreadable file).
+// and stores it as the memo lock input (nil on a missing or unreadable file),
+// then points the datasets at the channel it names.
 func (h *Handler) refreshFlakeLock(snapshot *vfs.Snapshot) {
 	h.mu.RLock()
 	root := h.workspace.Root
@@ -723,6 +673,7 @@ func (h *Handler) refreshFlakeLock(snapshot *vfs.Snapshot) {
 		content = file.Content
 	}
 	facts.SetFlakeLock(h.memo, content)
+	h.selectChannels()
 }
 
 // refreshGitState stats the workspace root's git index and stores the resulting
@@ -890,13 +841,14 @@ type diagnosticInputs struct {
 	// flake diagnostics to the root flake.nix. It reaches the FileDiagnostics query
 	// as the SetWorkspace memo input; recorded live here for the full picture.
 	workspace project.Workspace
-	// optionsIndex is the loaded NixOS options index identity (nil = not loaded).
+	// options is the loaded NixOS options data and its origin (nil = not loaded).
 	// datasetDiagnostics and the syntax-error enrichment read it directly, outside
 	// the memo layer, so it must be recorded here to keep the input set honest.
-	optionsIndex *options.Index
-	// packagesIndex is the loaded packages index identity (nil = not loaded).
-	// datasetDiagnostics reads it directly, outside the memo layer.
-	packagesIndex *packages.Index
+	options *dataset.Snapshot[*options.Index]
+	// packages returns the packages data and its origin (nil = not loaded).
+	// datasetDiagnostics calls it, outside the memo layer, and only for a file with
+	// a package name it does not know, because the first call loads the data.
+	packages func() *dataset.Snapshot[*packages.Index]
 	// gitIndexToken and flakeLockHash are the two remaining publish-path inputs.
 	// Both are singleton memo inputs — the git-index version token set by
 	// refreshGitState (SetGitState) and the raw flake.lock bytes set by
@@ -917,11 +869,11 @@ func (h *Handler) computeFileDiagnostics(ctx context.Context, snapshot *vfs.Snap
 
 	workspace, _ := h.Workspace()
 	inputs := diagnosticInputs{
-		path:          file.Path,
-		contentHash:   file.Hash,
-		workspace:     workspace,
-		optionsIndex:  h.optionsSnapshot(),
-		packagesIndex: h.packagesSnapshot(),
+		path:        file.Path,
+		contentHash: file.Hash,
+		workspace:   workspace,
+		options:     h.options.Snapshot(),
+		packages:    h.packages.Snapshot,
 	}
 
 	// Superseding registration: this compute is the single writer per path (the
@@ -939,7 +891,7 @@ func (h *Handler) computeFileDiagnostics(ctx context.Context, snapshot *vfs.Snap
 	// once the indexes are loaded. The same index dependence applies to the
 	// option-schema guidance appended to syntax-error messages, so that
 	// enrichment also happens here, on a copy, never on the memoized slice.
-	diagnostics = append(diagnostics, h.datasetDiagnostics(ctx, fileID)...)
+	diagnostics = appendDataset(diagnostics, h.datasetDiagnostics(ctx, fileID))
 	diagnostics = h.enrichSyntaxDiagnostics(ctx, fileID, diagnostics)
 
 	// Guard the in-memory cache by generation: a slower, older-generation

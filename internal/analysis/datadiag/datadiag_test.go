@@ -1,6 +1,8 @@
 package datadiag
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
+	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -20,15 +23,16 @@ func loadOptionsIndex(t *testing.T) *options.Index {
 	if err != nil {
 		t.Fatalf("read options fixture: %v", err)
 	}
-	index, err := options.Parse(data)
+	index, err := options.Parse(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("parse options fixture: %v", err)
 	}
 	return index
 }
 
-// loadPackagesIndex parses the shared packages fixture into an index.
-func loadPackagesIndex(t *testing.T) *packages.Index {
+// loadPackages parses the shared packages fixture as the data of the project's own
+// channel.
+func loadPackages(t *testing.T) func() *dataset.Snapshot[*packages.Index] {
 	t.Helper()
 	path := filepath.Join("..", "packages", "testdata", "packages.fixture.json")
 	f, err := os.Open(path)
@@ -40,7 +44,12 @@ func loadPackagesIndex(t *testing.T) *packages.Index {
 	if err != nil {
 		t.Fatalf("parse packages fixture: %v", err)
 	}
-	return index
+	return snapshotOf(index)
+}
+
+func snapshotOf(index *packages.Index) func() *dataset.Snapshot[*packages.Index] {
+	data := &dataset.Snapshot[*packages.Index]{ID: dataset.ID{Channel: "nixos-unstable", Exact: true}, Index: index}
+	return func() *dataset.Snapshot[*packages.Index] { return data }
 }
 
 func mustParse(t *testing.T, src string) *syntax.Tree {
@@ -320,7 +329,7 @@ func TestOptionConfigPrefixStripped(t *testing.T) {
 
 func TestPackageUnknownWithSuggestion(t *testing.T) {
 	src := `{ x = pkgs.htoop; }`
-	diags := PackageDiagnostics(mustParse(t, src), loadPackagesIndex(t))
+	diags := PackageDiagnostics(mustParse(t, src), loadPackages(t))
 	if len(diags) != 1 {
 		t.Fatalf("got %d diagnostics, want 1: %+v", len(diags), diags)
 	}
@@ -339,18 +348,76 @@ func TestPackageUnknownWithSuggestion(t *testing.T) {
 	}
 }
 
-func TestPackageNestedNamespaceTypo(t *testing.T) {
-	src := `{ x = pkgs.python312Packages.reqests; }`
-	diags := PackageDiagnostics(mustParse(t, src), loadPackagesIndex(t))
-	if len(diags) != 1 {
-		t.Fatalf("got %d diagnostics, want 1: %+v", len(diags), diags)
+func TestTopLevelTypoFlagged(t *testing.T) {
+	// A misspelled package set is a top-level typo like any other.
+	src := `{ x = pkgs.python312Package; }`
+	diags := PackageDiagnostics(mustParse(t, src), loadPackages(t))
+	if len(diags) != 1 || !equalStrings(diags[0].Suggestions, []string{"python312Packages"}) {
+		t.Fatalf("got %+v, want one diagnostic suggesting python312Packages", diags)
 	}
-	if want := "unknown package: pkgs.python312Packages.reqests (did you mean python312Packages.requests?)"; diags[0].Message != want {
-		t.Errorf("message = %q, want %q", diags[0].Message, want)
+}
+
+func TestNestedUndecidable(t *testing.T) {
+	// The data leaves out thousands of valid nested names and no list of them
+	// exists, so not even a near miss is flagged.
+	for _, src := range []string{
+		`{ x = pkgs.python312Packages.reqests; }`,
+		`{ x = pkgs.htoop.override; }`,
+	} {
+		if diags := PackageDiagnostics(mustParse(t, src), loadPackages(t)); len(diags) != 0 {
+			t.Errorf("%s: got %+v, want none", src, diags)
+		}
 	}
-	// The flagged range spans the whole selection so the fix replaces it wholesale.
-	if got := textInRange(t, src, diags[0].Range); got != "python312Packages.reqests" {
-		t.Errorf("flagged text = %q, want %q", got, "python312Packages.reqests")
+}
+
+func TestAliasNotFlagged(t *testing.T) {
+	// Real names that packages.json leaves out, each one or two edits from a
+	// package in this index: a function, an alias and an unfree package.
+	index, err := packages.ParseStream(strings.NewReader(
+		`{"packages":{"fetchgit3":{},"youtube-dlc":{},"steam-run":{},"steamed":{}}}`))
+	if err != nil {
+		t.Fatalf("parse index: %v", err)
+	}
+	for _, name := range []string{"fetchgit", "youtube-dl", "steam"} {
+		src := "{ x = pkgs." + name + "; }"
+		if diags := PackageDiagnostics(mustParse(t, src), snapshotOf(index)); len(diags) != 0 {
+			t.Errorf("%s: got %+v, want none", src, diags)
+		}
+	}
+}
+
+// A file whose package names are all known must not cost a load of the data.
+func TestKnownPackagesNeedNoData(t *testing.T) {
+	src := `{ pkgs, ... }: [ pkgs.git pkgs.lib.mkIf pkgs.python3Packages.nope pkgs.${x} ]`
+	PackageDiagnostics(mustParse(t, src), func() *dataset.Snapshot[*packages.Index] {
+		t.Error("asked for the packages data")
+		return nil
+	})
+}
+
+func TestInexactChannelSilent(t *testing.T) {
+	data := loadPackages(t)
+	data().ID.Exact = false
+	if diags := PackageDiagnostics(mustParse(t, `{ x = pkgs.htoop; }`), data); len(diags) != 0 {
+		t.Errorf("got %+v, want none when the data is not the project's", diags)
+	}
+}
+
+func TestSuggestionsPastLargeNamespace(t *testing.T) {
+	// "ripgrep" sorts after every "riPackages" member.
+	var body strings.Builder
+	body.WriteString(`{"packages":{"ripgrep":{}`)
+	for i := range 5000 {
+		fmt.Fprintf(&body, `,"riPackages.p%d":{}`, i)
+	}
+	body.WriteString("}}")
+	index, err := packages.ParseStream(strings.NewReader(body.String()))
+	if err != nil {
+		t.Fatalf("parse index: %v", err)
+	}
+	diags := PackageDiagnostics(mustParse(t, `{ x = pkgs.ripgrpe; }`), snapshotOf(index))
+	if len(diags) != 1 || !equalStrings(diags[0].Suggestions, []string{"ripgrep"}) {
+		t.Fatalf("got %+v, want one diagnostic suggesting ripgrep", diags)
 	}
 }
 
@@ -358,21 +425,21 @@ func TestPackageShortAttrSilent(t *testing.T) {
 	// A two-character attr is too ambiguous to correct, so it stays silent even
 	// though "xy" is not a package.
 	src := `{ x = pkgs.xy; }`
-	if diags := PackageDiagnostics(mustParse(t, src), loadPackagesIndex(t)); len(diags) != 0 {
+	if diags := PackageDiagnostics(mustParse(t, src), loadPackages(t)); len(diags) != 0 {
 		t.Fatalf("got %d diagnostics, want 0: %+v", len(diags), diags)
 	}
 }
 
 func TestPackageWellknownNeverFlagged(t *testing.T) {
 	src := `{ x = pkgs.lib; }`
-	if diags := PackageDiagnostics(mustParse(t, src), loadPackagesIndex(t)); len(diags) != 0 {
+	if diags := PackageDiagnostics(mustParse(t, src), loadPackages(t)); len(diags) != 0 {
 		t.Fatalf("got %d diagnostics, want 0: %+v", len(diags), diags)
 	}
 }
 
 func TestPackageKnownNeverFlagged(t *testing.T) {
 	src := `{ x = pkgs.htop; }`
-	if diags := PackageDiagnostics(mustParse(t, src), loadPackagesIndex(t)); len(diags) != 0 {
+	if diags := PackageDiagnostics(mustParse(t, src), loadPackages(t)); len(diags) != 0 {
 		t.Fatalf("got %d diagnostics, want 0: %+v", len(diags), diags)
 	}
 }
@@ -381,7 +448,7 @@ func TestPackageNoNearMissSilent(t *testing.T) {
 	// An unknown attr with no package within edit distance 2 is more likely a
 	// package we do not know than a typo, so it stays silent (conservative).
 	src := `{ x = pkgs.zzzzznope; }`
-	if diags := PackageDiagnostics(mustParse(t, src), loadPackagesIndex(t)); len(diags) != 0 {
+	if diags := PackageDiagnostics(mustParse(t, src), loadPackages(t)); len(diags) != 0 {
 		t.Fatalf("got %d diagnostics, want 0: %+v", len(diags), diags)
 	}
 }
@@ -392,7 +459,7 @@ func TestPackageEmptyIndexSilent(t *testing.T) {
 		t.Fatalf("parse empty index: %v", err)
 	}
 	src := `{ x = pkgs.htoop; }`
-	if diags := PackageDiagnostics(mustParse(t, src), empty); len(diags) != 0 {
+	if diags := PackageDiagnostics(mustParse(t, src), snapshotOf(empty)); len(diags) != 0 {
 		t.Fatalf("got %d diagnostics, want 0: %+v", len(diags), diags)
 	}
 }
@@ -404,11 +471,11 @@ func TestNilInputs(t *testing.T) {
 	if diags := OptionDiagnostics(mustParse(t, `{}`), nil); diags != nil {
 		t.Errorf("OptionDiagnostics(nil index) = %v, want nil", diags)
 	}
-	if diags := PackageDiagnostics(nil, loadPackagesIndex(t)); diags != nil {
+	if diags := PackageDiagnostics(nil, loadPackages(t)); diags != nil {
 		t.Errorf("PackageDiagnostics(nil tree) = %v, want nil", diags)
 	}
-	if diags := PackageDiagnostics(mustParse(t, `{}`), nil); diags != nil {
-		t.Errorf("PackageDiagnostics(nil index) = %v, want nil", diags)
+	if diags := PackageDiagnostics(mustParse(t, `[ pkgs.htoop ]`), func() *dataset.Snapshot[*packages.Index] { return nil }); diags != nil {
+		t.Errorf("PackageDiagnostics(nil snapshot) = %v, want nil", diags)
 	}
 }
 

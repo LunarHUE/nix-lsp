@@ -11,8 +11,10 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
+	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
@@ -112,9 +114,14 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 	// Error recovery can reparent nodes and make a wrong option path, so a
 	// broken tree gets no dataset diagnostics.
 	if !broken {
-		diagnostics = appendDataset(diagnostics, datadiag.OptionDiagnostics(tree, snap.Options))
-		diagnostics = appendDataset(diagnostics, datadiag.OptionTypeDiagnostics(tree, snap.Options))
-		diagnostics = appendDataset(diagnostics, datadiag.PackageDiagnostics(tree, snap.Packages))
+		if data := snap.Options; data != nil {
+			if data.ID.Exact {
+				diagnostics = appendDataset(diagnostics, datadiag.OptionDiagnostics(tree, data.Index))
+			}
+			diagnostics = appendDataset(diagnostics, datadiag.OptionTypeDiagnostics(tree, data.Index))
+		}
+		loaded := func() *dataset.Snapshot[*packages.Index] { return snap.Packages }
+		diagnostics = appendDataset(diagnostics, datadiag.PackageDiagnostics(tree, loaded))
 	}
 	result.Diagnostics = diagnostics
 	return result, ctx.Err()
@@ -122,7 +129,7 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 
 // syntaxDiagnostics returns the syntax errors of a broken tree, with the names of
 // the options that fit where an error sits in an option path.
-func syntaxDiagnostics(ctx context.Context, tree *syntax.Tree, index *options.Index) ([]syntax.Diagnostic, error) {
+func syntaxDiagnostics(ctx context.Context, tree *syntax.Tree, data *dataset.Snapshot[*options.Index]) ([]syntax.Diagnostic, error) {
 	repair, err := syntax.Repair(ctx, tree)
 	if err != nil {
 		return nil, err
@@ -133,7 +140,10 @@ func syntaxDiagnostics(ctx context.Context, tree *syntax.Tree, index *options.In
 	for i, e := range found {
 		diagnostics[i] = e.Diagnostic
 	}
-	return datadiag.EnrichSyntaxDiagnostics(tree, found, index, diagnostics), nil
+	if data == nil {
+		return diagnostics, nil
+	}
+	return datadiag.EnrichSyntaxDiagnostics(tree, found, data.Index, diagnostics), nil
 }
 
 // address returns the empty Result for path. An open file goes to the URI the
