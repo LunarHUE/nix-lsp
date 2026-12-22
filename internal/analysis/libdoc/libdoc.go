@@ -65,9 +65,14 @@ type Name struct {
 
 // Lookup returns the entry at path below lib.
 func Lookup(path []string) (Entry, bool) {
-	line, ok := find(strings.Join(path, "."))
+	name := strings.Join(path, ".")
+	line, ok := find(name)
 	if !ok {
-		return Entry{}, false
+		r, ok := flakeOnly[name]
+		if !ok {
+			return Entry{}, false
+		}
+		return Entry{Kind: Function, Name: r.Name, Type: r.Type, Doc: r.Doc, Signature: r.function()}, true
 	}
 	fields := strings.Fields(line)
 	e := Entry{Kind: Kind(fields[1][0])}
@@ -76,6 +81,7 @@ func Lookup(path []string) (Entry, bool) {
 		return e, true
 	}
 	if len(fields) < 4 {
+		e.Doc = extraDocs[name]
 		return e, true
 	}
 	start, _ := strconv.Atoi(fields[2])

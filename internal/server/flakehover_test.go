@@ -261,7 +261,8 @@ func TestHandlerHoverNonFlakeFileReturnsNull(t *testing.T) {
 	}
 }
 
-func TestHandlerHoverNestedFlakeFileReturnsNull(t *testing.T) {
+// The inputs of a nested flake are its own, with a lock or without.
+func TestHandlerHoverNestedFlakeInput(t *testing.T) {
 	handler := newTestHandler()
 	defer handler.Close()
 
@@ -274,12 +275,9 @@ func TestHandlerHoverNestedFlakeFileReturnsNull(t *testing.T) {
 	openDocument(t, handler, nestedURI, flakeFixture)
 
 	line, char := posOf(t, flakeFixture, "nixpkgs", 0)
-	result, err := handler.Handle(context.Background(), "textDocument/hover", positionParams(t, nestedURI, line, char+1))
-	if err != nil {
-		t.Fatalf("hover error = %v", err)
-	}
-	if result != nil {
-		t.Fatalf("hover on nested flake.nix = %+v, want null", result)
+	hover := requestHover(t, handler, nestedURI, line, char+1)
+	if hover == nil || !strings.Contains(hover.Contents.Value, "**input** `nixpkgs`") {
+		t.Fatalf("hover on an input of a nested flake.nix = %+v", hover)
 	}
 }
 

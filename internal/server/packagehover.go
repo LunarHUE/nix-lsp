@@ -15,10 +15,6 @@ import (
 // index is not loaded, the position names no nixpkgs attribute, or the attr is
 // not a known package, so the hover degrades to null.
 func (h *Handler) packageHover(doc *document, file *scopes.File, pos syntax.Position) *Hover {
-	data := h.packages.Snapshot()
-	if data == nil {
-		return nil
-	}
 	attr, r, ok := scopes.PkgPathAt(doc.tree, pos)
 	if !ok {
 		// Not a `pkgs.<attr>` select; try a bare identifier under `with pkgs;`. That
@@ -27,6 +23,11 @@ func (h *Handler) packageHover(doc *document, file *scopes.File, pos syntax.Posi
 		if attr, r, ok = scopes.WithPkgsAttrAt(file, doc.tree, pos); !ok {
 			return nil
 		}
+	}
+	// Only now, so that a hover on something else does not load the packages.
+	data := h.packagesFor(doc.snap.flakeOf(doc.path))
+	if data == nil {
+		return nil
 	}
 	channel := data.ID.Channel
 	pkg, ok := data.Index.Lookup(packages.SplitAttr(attr))

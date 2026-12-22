@@ -41,20 +41,16 @@ type documentEdit struct {
 
 // lockedFlake returns the inputs of doc and its lock, which is nil when there is
 // none or it cannot be read. doc may be nil. It returns no model for any file but
-// the root flake.
+// the flake.nix of the root and of a nested flake with its own lock.
 func lockedFlake(ctx context.Context, doc *document) (*flake.File, *flake.Lock, error) {
-	if doc == nil || !doc.isRootFlake() {
+	if doc == nil || !doc.state.OwnsLock(doc.path) {
 		return nil, nil, nil
 	}
 	model, err := doc.file.FlakeModel(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	lock, err := flake.ParseLock(doc.state.Lock)
-	if err != nil {
-		lock = nil
-	}
-	return model, lock, nil
+	return model, doc.ownLock(), nil
 }
 
 // codeLens answers textDocument/codeLens with the update commands.

@@ -203,12 +203,12 @@ func (h *Handler) definitionsIn(ctx context.Context, doc *document, pos syntax.P
 	return nil, nil
 }
 
-// definitionInFlake jumps from a follows target or an outputs formal in the root
+// definitionInFlake jumps from a follows target or an outputs formal in a
 // flake.nix to the input declaration. It runs before scope resolution because an
 // outputs formal is itself a scope binding that would otherwise resolve to its own
 // name.
 func (h *Handler) definitionInFlake(ctx context.Context, doc *document, pos syntax.Position) (*Location, error) {
-	if !doc.isRootFlake() {
+	if !doc.isFlake() {
 		return nil, nil
 	}
 	model, err := doc.file.FlakeModel(ctx)
@@ -354,7 +354,7 @@ func (h *Handler) quickFixes(ctx context.Context, doc *document, shown []protoco
 		return nil, err
 	}
 	actions = append(actions, untracked...)
-	if doc.isRootFlake() {
+	if doc.state.OwnsLock(doc.path) {
 		model, err := doc.file.FlakeModel(ctx)
 		if err != nil {
 			return nil, err

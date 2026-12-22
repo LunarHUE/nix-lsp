@@ -41,13 +41,13 @@ func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error
 	pos := syntax.Position(decoded.Position)
 
 	// Before the path hover, because a path used as an input url is both.
-	if doc.isRootFlake() {
+	if doc.isFlake() {
 		model, err := doc.file.FlakeModel(ctx)
 		if err != nil {
 			return nil, err
 		}
-		lock, err := flake.ParseLock(doc.state.Lock)
-		if hover := flakeHoverAt(model, lock, err == nil, pos); hover != nil {
+		lock := doc.ownLock()
+		if hover := flakeHoverAt(model, lock, lock != nil, pos); hover != nil {
 			return hover, nil
 		}
 	}
@@ -69,6 +69,9 @@ func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error
 		return withSources(hover, doc, file, pos), nil
 	}
 	if hover := h.optionHover(ctx, doc, pos); hover != nil {
+		return withSources(hover, doc, file, pos), nil
+	}
+	if hover := h.groupHover(doc, pos); hover != nil {
 		return withSources(hover, doc, file, pos), nil
 	}
 	if use, ok := file.BuiltinAt(doc.tree, pos); ok {

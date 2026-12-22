@@ -108,11 +108,11 @@ func (h *Handler) nixMissing(message string) bool {
 }
 
 // lockRefreshed has the editor ask for the lenses and hints again when the lock
-// file they are made from is another one.
-func (h *Handler) lockRefreshed(content []byte) {
+// file they are made from is another one. nested says that of the lock of a nested flake.
+func (h *Handler) lockRefreshed(content []byte, nested bool) {
 	sum := sha256.Sum256(content)
 	h.nix.mu.Lock()
-	changed := h.nix.lock != sum
+	changed := nested || h.nix.lock != sum
 	h.nix.lock = sum
 	lenses, hints := h.nix.refreshLenses, h.nix.refreshHints
 	h.nix.mu.Unlock()
@@ -172,8 +172,8 @@ func (h *Handler) updateFlake(ctx context.Context, command string, argument json
 	if err != nil {
 		return err
 	}
-	if doc == nil || !doc.isRootFlake() {
-		return badArguments(command, "not the flake.nix of the workspace: %s", decoded.URI)
+	if doc == nil || !doc.state.OwnsLock(doc.path) {
+		return badArguments(command, "not a flake.nix with its own lock: %s", decoded.URI)
 	}
 	what, title := "all inputs", "Updating all inputs"
 	if command == commandUpdateInput {

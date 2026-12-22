@@ -20,7 +20,7 @@ import (
 func (h *Handler) optionHover(ctx context.Context, doc *document, pos syntax.Position) *Hover {
 	path, r, ok := scopes.OptionPathAt(doc.tree, pos)
 	// The lib output of a flake has the name of an option.
-	if !ok || path[0] == "lib" && doc.isRootFlake() {
+	if !ok || path[0] == "lib" && doc.isFlake() {
 		return nil
 	}
 	note, noted := mistakes.StateVersionHover(path)

@@ -101,9 +101,11 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 		state = &project.State{}
 	}
 
+	nixpkgs := snap.flakeOf(path)
+
 	var diagnostics []syntax.Diagnostic
 	if tree.Root().HasError() {
-		if diagnostics, err = syntaxDiagnostics(ctx, tree, snap.Options); err != nil {
+		if diagnostics, err = syntaxDiagnostics(ctx, tree, nixpkgs.Options); err != nil {
 			return Result{}, err
 		}
 	}
@@ -111,24 +113,24 @@ func desired(ctx context.Context, disk keeper, snap *Snapshot, path string) (Res
 	diagnostics = append(diagnostics, untrackedFileDiagnostics(state, tree, found, read)...)
 	diagnostics = append(diagnostics, static.BindingDiagnostics(bindings, tree)...)
 	diagnostics = append(diagnostics, static.DialectDiagnostics(bindings, tree)...)
-	if rel, ok := state.Rel(path); ok && rel == "flake.nix" {
+	if state.OwnsLock(path) {
 		model, err := file.FlakeModel(ctx)
 		if err != nil {
 			return Result{}, err
 		}
 		// A missing or unreadable lock turns the lock checks off.
-		lock, err := flake.ParseLock(state.Lock)
-		diagnostics = append(diagnostics, flake.Publish(tree, model, lock, err == nil)...)
+		lock := readLock(state.FlakeOf(path).Lock)
+		diagnostics = append(diagnostics, flake.Publish(tree, model, lock, lock != nil)...)
 		diagnostics = append(diagnostics, flake.DialectDiagnostics(snap.Dialect, tree, model)...)
 	}
 	loaded := func() *dataset.Snapshot[*packages.Index] {
 		result.UsesPackages = true
-		return snap.Packages
+		return nixpkgs.Packages
 	}
-	for _, found := range datasetDiagnostics(tree, snap.Options, snap.Releases, loaded) {
+	for _, found := range datasetDiagnostics(tree, nixpkgs.Options, nixpkgs.Releases, loaded) {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
-	for _, found := range findMistakes(tree, bindings, snap.Options) {
+	for _, found := range findMistakes(tree, bindings, nixpkgs.Options) {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
 	if p := snap.Eval; p != nil && p.path == path {

@@ -120,7 +120,7 @@ point it at the `nixls` binary, use **stdio** transport, and associate it with
    names provided by `with` are conservatively not followed.
 10. Press `Ctrl+T` (Go to Symbol in Workspace) and type part of a name to search
    let/rec/attribute bindings across every `.nix` file in the workspace.
-10a. On the workspace root `flake.nix`, hover over an input name (or its `url`,
+10a. In a `flake.nix`, hover over an input name (or its `url`,
     or a `follows` target) to see its declared url and, when a `flake.lock` is
     present, its locked source, revision, and last-modified date.
     **Go to Definition** on a `follows` target or an `outputs` formal jumps to
@@ -166,17 +166,18 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   a quick fix on every diagnostic that a comment can silence.
 - Binding diagnostics: unused bindings (warning), plus duplicate and
   bad-`inherit` bindings (error).
-- Flake diagnostics on the workspace root `flake.nix`: a `follows` target that
+- Flake diagnostics on the root `flake.nix`, and on every other one with its own
+  `flake.lock`: a `follows` target that
   names no declared input (`dangling-follows`, error), a declared input missing
   from `flake.lock` (`input-not-locked`, warning), a `flake.lock` entry with no
   matching input (`stale-lock-entry`, warning), and an input never consumed by
   `outputs` (`unused-input`, warning). These are deliberately conservative:
-  only the root `flake.nix` is analyzed, only static string URLs/targets are
+  only static string URLs/targets are
   read (interpolated or dynamic values are ignored), the lock-dependent checks
   run only when a parseable `flake.lock` is present, and `unused-input` fires
   only when `outputs` uses a strict destructured signature with no `...` and no
   `@`-pattern (so `self` and follows-referenced inputs are never flagged).
-- Edit-based quick fixes on the root `flake.nix`: an `unused-input` warning
+- Edit-based quick fixes on the same `flake.nix` files: an `unused-input` warning
   offers **Remove input '&lt;name&gt;'** (deletes every binding that declares it)
   and **Add '&lt;name&gt;' to outputs** (inserts it into the `outputs` formals),
   and a `dangling-follows` error offers **Change follows target to '&lt;name&gt;'**
@@ -186,13 +187,16 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - Document symbols (outline), go-to-definition, find-all-references, folding
   ranges, and document highlights.
 - Go-to-definition on a package, a `lib` function or a NixOS option opens its
-  source in the nixpkgs that the root `flake.lock` pins, if Nix has already
-  fetched it. nixls never downloads it. An option that a module of the workspace
-  declares opens that declaration.
+  source in the nixpkgs that `flake.lock` pins, if Nix has already fetched it. So do
+  package helpers such as `pkgs.writeText`. nixls never downloads it. An option that
+  a module of the workspace declares opens that declaration.
 - Go-to-definition, find-all-references and completion for the flake's own
   outputs, such as `self.packages.x86_64-linux.foo`. The closest `flake.nix`
   above the file is the one that counts.
-- Hover on the root `flake.nix` inputs (declared url plus locked source, pinned
+- Several flakes in one repository. The closest directory at or above a file that has a
+  `flake.nix` with a `flake.lock` decides which nixpkgs release its options, packages,
+  warnings and jumps come from. Evaluation always uses the root flake.
+- Hover on `flake.nix` inputs (declared url plus locked source, pinned
   ref, rev, and last-modified date from `flake.lock`), and go-to-definition on a
   `follows` target or an `outputs` formal jumps to the input's declaration.
 - NixOS option hover and completion in any `.nix` file: description, type,

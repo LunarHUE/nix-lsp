@@ -31,7 +31,9 @@ type Change struct {
 	// State is the reading that is now current.
 	State *State
 	// Affected lists the files to diagnose again, sorted: new and touched ones,
-	// and those whose imports, flake or lock now look different.
+	// and those whose imports, flake or lock now look different. Of the files below a
+	// nested flake with another lock it has only the flake.nix; compare State.Nested
+	// for the rest.
 	Affected []string
 	// Removed lists workspace files that are gone and not open, sorted.
 	Removed []string
@@ -484,6 +486,10 @@ func (k *Keeper) install(d *difference, touched map[string]bool, before, after m
 	if d.newLock {
 		add(filepath.Join(d.next.Root, "flake.nix"))
 		add(filepath.Join(d.next.realRoot, "flake.nix"))
+	}
+	for _, dir := range d.flakes {
+		add(filepath.Join(d.next.Root, filepath.FromSlash(dir), "flake.nix"))
+		add(filepath.Join(d.next.realRoot, filepath.FromSlash(dir), "flake.nix"))
 	}
 	for source, now := range after {
 		// Track may have stored a newer answer by now.

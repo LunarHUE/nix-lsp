@@ -48,7 +48,7 @@ func (h *Handler) completionResolve(ctx context.Context, params json.RawMessage)
 // documented prefix of the concrete path. It leaves the item untouched when the
 // index is unloaded, the payload carries no path, or no prefix resolves.
 func (h *Handler) resolveOptionDoc(item *CompletionItem) {
-	if text, _ := h.optionMarkdown("", item.Data.Path); text != "" {
+	if text, _ := h.optionMarkdown(item.Data.File, item.Data.Path); text != "" {
 		item.Documentation = &MarkupContent{Kind: "markdown", Value: text}
 	}
 }
@@ -58,7 +58,7 @@ func (h *Handler) resolveOptionDoc(item *CompletionItem) {
 // helper package hover uses. It leaves the item untouched when the index is
 // unloaded, the payload carries no attr, or the attr is not a known package.
 func (h *Handler) resolvePackageDoc(item *CompletionItem) {
-	data := h.packages.Snapshot()
+	data := h.packagesFor(h.session.Snapshot().flakeOf(item.Data.File))
 	if data == nil || item.Data.Attr == "" {
 		return
 	}

@@ -16,6 +16,21 @@ func lookup(t *testing.T, path string) Entry {
 	return e
 }
 
+// A name in extraDocs that the index no longer has, or that got a doc comment, would
+// never show.
+func TestExtraDocs(t *testing.T) {
+	for path, doc := range extraDocs {
+		if e := lookup(t, path); e.Kind != Value || e.Doc != doc {
+			t.Errorf("%s has %c %q", path, e.Kind, e.Doc)
+		}
+	}
+	for path := range flakeOnly {
+		if Has(strings.Split(path, ".")) {
+			t.Errorf("%s is in the index", path)
+		}
+	}
+}
+
 func TestLookup(t *testing.T) {
 	tests := []struct {
 		path string
@@ -33,6 +48,7 @@ func TestLookup(t *testing.T) {
 		{"licenses.mit", Set, "", ""},
 		{"platforms.linux", Value, "", ""},
 		{"types.str", Value, "", ""},
+		{"nixosSystem", Function, "lib.nixosSystem args", "nixosSystem ::"},
 		{"strings", Set, "", ""},
 	}
 	for _, tc := range tests {

@@ -136,6 +136,13 @@ func (s *Store[T]) Snapshot() *Snapshot[T] {
 // load.
 func (s *Store[T]) Loaded() *Snapshot[T] { return s.snap.Load() }
 
+// Wanted returns the ID that the next snapshot has. It is zero before the first Want.
+func (s *Store[T]) Wanted() ID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.want.id
+}
+
 // Want selects the channel to keep loaded. It does not block, and asking again
 // for the current channel does not reload it. A new channel drops the old
 // snapshot at once, because its names no longer describe the project.

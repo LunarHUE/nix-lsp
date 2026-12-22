@@ -13,6 +13,8 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
+	"github.com/wesleybaldwin/nix-lsp/internal/project"
+	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
 
 const (
@@ -21,6 +23,9 @@ const (
 	// datasetTimeout bounds one download attempt. It leaves room for the roughly
 	// 10 MB packages body on a slow line.
 	datasetTimeout = 5 * time.Minute
+	// nestedLinger is how long the data of a nested flake at least stays after its
+	// last file closes, so that going back and forth does not load it again.
+	nestedLinger = 2 * time.Minute
 )
 
 // The size limits are about 2.5 times the largest published file, or more. The
@@ -67,6 +72,24 @@ func (h *Handler) openDatasets(fetch dataset.Fetcher, dir string) {
 	h.download = fetch != nil
 	h.options = dataset.New(optionsSpec, fetch, dir, h.datasetsChanged)
 	h.packages = dataset.New(packagesSpec, fetch, dir, h.datasetsChanged)
+	h.nestedOptions = dataset.NewPool(optionsSpec, fetch, dir, nestedLinger, h.poolHooks(func(f *flakeData) dataset.ID { return f.want.Options }))
+	h.nestedPackages = dataset.NewPool(packagesSpec, fetch, dir, nestedLinger, h.poolHooks(func(f *flakeData) dataset.ID { return f.want.Packages }))
+}
+
+// poolHooks tells a pool of nested data which channels open files use. id picks the
+// kind of data.
+func (h *Handler) poolHooks(id func(*flakeData) dataset.ID) dataset.PoolHooks {
+	return dataset.PoolHooks{
+		Changed: h.datasetsChanged,
+		InUse: func(channel string) (used bool) {
+			h.openFlakes(func(f *flakeData) { used = used || id(f).Channel == channel })
+			return used
+		},
+		Dropped: func() {
+			h.datasetsChanged()
+			returnMemory()
+		},
+	}
 }
 
 // configureDatasets applies the client's settings. It runs before workspace
@@ -95,17 +118,48 @@ func (h *Handler) configureDatasets(params json.RawMessage) {
 func (h *Handler) selectChannels(content []byte) {
 	h.datasetMu.Lock()
 	defer h.datasetMu.Unlock()
+	h.selected = true
+	h.wantChannels(content)
+}
+
+// wantChannels needs h.datasetMu held.
+func (h *Handler) wantChannels(content []byte) {
 	// Without a readable lock the channel is a guess, which the ID says.
-	lock, err := flake.ParseLock(content)
-	if err != nil {
-		lock = nil
-	}
-	channels := flake.NixpkgsChannels(lock)
+	channels := flake.NixpkgsChannels(readLock(content))
+	// A nested flake on the same channel uses the root's data from here on.
 	if h.autoOptions {
 		h.options.Want(channels.Options)
+		h.nestedOptions.Drop(channels.Options.Channel)
 	}
 	if h.autoPackages {
 		h.packages.Want(channels.Packages)
+		h.nestedPackages.Drop(channels.Packages.Channel)
+	}
+}
+
+// loadEarly selects the channels while the Keeper still lists the files, so that a
+// file the user opens at once has answers. It loads the options if the workspace has
+// a flake.nix. Checking that file needs them anyway, so this asks for nothing new.
+func (h *Handler) loadEarly(start string) {
+	if start == "" {
+		return
+	}
+	root, err := project.DetectRoot(start)
+	if err != nil {
+		return
+	}
+	content, _ := vfs.ReadRegular(filepath.Join(root, "flake.lock"))
+	h.session.Update(func(next *Snapshot) []string {
+		next.Root = root
+		return nil
+	})
+	h.datasetMu.Lock()
+	if !h.selected {
+		h.wantChannels(content)
+	}
+	h.datasetMu.Unlock()
+	if _, err := os.Stat(filepath.Join(root, "flake.nix")); err == nil {
+		h.options.Snapshot()
 	}
 }
 
@@ -114,6 +168,7 @@ func (h *Handler) selectChannels(content []byte) {
 func (h *Handler) datasetsChanged() {
 	h.session.Update(func(next *Snapshot) []string {
 		next.Options, next.Packages = h.options.Loaded(), h.packages.Loaded()
+		next.Flakes = h.fillFlakes(next.Flakes)
 		return nil
 	})
 }
@@ -131,11 +186,13 @@ func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Res
 	if err != nil {
 		return result, err
 	}
-	if snap.Options == nil && (!closed || inWorkspace(snap.Disk, path)) {
-		h.options.Snapshot()
+	// A closed file does not load data that only a nested flake uses.
+	f := snap.flakeOf(path)
+	if f.Options == nil && (!closed || inWorkspace(snap.Disk, path) && (!f.nested || servedBy(h.options, f.want.Options))) {
+		h.optionsFor(f)
 	}
-	if snap.Packages == nil && result.UsesPackages {
-		h.packages.Snapshot()
+	if f.Packages == nil && result.UsesPackages && (!closed || !f.nested || servedBy(h.packages, f.want.Packages)) {
+		h.packagesFor(f)
 	}
 	return result, nil
 }

@@ -47,6 +47,8 @@ type Snapshot struct {
 	Dialect  dialect.Dialect                    // Update puts every File of Open in it
 	Eval     *evalProblem                       // the error in the saved configuration, nil if none or off
 	Releases renamed.Releases                   // of the flake.lock in Disk
+	Flakes   []*flakeData                       // those below the root with their own lock, in the order of Disk.Nested
+	Root     string                             // the workspace directory, as long as Disk is nil
 }
 
 // Session owns the current Snapshot and the diagnostics published from it.
@@ -175,6 +177,30 @@ func (s *Session) Update(change func(next *Snapshot) []string) {
 		for path, item := range s.items {
 			// A running compute may be about to ask.
 			if item.packages || item.cancel != nil {
+				s.mark(path)
+			}
+		}
+	}
+	if next.Disk != nil {
+		changedFor(prev.Flakes, next.Flakes, func(dir string) {
+			for path := range next.Open {
+				if next.flakeOf(path).Dir == dir || prev.flakeOf(path).Dir == dir {
+					s.mark(path)
+				}
+			}
+			for _, path := range next.Disk.FilesIn(dir) {
+				s.mark(path)
+			}
+		}, func(dir string) {
+			for path, item := range s.items {
+				if (item.packages || item.cancel != nil) && next.flakeOf(path).Dir == dir {
+					s.mark(path)
+				}
+			}
+		})
+		if prev.Disk == nil {
+			// Only now is it known which flake each of them is in.
+			for path := range next.Open {
 				s.mark(path)
 			}
 		}

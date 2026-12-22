@@ -59,7 +59,7 @@ func (h *Handler) bareNameCompletion(d dialect.Dialect, path string, cctx scopes
 			add(h.builtinCompletion(d, inner), "1"+at)
 		case scopes.OriginPackages:
 			held = held || len(cctx.Partial) < withPkgsMinPartial
-			add(h.withPkgsCompletion(inner), "2"+at)
+			add(h.withPkgsCompletion(path, inner), "2"+at)
 		}
 	}
 	if len(list.Items) == 0 {

@@ -41,7 +41,7 @@ func (h *Handler) contextCompletion(doc *document, file *scopes.File, pos syntax
 	case scopes.OptionPath:
 		return h.optionPathCompletion(doc, pos, cctx)
 	case scopes.PkgAttr:
-		return dropTaken(h.pkgAttrCompletion(cctx), cctx)
+		return dropTaken(h.pkgAttrCompletion(doc.path, cctx), cctx)
 	case scopes.BareName:
 		return h.bareNameCompletion(file.Dialect, doc.path, cctx)
 	case scopes.ScopeName:
@@ -193,8 +193,8 @@ func setNameCompletion(cctx scopes.CompletionContext) *CompletionList {
 
 // pkgAttrCompletion offers nixpkgs attribute segments under a `pkgs.<path>`
 // select. It returns nil when the packages dataset is unloaded or nothing matches.
-func (h *Handler) pkgAttrCompletion(cctx scopes.CompletionContext) *CompletionList {
-	data := h.packages.Snapshot()
+func (h *Handler) pkgAttrCompletion(path string, cctx scopes.CompletionContext) *CompletionList {
+	data := h.packagesFor(h.session.Snapshot().flakeOf(path))
 	if data == nil {
 		return nil
 	}
@@ -207,8 +207,8 @@ func (h *Handler) pkgAttrCompletion(cctx scopes.CompletionContext) *CompletionLi
 // `with pkgs;` it is merged with the curated well-known helpers (mkShell, callPackage, ...) whose
 // name carries the fragment. It returns nil when the dataset is unloaded, the
 // fragment is too short, or nothing matches.
-func (h *Handler) withPkgsCompletion(cctx scopes.CompletionContext) *CompletionList {
-	data := h.packages.Snapshot()
+func (h *Handler) withPkgsCompletion(path string, cctx scopes.CompletionContext) *CompletionList {
+	data := h.packagesFor(h.session.Snapshot().flakeOf(path))
 	if data == nil {
 		return nil
 	}

@@ -17,6 +17,9 @@ import (
 func (h *Handler) callHover(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position) *Hover {
 	name, ok := file.LibraryNameAt(doc.tree, pos)
 	if !ok {
+		if path, r, ok := inheritedLibraryName(doc.tree, file, pos); ok {
+			return wrapValueHover(libMarkdown(file.Dialect, path), r)
+		}
 		return h.argumentHover(ctx, doc, file, pos)
 	}
 	if name.Lib {

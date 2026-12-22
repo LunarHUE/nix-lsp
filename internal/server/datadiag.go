@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
@@ -18,11 +17,7 @@ import (
 // releasesOf returns the releases that the workspace's flake.lock names. They are
 // unknown when it is missing or unreadable.
 func releasesOf(state *project.State) renamed.Releases {
-	lock, err := flake.ParseLock(state.Lock)
-	if err != nil {
-		return renamed.Releases{}
-	}
-	return renamed.ReleasesOf(lock)
+	return renamed.ReleasesOf(readLock(state.Lock))
 }
 
 // datasetDiagnostics returns the unknown-option, option-type, renamed-option and
@@ -48,8 +43,10 @@ func datasetDiagnostics(tree *syntax.Tree, data *dataset.Snapshot[*options.Index
 // several renamed options it also offers to rename them all.
 func (h *Handler) datasetCodeActions(ctx context.Context, doc *document, requested syntax.Range) []CodeAction {
 	var actions []CodeAction
-	data, renames := h.options.Snapshot(), false
-	for _, d := range datasetDiagnostics(doc.tree, data, doc.snap.Releases, h.packages.Snapshot) {
+	nixpkgs := doc.snap.flakeOf(doc.path)
+	loadPackages := func() *dataset.Snapshot[*packages.Index] { return h.packagesFor(nixpkgs) }
+	data, renames := h.optionsFor(nixpkgs), false
+	for _, d := range datasetDiagnostics(doc.tree, data, nixpkgs.Releases, loadPackages) {
 		if !rangesOverlap(d.Range, requested) {
 			continue
 		}
@@ -61,17 +58,17 @@ func (h *Handler) datasetCodeActions(ctx context.Context, doc *document, request
 		}
 	}
 	if renames {
-		actions = append(actions, renameAllOptions(ctx, doc, data.Index)...)
+		actions = append(actions, renameAllOptions(ctx, doc, data.Index, nixpkgs.Releases)...)
 	}
 	return actions
 }
 
 // renameAllOptions returns the action that renames every renamed option of the
 // file, if there are several. It leaves out those that a comment ignores.
-func renameAllOptions(ctx context.Context, doc *document, index *options.Index) []CodeAction {
+func renameAllOptions(ctx context.Context, doc *document, index *options.Index, at renamed.Releases) []CodeAction {
 	rules := ignore.Parse(doc.tree)
 	var edits []edit.Edit
-	for _, e := range datadiag.RenamedOptionEdits(doc.tree, index, doc.snap.Releases) {
+	for _, e := range datadiag.RenamedOptionEdits(doc.tree, index, at) {
 		if !rules.Silences(syntax.Diagnostic{Code: datadiag.CodeRenamedOption, Range: e.Range}) {
 			edits = append(edits, edit.Edit{Start: doc.tree.OffsetAt(e.Range.Start), End: doc.tree.OffsetAt(e.Range.End), Text: string(e.NewText)})
 		}

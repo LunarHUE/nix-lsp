@@ -117,6 +117,9 @@ func (n Node) Record() (int, bool) {
 // HasChildren reports whether names are nested under this one.
 func (n Node) HasChildren() bool { return n.first() < n.hi }
 
+// Nested returns how many records are below the node, at any depth.
+func (n Node) Nested() int { return n.hi - n.first() }
+
 // first is the first record nested under the node's name.
 func (n Node) first() int {
 	if i, ok := n.Record(); ok {

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -57,10 +58,16 @@ func (s *Snapshot) file(path string) *facts.File {
 // isNix reports whether the features for Nix code apply.
 func (d *document) isNix() bool { return filepath.Ext(d.path) == ".nix" }
 
-// isRootFlake reports whether d is the flake.nix of the workspace.
-func (d *document) isRootFlake() bool {
-	rel, ok := d.state.Rel(d.path)
-	return ok && rel == "flake.nix"
+// isFlake reports whether d is a flake.nix of the workspace, the root's or a nested
+// one. Its inputs are its own, even when it has no lock.
+func (d *document) isFlake() bool { return d.state.IsFlake(d.path) }
+
+// ownLock returns the lock of a flake.nix, nil when it has none.
+func (d *document) ownLock() *flake.Lock {
+	if !d.state.OwnsLock(d.path) {
+		return nil
+	}
+	return readLock(d.state.FlakeOf(d.path).Lock)
 }
 
 // importAt resolves the static path literal at pos, whatever its context.

@@ -33,7 +33,7 @@ func (s *Source) library(path []string, steps int) (string, syntax.Range, bool) 
 	}
 	e, at, ok := find(src, mainSet(src), path[0])
 	if !ok {
-		return "", syntax.Range{}, false
+		return s.flakeLibrary(path)
 	}
 	value := e.value(src)
 	if e.isInherit(src) {
@@ -57,26 +57,57 @@ func (s *Source) member(name string, path []string, steps int) (string, syntax.R
 	if len(path) == 0 {
 		return s.whole(name)
 	}
-	if steps == 0 {
-		return "", syntax.Range{}, false
+	if file, r, ok := s.written(name, path, steps); ok {
+		return file, r, true
 	}
 	file, src, ok := s.read(name)
 	if !ok {
 		return "", syntax.Range{}, false
-	}
-	if len(src) <= maxTree {
-		if tree, err := syntax.Parse(src); err == nil {
-			l := libFile{s, file, tree, scopes.Analyze(tree)}
-			if file, r, ok := l.find(tree.Body(), path, steps); ok {
-				return file, r, true
-			}
-		}
 	}
 	// A file such as the list of licenses computes its value from one large set.
 	if _, at, ok := find(src, mainSet(src), path[0]); ok && len(path) == 1 {
 		return file, rangeOf(src, at), true
 	}
 	return "", syntax.Range{}, false
+}
+
+// written is member for a value that the file spells out.
+func (s *Source) written(name string, path []string, steps int) (string, syntax.Range, bool) {
+	if steps == 0 {
+		return "", syntax.Range{}, false
+	}
+	file, src, ok := s.read(name)
+	if !ok || len(src) > maxTree {
+		return "", syntax.Range{}, false
+	}
+	tree, err := syntax.Parse(src)
+	if err != nil {
+		return "", syntax.Range{}, false
+	}
+	return libFile{s, file, tree, scopes.Analyze(tree)}.find(tree.Body(), path, steps)
+}
+
+// flakeLibrary finds the few names that only the flake of nixpkgs adds to lib, such
+// as nixosSystem. Its flake.nix has them in `lib = lib.extend (final: prev: { ... })`.
+func (s *Source) flakeLibrary(path []string) (string, syntax.Range, bool) {
+	file, src, ok := s.read("flake.nix")
+	if !ok || len(path) != 1 || len(src) > maxTree {
+		return "", syntax.Range{}, false
+	}
+	tree, err := syntax.Parse(src)
+	if err != nil {
+		return "", syntax.Range{}, false
+	}
+	var at syntax.Range
+	found := false
+	tree.Walk(func(n syntax.Node) bool {
+		function, extension, ok := syntax.Application(n)
+		if ok && slices.Equal(selection(function), []string{"lib", "extend"}) {
+			at, found = scopes.ResolveInValue(extension, path)
+		}
+		return !found
+	})
+	return file, at, found
 }
 
 // libFile is a parsed library file, held for one question.

@@ -18,7 +18,7 @@ const kindRewrite = "refactor.rewrite"
 // package data only when that is loaded already.
 func (h *Handler) rewriteActions(doc *document, file *scopes.File, pos syntax.Position) []CodeAction {
 	names := rewrite.Known{File: file}
-	if data := doc.snap.Packages; data != nil {
+	if data := doc.snap.flakeOf(doc.path).Packages; data != nil {
 		names.Packages = func() *packages.Index { return data.Index }
 	}
 	var actions []CodeAction

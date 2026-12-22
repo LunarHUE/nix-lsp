@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/nixpkgs"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -22,7 +21,8 @@ type lookup func(*nixpkgs.Source) (file string, r syntax.Range, ok bool)
 // opening costs a few file lookups and an open tree would hold nothing else. So a
 // new lock and a source that appears later need no care.
 func (h *Handler) nixpkgsDefinition(ctx context.Context, doc *document, pos syntax.Position) (*Location, error) {
-	if !doc.isNix() || len(doc.state.Lock) == 0 {
+	lock := doc.state.FlakeOf(doc.path).Lock
+	if !doc.isNix() || len(lock) == 0 {
 		return nil, nil
 	}
 	file, err := doc.file.Scopes(ctx)
@@ -33,7 +33,7 @@ func (h *Handler) nixpkgsDefinition(ctx context.Context, doc *document, pos synt
 	if find == nil {
 		return nil, nil
 	}
-	source, ok := h.pinnedNixpkgs(doc.state.Lock)
+	source, ok := h.pinnedNixpkgs(lock)
 	if !ok || ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -44,13 +44,9 @@ func (h *Handler) nixpkgsDefinition(ctx context.Context, doc *document, pos synt
 	return &Location{URI: address(doc.snap, path).URI, Range: toProtocolRange(r)}, nil
 }
 
-// pinnedNixpkgs opens the root's nixpkgs input if Nix has fetched it.
+// pinnedNixpkgs opens the nixpkgs input of a lock if Nix has fetched it.
 func (h *Handler) pinnedNixpkgs(content []byte) (*nixpkgs.Source, bool) {
-	lock, err := flake.ParseLock(content)
-	if err != nil {
-		return nil, false
-	}
-	node, ok := lock.Resolve("nixpkgs")
+	node, ok := readLock(content).Resolve("nixpkgs")
 	if !ok || node.Locked == nil {
 		return nil, false
 	}
@@ -67,7 +63,7 @@ func (h *Handler) nixpkgsLookup(doc *document, file *scopes.File, pos syntax.Pos
 	if !selected {
 		base, names, selected = selectTargetAt(doc.tree, pos)
 	}
-	if data := h.options.Snapshot(); data != nil {
+	if data := h.optionsFor(doc.snap.flakeOf(doc.path)); data != nil {
 		path, _, ok := scopes.OptionPathAt(doc.tree, pos)
 		// Any set can have a name like an option's. Only a module sets options.
 		if ok && (selected || h.isModule(doc, pos)) {
@@ -84,7 +80,7 @@ func (h *Handler) nixpkgsLookup(doc *document, file *scopes.File, pos syntax.Pos
 			return nil
 		}
 	}
-	if path, ok := file.LibPath(base, names...); ok {
+	if path, ok := libraryPath(doc.tree, file, base, names); ok {
 		return func(s *nixpkgs.Source) (string, syntax.Range, bool) { return s.Library(path) }
 	}
 	path, ok := file.PackagePath(base)

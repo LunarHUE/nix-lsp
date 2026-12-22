@@ -24,4 +24,5 @@ with pkgs;
   inherit ({ a = 1; }) third;
   themes = recurseIntoAttrs (callPackage ../sets/themes { });
   dotted.name = 1;
+  imageTools = callPackage ../build-support/imagetools { };
 }

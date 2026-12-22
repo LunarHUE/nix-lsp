@@ -20,12 +20,12 @@ const maxFollowsSuggestions = 3
 // may sit from a dangling target segment to be offered as a replacement.
 const maxFollowsDistance = 2
 
-// flakeCodeActions builds the edit-based quick fixes for the workspace root
-// flake.nix: remove an unused input, add it to the outputs formals, and
+// flakeCodeActions builds the edit-based quick fixes for a flake.nix
+// that is checked: remove an unused input, add it to the outputs formals, and
 // did-you-mean replacements for a dangling follows target.
 func flakeCodeActions(ctx context.Context, doc *document, model *flake.File, requested syntax.Range) []CodeAction {
-	lock, err := flake.ParseLock(doc.state.Lock)
-	diagnostics := flake.Diagnostics(model, lock, err == nil)
+	lock := doc.ownLock()
+	diagnostics := flake.Diagnostics(model, lock, lock != nil)
 	actions := unusedInputActions(ctx, model, diagnostics, doc.tree, doc.uri, requested)
 	return append(actions, danglingFollowsActions(ctx, model, diagnostics, doc.tree, doc.uri, requested)...)
 }

@@ -51,6 +51,9 @@ type CompletionData struct {
 	Source string   `json:"source"`
 	Path   []string `json:"path,omitempty"`
 	Attr   string   `json:"attr,omitempty"`
+	// File is the path of the file the item was offered in, if that is in a nested
+	// flake, which can have other data than the root's.
+	File string `json:"file,omitempty"`
 }
 
 // TextEditItem is an LSP TextEdit: the range to replace and the text to insert.
@@ -67,7 +70,7 @@ type CompletionList struct {
 	Items        []CompletionItem `json:"items"`
 }
 
-// completion answers textDocument/completion. In the workspace root flake.nix it
+// completion answers textDocument/completion. In a flake.nix it
 // first offers declared input names inside a follows target string or the outputs
 // formals, exactly as before. When that does not apply, any workspace .nix file
 // offers the attributes of a derivation in the arguments of a builder, and otherwise
@@ -86,7 +89,7 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 	}
 	pos := syntax.Position(decoded.Position)
 
-	if doc.isRootFlake() {
+	if doc.isFlake() {
 		model, err := doc.file.FlakeModel(ctx)
 		if err != nil {
 			return nil, err
@@ -110,12 +113,26 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 		return nil, nil
 	}
 	if list := h.contextCompletion(doc, file, pos); list != nil {
-		return list, nil
+		return itemsFor(doc, list), nil
 	}
 	if list, err := ownOutputCompletion(ctx, doc, pos); err != nil || list != nil {
 		return list, err
 	}
 	return nil, nil
+}
+
+// itemsFor notes in the items of a nested flake which file they are for.
+// completionItem/resolve has only the item to go by.
+func itemsFor(doc *document, list *CompletionList) *CompletionList {
+	if !doc.snap.flakeOf(doc.path).nested {
+		return list
+	}
+	for _, item := range list.Items {
+		if item.Data != nil {
+			item.Data.File = doc.path
+		}
+	}
+	return list
 }
 
 // flakeCompletionAt returns the input-name completions for pos, or nil when pos

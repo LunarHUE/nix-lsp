@@ -22,7 +22,8 @@ import (
 // bubble fails if a goroutine outlives Close.
 
 // fakeChannels serves the two fixtures for every channel, padded past the size
-// checks, and records each request.
+// checks, and records each request. A body under "channel kind" is for that channel
+// only.
 type fakeChannels struct {
 	bodies map[string][]byte
 
@@ -61,7 +62,11 @@ func (f *fakeChannels) fetch(_ context.Context, channel, kind string) (io.ReadCl
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, channel+" "+kind)
-	return io.NopCloser(bytes.NewReader(f.bodies[kind])), nil
+	body, ok := f.bodies[channel+" "+kind]
+	if !ok {
+		body = f.bodies[kind]
+	}
+	return io.NopCloser(bytes.NewReader(body)), nil
 }
 
 func (f *fakeChannels) count() int {

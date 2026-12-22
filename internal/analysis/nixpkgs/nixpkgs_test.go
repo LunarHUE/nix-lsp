@@ -46,6 +46,7 @@ func show(t *testing.T, s *Source, file string, r syntax.Range, ok bool) string 
 func TestPackage(t *testing.T) {
 	s := open(t, "testdata/nixpkgs")
 	const all, aliases = "pkgs/top-level/all-packages.nix", "pkgs/top-level/aliases.nix"
+	const builders, images = "pkgs/build-support/trivial-builders/default.nix", "pkgs/build-support/imagetools/default.nix"
 	for attr, want := range map[string]string{
 		"hello":                      "pkgs/by-name/he/hello/package.nix",
 		"x":                          "pkgs/by-name/x/x/package.nix",
@@ -67,6 +68,15 @@ func TestPackage(t *testing.T) {
 		"python3Packages.setuptools": "pkgs/top-level/python-packages.nix: setuptools = null;",
 		"themes.blue":                "pkgs/sets/themes/blue.nix",
 		"themes.red":                 "pkgs/sets/themes/default.nix: red = \"red\";",
+		"runCommand":                 builders + ": runCommand = name: env: runCommandCC name env;",
+		"writeText":                  builders + ": writeText = name: text: runCommand name { inherit text; } \"\";",
+		"callPackage":                "pkgs/top-level/splice.nix: callPackage = pkgs.newScope { };",
+		"imageTools":                 images,
+		"imageTools.buildImage":      images + `: buildImage = lib.makeOverridable (args: runCommand "image" { } "");`,
+		"imageTools.pull":            images + ": pull = args: args;",
+		"imageTools.hidden":          "",
+		"imageTools.lib":             "",
+		"prefix":                     "",
 		"nested":                     "",
 		"decoy":                      "",
 		"commented":                  "",
@@ -118,6 +128,9 @@ func TestLibrary(t *testing.T) {
 		"strings.nothing": "",
 		"nothing":         "",
 		"loop.more":       "",
+
+		"nixosSystem": "flake.nix: nixosSystem = args: import ./nixos/lib/eval-config.nix args;",
+		"mkFlakeOnly": "",
 	} {
 		file, r, ok := s.Library(strings.Split(attr, "."))
 		if got := show(t, s, file, r, ok); got != want {

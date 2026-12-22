@@ -12,6 +12,12 @@ const (
 	allPackages = topLevel + "all-packages.nix"
 )
 
+// topLists lists the files that define top-level names. The last two have the
+// helpers, such as writeText and callPackage, which are no packages.
+var topLists = []string{
+	allPackages, topLevel + "aliases.nix", "pkgs/build-support/trivial-builders", topLevel + "splice.nix",
+}
+
 // packageSets lists the files that define the packages of a set, in the order Nix
 // lets them win. all-packages.nix leads to these sets through an interpreter's
 // passthru, which takes evaluation to follow.
@@ -38,8 +44,9 @@ var packageSets = []struct {
 
 // Package returns where the package at an attribute path under pkgs is defined:
 // the file that callPackage loads, or else the binding of the name. It knows
-// top-level names and the packages of the sets that all-packages.nix loads from
-// one file or packageSets lists.
+// top-level names, the packages of the sets that all-packages.nix loads from one
+// file or packageSets lists, and the members of a file that is a set of functions,
+// such as dockerTools.
 func (s *Source) Package(path []string) (file string, r syntax.Range, ok bool) {
 	if len(path) == 3 && path[1] == "pkgs" {
 		path = []string{path[0] + "Packages", path[2]} // python3.pkgs is python3Packages
@@ -49,15 +56,19 @@ func (s *Source) Package(path []string) (file string, r syntax.Range, ok bool) {
 		if file, ok := s.byName(path[0]); ok {
 			return file, syntax.Range{}, true
 		}
-		return s.listed([]string{allPackages, topLevel + "aliases.nix"}, path[0])
+		return s.listed(topLists, path[0])
 	case 2:
 		for _, set := range packageSets {
 			if set.name.MatchString(path[0]) {
 				return s.listed(set.files, path[1])
 			}
 		}
-		if name, ok := s.setFile(path[0]); ok {
+		name, isSet, ok := s.setFile(path[0])
+		if isSet {
 			return s.listed([]string{name}, path[1])
+		}
+		if ok {
+			return s.written(name, path[1:], maxSteps)
 		}
 	}
 	return "", syntax.Range{}, false
@@ -95,24 +106,23 @@ func (s *Source) listed(files []string, name string) (string, syntax.Range, bool
 	return "", syntax.Range{}, false
 }
 
-// setFile returns the file of a package set bound in all-packages.nix as
-// `name = recurseIntoAttrs (callPackage ./file { });`. Without recurseIntoAttrs
-// the value is more likely a package.
-func (s *Source) setFile(name string) (string, bool) {
+// setFile returns the file that all-packages.nix loads for name. It is a package set
+// if the binding is `name = recurseIntoAttrs (callPackage ./file { });`. Without
+// recurseIntoAttrs the value is more likely a package.
+func (s *Source) setFile(name string) (set string, isSet, ok bool) {
 	file, src, ok := s.read(allPackages)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	e, _, ok := find(src, mainSet(src), name)
 	if !ok || e.isInherit(src) {
-		return "", false
+		return "", false, false
 	}
 	value := e.value(src)
 	function, _, ok := syntax.Application(syntax.Unwrap(value))
-	if !ok || !strings.HasSuffix(function.Text(), "ecurseIntoAttrs") {
-		return "", false
-	}
-	return s.resolve(file, called(value))
+	isSet = ok && strings.HasSuffix(function.Text(), "ecurseIntoAttrs")
+	set, ok = s.resolve(file, called(value))
+	return set, isSet && ok, ok
 }
 
 // called returns the path literal that value loads: that of `callPackage ./x { }`,

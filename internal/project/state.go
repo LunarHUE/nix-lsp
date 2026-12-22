@@ -22,9 +22,12 @@ type State struct {
 	Files []string
 	// Lock is the content of Root's flake.lock, nil when it cannot be read.
 	Lock []byte
+	// Nested lists the flakes below Root that have a flake.lock, sorted by Dir.
+	Nested []Flake
 
-	realRoot string   // Root with symlinks resolved
-	links    []string // symlinks under Root, spelled like it, sorted; may list some that are gone
+	flakeDirs []string // directories below Root with a flake.nix
+	realRoot  string   // Root with symlinks resolved
+	links     []string // symlinks under Root, spelled like it, sorted; may list some that are gone
 	// linkNames has the last element of each of links.
 	linkNames map[string]bool
 	repo      repo
@@ -73,6 +76,8 @@ func discover(ctx context.Context, start string) (*State, error) {
 	}
 	s.Files = files
 	s.setLinks(links)
+	s.flakeDirs = s.nestedDirs(files)
+	s.readNested(nil, nil)
 	s.repo = readRepo(ctx, s.realRoot, root, files)
 	return s, ctx.Err()
 }
@@ -85,7 +90,7 @@ func (s *State) changed(start string) bool {
 	}
 	root, err := DetectRoot(start)
 	return err != nil || root != s.Root || hasFlake(root) != s.HasFlake ||
-		!bytes.Equal(readLock(root), s.Lock) || s.repo.changed(s.realRoot)
+		!bytes.Equal(readLock(root), s.Lock) || s.nestedChanged() || s.repo.changed(s.realRoot)
 }
 
 func hasFlake(root string) bool {

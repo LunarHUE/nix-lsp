@@ -17,7 +17,8 @@ type difference struct {
 	next              *State
 	added, removed    []string // of Files, sorted
 	newFlake, newLock bool
-	moved             moves // where refs may lead elsewhere
+	flakes            []string // nested ones whose lock came, went or changed
+	moved             moves    // where refs may lead elsewhere
 }
 
 // rediscover reads the whole workspace that contains start. Any ref may lead
@@ -36,6 +37,7 @@ func rediscover(ctx context.Context, start string, old *State) (*difference, err
 		removed:  missingFrom(next.Files, old.Files),
 		newFlake: old.Root != next.Root || old.HasFlake != next.HasFlake,
 		newLock:  !bytes.Equal(old.Lock, next.Lock),
+		flakes:   changedFlakes(old.Nested, next.Nested),
 		moved:    moves{all: true, came: true},
 	}, nil
 }
@@ -100,7 +102,9 @@ func update(ctx context.Context, start string, old *State, touched map[string]bo
 			next.Files = append(next.Files, path)
 		}
 		slices.Sort(next.Files)
+		next.flakeDirs = u.flakeDirs()
 	}
+	next.readNested(old.Nested, touched)
 	if len(u.links) > 0 {
 		next.setLinks(slices.Concat(old.links, u.links))
 	}
@@ -109,8 +113,17 @@ func update(ctx context.Context, start string, old *State, touched map[string]bo
 		added:   sortedKeys(u.added),
 		removed: sortedKeys(u.removed),
 		newLock: !bytes.Equal(old.Lock, next.Lock),
+		flakes:  changedFlakes(old.Nested, next.Nested),
 		moved:   u.moved,
 	}
+}
+
+// flakeDirs is the flakeDirs of the next State.
+func (u *updater) flakeDirs() []string {
+	dirs := slices.DeleteFunc(slices.Clone(u.old.flakeDirs), func(dir string) bool {
+		return u.removed[filepath.Join(dir, "flake.nix")]
+	})
+	return append(dirs, u.old.nestedDirs(sortedKeys(u.added))...)
 }
 
 func sortedKeys(set map[string]bool) []string {

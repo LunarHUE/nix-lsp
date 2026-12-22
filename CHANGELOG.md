@@ -5,6 +5,16 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+### Added (2026-12-22)
+
+- **Several flakes in one repository.** Each file now uses the nixpkgs release of the
+  closest flake with a `flake.lock`, for options, packages, warnings and jumps. Before,
+  the root flake decided for all files. The checks of `flake.nix` run for those flakes too.
+- **More hovers and jumps for nixpkgs.** Go to Definition works on `pkgs.writeText`,
+  `pkgs.callPackage`, `pkgs.dockerTools.buildImage` and similar helpers, and on `lib` from
+  `inherit (nixpkgs) lib;`. Hover explains `lib.nixosSystem`, number types such as
+  `lib.types.ints.positive`, and groups of options such as `services.openssh`.
+
 ## 0.0.8 - 2026-12-22
 
 ### Added (2026-12-22)

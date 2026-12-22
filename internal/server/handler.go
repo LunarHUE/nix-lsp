@@ -54,7 +54,10 @@ type Handler struct {
 	keeper   *project.Keeper
 	options  *dataset.Store[*options.Index]
 	packages *dataset.Store[*packages.Index]
-	download bool // set before initialize, then read-only
+	// The data of nested flakes that cannot use the two above (see flakeof.go).
+	nestedOptions  *dataset.Pool[*options.Index]
+	nestedPackages *dataset.Pool[*packages.Index]
+	download       bool // set before initialize, then read-only
 
 	progressSeq atomic.Uint64
 	dialect     dialectState
@@ -72,6 +75,7 @@ type Handler struct {
 	// datasetMu guards the fields below and orders channel selections.
 	datasetMu                 sync.Mutex
 	autoOptions, autoPackages bool // follow the project's channel
+	selected                  bool // the Keeper has said which lock counts
 }
 
 // NewHandler creates a handler with empty in-memory state.
@@ -127,6 +131,8 @@ func (h *Handler) WaitIdle(ctx context.Context) error {
 func (h *Handler) Close() {
 	h.dialect.stop()
 	h.closeEval()
+	h.nestedOptions.Close()
+	h.nestedPackages.Close()
 	h.options.Close()
 	h.packages.Close()
 	h.keeper.Close()
@@ -140,12 +146,16 @@ func (h *Handler) Close() {
 // diskChanged brings a Keeper change into the session.
 func (h *Handler) diskChanged(change project.Change) {
 	h.settleDialect(change.State)
+	nested := false
 	h.session.Update(func(next *Snapshot) []string {
+		before := next.Flakes
+		next.Flakes = h.fillFlakes(nestedFlakes(change.State, next.Disk, before))
+		nested = len(before) != len(next.Flakes) || len(before) > 0 && before[0] != next.Flakes[0]
 		next.Disk, next.Releases = change.State, releasesOf(change.State)
 		return slices.Concat(change.Affected, change.Removed)
 	})
 	h.selectChannels(change.State.Lock)
-	h.lockRefreshed(change.State.Lock)
+	h.lockRefreshed(change.State.Lock, nested)
 }
 
 // handledMethods lists every LSP method the dispatch switch in Handle answers
@@ -303,6 +313,7 @@ func (h *Handler) initialize(params json.RawMessage) (any, error) {
 	h.configureNix(params)
 	h.startDialect(params)
 	h.keeper.Start(decoded.startPath())
+	h.session.Go(func(context.Context) { h.loadEarly(decoded.startPath()) })
 	h.startEval(params)
 	h.session.Go(func(ctx context.Context) {
 		h.index(ctx, decoded.Capabilities.Window.WorkDoneProgress)

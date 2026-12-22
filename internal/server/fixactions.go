@@ -25,7 +25,7 @@ func (h *Handler) fixActions(ctx context.Context, doc *document, file *scopes.Fi
 	diagnostics := ignore.Parse(tree).Filter(static.BindingDiagnostics(file, tree))
 	found := fixes.Unused(file, tree, requested)
 	names := packageNames{index: sync.OnceValue(func() *packages.Index {
-		if data := h.packages.Snapshot(); data != nil {
+		if data := h.packagesFor(doc.snap.flakeOf(doc.path)); data != nil {
 			return data.Index
 		}
 		return nil

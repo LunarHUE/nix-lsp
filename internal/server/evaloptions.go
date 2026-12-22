@@ -151,7 +151,7 @@ func (h *Handler) optionViews(path string) []optionView {
 			slices.Reverse(views)
 		}
 	}
-	if data := h.options.Snapshot(); data != nil {
+	if data := h.optionsFor(h.session.Snapshot().flakeOf(path)); data != nil {
 		for i := range views {
 			views[i].channel = data.ID.Channel
 		}
