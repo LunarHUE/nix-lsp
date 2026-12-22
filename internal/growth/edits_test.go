@@ -74,7 +74,7 @@ func edits(t *testing.T, files int) (save, create, remove, burst int64) {
 }
 
 // checkEdits tests that an edit costs what changed, not what the workspace holds.
-func checkEdits(t *testing.T, check func(name string, small, large int64)) {
+func checkEdits(t *testing.T, check checker) {
 	save, create, remove, burst := edits(t, size)
 	save2, create2, remove2, burst2 := edits(t, 2*size)
 	t.Logf("%d files: save %d, create %d, delete %d, burst %d; twice as many: %d, %d, %d, %d",

@@ -18,15 +18,16 @@ import (
 	"time"
 )
 
-// With NIXLS_FAKE_NIX set, the test binary is a nix that takes its answers from
-// files in that directory: <question>.json is an answer, <question>.err an error,
-// and <question>.do an action. It writes its arguments to the file "log".
+// Under the name nix, the test binary is a nix that takes its answers from files in
+// the directory of that name: <question>.json is an answer, <question>.err an error,
+// and <question>.do an action. It writes its arguments to the file "log". The name
+// says which directory, and not the environment, so that tests can run in parallel.
 func TestMain(m *testing.M) {
 	if runtime.GOOS == "windows" {
 		return // Nix does not run there
 	}
-	if dir := os.Getenv("NIXLS_FAKE_NIX"); dir != "" {
-		fakeNix(dir)
+	if filepath.Base(os.Args[0]) == "nix" {
+		fakeNix(filepath.Dir(os.Args[0]))
 		return
 	}
 	os.Exit(m.Run())
@@ -174,9 +175,12 @@ func newFake(t *testing.T) *fake {
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("NIXLS_FAKE_NIX", dir)
+	nix := filepath.Join(dir, "nix")
+	if err := os.Symlink(exe, nix); err != nil {
+		t.Fatal(err)
+	}
 	f := &fake{t: t, dir: dir, cfg: Config{
-		Nix: exe, Root: root, DataDir: filepath.Join(dir, "data"), Memory: 1 << 30, Timeout: 20 * time.Second, Idle: time.Minute,
+		Nix: nix, Root: root, DataDir: filepath.Join(dir, "data"), Memory: 1 << 30, Timeout: 20 * time.Second, Idle: time.Minute,
 	}}
 	f.file("flake.nix", "{ outputs = _: { }; }")
 	f.answer("hosts.json", `{"nixosConfigurations":["b","a b"],"homeConfigurations":["me"],"darwinConfigurations":[]}`)
@@ -213,6 +217,7 @@ func (f *fake) log(prefix string) []string {
 var box = Host{"nixosConfigurations", "box"}
 
 func TestHosts(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	got, err := f.engine().Hosts(t.Context())
 	want := []Host{{"nixosConfigurations", "b"}, {"nixosConfigurations", "a b"}, {"homeConfigurations", "me"}}
@@ -258,6 +263,7 @@ func TestEveryRunIsRestricted(t *testing.T) {
 }
 
 func TestImpureNixIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.answer("probe.json", "true")
 	e := f.engine()
@@ -273,6 +279,7 @@ func TestImpureNixIsRefused(t *testing.T) {
 }
 
 func TestOneSessionAnswersAll(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.answer("option.json", `{"found":true,"loc":["a"],"rest":[],"type":"string","hasDefault":true,"default":null,"prio":50,"set":true,"hasValue":true,"value":"x",
 		"definitions":[{"file":"`+store+`/host.nix","prio":50,"value":"x"}],"declarations":["/nix/store/9999456789abcdfghijklmnpqrsvwxyz-source/nixos/x.nix"]}`)
@@ -301,6 +308,7 @@ func TestOneSessionAnswersAll(t *testing.T) {
 }
 
 func TestErrorsAreReadAndKept(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.answer("check.err", "error:\n       … while x\n         at "+store+"/host.nix:3:4:\n\n       error: boom\n")
 	e := f.engine()
@@ -320,6 +328,7 @@ func TestErrorsAreReadAndKept(t *testing.T) {
 }
 
 func TestFlakeThatDoesNotLoad(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.answer("metadata.err", "error: syntax error, unexpected ';'\n       at "+f.cfg.Root+"/flake.nix:1:9:\n")
 	var failure *Error
@@ -328,6 +337,8 @@ func TestFlakeThatDoesNotLoad(t *testing.T) {
 	}
 }
 
+// The tests of the memory limit do not run in parallel. Their children grow to
+// 150 MB, which would come on top of what the real nix needs.
 func TestMemoryLimit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("nothing runs there")
@@ -369,6 +380,7 @@ func TestMemoryLimitWhileListingUsers(t *testing.T) {
 }
 
 func TestTimeout(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.cfg.Timeout = 300 * time.Millisecond
 	f.answer("check.do", "hang")
@@ -380,6 +392,7 @@ func TestTimeout(t *testing.T) {
 // Tidying up after a change once took the place of the first check, which then had
 // to start again.
 func TestChangeDoesNotInterruptTheCheck(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.answer("check.do", "work")
 	e := f.engine()
@@ -398,6 +411,7 @@ func TestChangeDoesNotInterruptTheCheck(t *testing.T) {
 }
 
 func TestChangeCancelsStaleWork(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.answer("check.do", "hang")
 	e := f.engine()
@@ -426,6 +440,7 @@ func TestChangeCancelsStaleWork(t *testing.T) {
 }
 
 func TestResultsComeBackWithTheFiles(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -456,6 +471,7 @@ func TestResultsComeBackWithTheFiles(t *testing.T) {
 }
 
 func TestCrashIsReportedAndFollowedByANewChild(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	e := f.engine()
 	if _, err := e.Hosts(t.Context()); err != nil {
@@ -473,6 +489,7 @@ func TestCrashIsReportedAndFollowedByANewChild(t *testing.T) {
 }
 
 func TestIdleChildLeaves(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.cfg.Idle = 50 * time.Millisecond
 	e := f.engine()
@@ -489,6 +506,7 @@ func TestIdleChildLeaves(t *testing.T) {
 }
 
 func TestCloseLeavesNoChild(t *testing.T) {
+	t.Parallel()
 	f := newFake(t)
 	f.answer("check.do", "hang")
 	e := f.engine()
@@ -557,6 +575,7 @@ func TestSourceRef(t *testing.T) {
 }
 
 func TestQuestionInterruptsACheck(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("no signals")
 	}

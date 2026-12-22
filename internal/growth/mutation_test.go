@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -39,7 +40,7 @@ const (
 // and bounded work. NIXLS_MUTANTS sets how many mutants each file gets, and
 // NIXLS_CORPUS adds files of the corpus.
 func TestMutations(t *testing.T) {
-	if !counting(t, "-timeout=60m") {
+	if !counting(t, time.Hour) {
 		return
 	}
 	if _, err := syntax.Parse(nil); err != nil {

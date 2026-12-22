@@ -8,12 +8,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/codes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
@@ -419,81 +419,134 @@ var known = map[string]string{
 	"deep-let: scopes": "no step: a lookup visits every enclosing scope",
 }
 
-// TestGrowth runs every stage on every shape at two sizes and compares the steps
-// executed, never the time taken. It reruns this package on instrumented copies
-// of the sources, passed to the go command as an overlay.
-func TestGrowth(t *testing.T) {
-	if steps == nil {
-		overlay, err := writeOverlay(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := exec.Command("go", "test", "-vet=off", "-count=1", "-overlay", overlay, "-run", "^TestGrowth$", ".").CombinedOutput()
-		if err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
-		return
-	}
-	check := func(name string, small, large int64) {
-		ratio := float64(large) / float64(max(small, fewSteps))
-		step, isKnown := known[name]
-		switch {
-		case ratio > maxRatio && !isKnown:
-			t.Errorf("%s: %d steps became %d at twice the size, ratio %.1f", name, small, large, ratio)
-		case ratio <= maxRatio && isKnown:
-			t.Errorf("%s: passes now, delete it from known (%s)", name, step)
-		}
-		delete(known, name)
-	}
+// checker compares the steps of one check at two sizes.
+type checker func(name string, small, large int64)
+
+// growthCase is a part of TestGrowth that shares no state with the others.
+type growthCase struct {
+	name string
+	run  func(t *testing.T, check checker)
+}
+
+func growthCases() []growthCase {
+	var cases []growthCase
 	for _, shape := range sortedKeys(shapes) {
-		small, large := newInput(t, shapes[shape](size)), newInput(t, shapes[shape](2*size))
-		for _, stage := range sortedKeys(stages) {
-			run := func(in *input) int64 {
-				if strings.Contains(stage, "/") {
+		cases = append(cases, growthCase{shape, func(t *testing.T, check checker) {
+			small, large := newInput(t, shapes[shape](size)), newInput(t, shapes[shape](2*size))
+			for _, stage := range sortedKeys(stages) {
+				run := func(in *input) int64 {
+					if strings.Contains(stage, "/") {
+						stages[stage](in)
+					}
+					before := steps.Load()
 					stages[stage](in)
+					return steps.Load() - before
 				}
-				before := steps.Load()
-				stages[stage](in)
-				return steps.Load() - before
+				check(shape+": "+stage, run(small), run(large))
 			}
-			check(shape+": "+stage, run(small), run(large))
+		}})
+	}
+	cases = append(cases, growthCase{"workspace index", func(t *testing.T, check checker) {
+		run := func(files int) int64 {
+			dir := workspace(t, files)
+			before := steps.Load()
+			index(t, dir)
+			return steps.Load() - before
 		}
-	}
-	run := func(files int) int64 {
-		dir := workspace(t, files)
-		before := steps.Load()
-		index(t, dir)
-		return steps.Load() - before
-	}
-	check("workspace: index", run(size/2), run(size))
-	checkEdits(t, check)
+		check("workspace: index", run(size/2), run(size))
+	}}, growthCase{"workspace edits", checkEdits})
 	for name, method := range map[string]string{
 		"lenses":       lsp.MethodTextDocumentCodeLens,
 		"hints":        lsp.MethodTextDocumentInlayHint,
 		"code actions": lsp.MethodTextDocumentCodeAction,
 	} {
-		run := func(n int) int64 {
-			handler, params := openFlake(t, n)
-			defer handler.Close()
-			ask := func() int {
-				answer, err := handler.Handle(context.Background(), method, params)
-				if err != nil {
-					t.Fatal(err)
+		cases = append(cases, growthCase{"root flake " + name, func(t *testing.T, check checker) {
+			run := func(n int) int64 {
+				handler, params := openFlake(t, n)
+				defer handler.Close()
+				ask := func() int {
+					answer, err := handler.Handle(context.Background(), method, params)
+					if err != nil {
+						t.Fatal(err)
+					}
+					text, _ := json.Marshal(answer)
+					return len(text)
 				}
-				text, _ := json.Marshal(answer)
-				return len(text)
+				if ask() < 10 {
+					t.Errorf("flake: %s had no answer", name)
+				}
+				before := steps.Load()
+				ask()
+				return steps.Load() - before
 			}
-			if ask() < 10 {
-				t.Errorf("flake: %s had no answer", name)
-			}
-			before := steps.Load()
-			ask()
-			return steps.Load() - before
-		}
-		check("root flake: "+name, run(size), run(2*size))
+			check("root flake: "+name, run(size), run(2*size))
+		}})
 	}
-	for name := range known {
-		t.Errorf("%s is listed in known but was not run", name)
+	// Every process must number the cases alike.
+	sort.Slice(cases, func(i, j int) bool { return cases[i].name < cases[j].name })
+	return cases
+}
+
+// TestGrowth runs every stage on every shape at two sizes and compares the steps
+// executed, never the time taken. It reruns this package on instrumented copies
+// of the sources, passed to the go command as an overlay, in several processes
+// that share the cases.
+func TestGrowth(t *testing.T) {
+	cases := growthCases()
+	if steps == nil {
+		claims := t.TempDir()
+		rerun(t, maxWorkers, 10*time.Minute, claimsEnv+"="+claims)
+		checked := map[string]bool{}
+		for i, c := range cases {
+			names, err := os.ReadFile(claimFile(claims, i))
+			if err != nil || len(names) == 0 {
+				t.Errorf("%s: no worker finished it: %v", c.name, err)
+			}
+			for name := range strings.Lines(string(names)) {
+				checked[strings.TrimSuffix(name, "\n")] = true
+			}
+		}
+		t.Logf("%d checks in %d cases", len(checked), len(cases))
+		for name := range known {
+			if !checked[name] {
+				t.Errorf("%s is listed in known but was not run", name)
+			}
+		}
+		return
+	}
+	// Tables that are made on first use would count for the first small input, and
+	// hide growth there. Which case is first differs from run to run.
+	t.Run("warm up", func(t *testing.T) {
+		for _, shape := range sortedKeys(shapes) {
+			in := newInput(t, shapes[shape](20))
+			for _, stage := range sortedKeys(stages) {
+				stages[stage](in)
+			}
+		}
+	})
+	for i, c := range cases {
+		file, mine := claim(t, i)
+		if !mine {
+			continue
+		}
+		// A subtest closes its servers when it ends, so that they do not pile up.
+		t.Run(c.name, func(t *testing.T) {
+			var names strings.Builder
+			c.run(t, func(name string, small, large int64) {
+				fmt.Fprintln(&names, name)
+				ratio := float64(large) / float64(max(small, fewSteps))
+				step, isKnown := known[name]
+				switch {
+				case ratio > maxRatio && !isKnown:
+					t.Errorf("%s: %d steps became %d at twice the size, ratio %.1f", name, small, large, ratio)
+				case ratio <= maxRatio && isKnown:
+					t.Errorf("%s: passes now, delete it from known (%s)", name, step)
+				}
+			})
+			if err := os.WriteFile(file, []byte(names.String()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

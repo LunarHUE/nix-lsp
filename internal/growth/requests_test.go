@@ -6,35 +6,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
-
-// counting reports whether steps are counted. If not, it runs the calling test
-// again in a process where they are, as TestGrowth does.
-func counting(t *testing.T, flags ...string) bool {
-	t.Helper()
-	if steps != nil {
-		return true
-	}
-	overlay, err := writeOverlay(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := append([]string{"test", "-vet=off", "-count=1", "-v", "-overlay", overlay, "-run", "^" + t.Name() + "$"}, flags...)
-	out, err := exec.Command("go", append(args, ".")...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	t.Logf("%s", out)
-	return false
-}
 
 // notifications are the messages about a document that make the server compute it
 // again, in the order they are sent. The wait for the diagnostics is part of each,
@@ -90,7 +70,7 @@ func (in *input) send(t *testing.T, method string, params any) any {
 // TestGrowthOfMessages covers the messages that TestGrowth has no stage for. It
 // runs in bubbles, whose fake clock makes the wait after an edit free.
 func TestGrowthOfMessages(t *testing.T) {
-	if !counting(t) {
+	if !counting(t, 10*time.Minute) {
 		return
 	}
 	// The parsers are shared, so no bubble may make them.

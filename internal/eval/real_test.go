@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -112,6 +113,7 @@ func realEngine(t *testing.T, dir string) (*Engine, string) {
 }
 
 func TestRealOptions(t *testing.T) {
+	t.Parallel()
 	e, root := realEngine(t, "flake")
 	host := filepath.Join(root, "host.nix")
 	ask := func(path ...string) *Option {
@@ -188,6 +190,7 @@ func TestRealOptions(t *testing.T) {
 }
 
 func TestRealPathWithSpecialCharacters(t *testing.T) {
+	t.Parallel()
 	e, root := realEngine(t, "a \"b\" ${x} #y?z^w%20'\n;")
 	o, err := e.Option(t.Context(), box, []string{"a"}, "")
 	if err != nil || o == nil || o.Definitions[0].File != filepath.Join(root, "host.nix") {
@@ -196,6 +199,7 @@ func TestRealPathWithSpecialCharacters(t *testing.T) {
 }
 
 func TestRealCheck(t *testing.T) {
+	t.Parallel()
 	e, root := realEngine(t, "flake")
 	if err := e.Check(t.Context(), box); err != nil {
 		t.Fatal(err)
@@ -231,6 +235,7 @@ func TestRealCheck(t *testing.T) {
 }
 
 func TestRealPackages(t *testing.T) {
+	t.Parallel()
 	e, root := realEngine(t, "flake")
 	now, err := e.Packages(t.Context(), box, "")
 	if err != nil || len(now) != 4 || now[0] != (Package{"git", "2"}) || now[1] != (Package{"tool", "1.5"}) {
@@ -259,6 +264,7 @@ func TestRealPackages(t *testing.T) {
 }
 
 func TestRealOptionList(t *testing.T) {
+	t.Parallel()
 	e, _ := realEngine(t, "flake")
 	r, err := e.OptionList(t.Context(), box)
 	if err != nil {
@@ -288,10 +294,13 @@ func TestRealOptionList(t *testing.T) {
 	}
 }
 
+// It does not run in parallel. Its nix grows to 450 MB, more than that of any other
+// test, and the signals are to come at the moments chosen here.
 func TestRealInterruptions(t *testing.T) {
 	e, _ := realEngine(t, "flake")
 	host := Host{"nixosConfigurations", "box"}
 	done := make(chan struct{})
+	var ended atomic.Int32
 	go func() {
 		defer close(done)
 		for range 15 {
@@ -307,13 +316,24 @@ func TestRealInterruptions(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
+			ended.Add(1)
 		}
 	}()
+	// An interrupted sum starts again. On a busy machine none may ever end between
+	// two questions, so the pauses grow when all seven were too short.
+	pause := time.Millisecond
+	before, tries := int32(0), 0
 	for i := 0; ; i++ {
+		if now := ended.Load(); now != before {
+			before, tries = now, 0
+		} else if tries++; tries > 7 {
+			pause, tries = pause*3/2, 0
+		}
 		select {
 		case <-done:
+			t.Logf("%d questions, the last pauses were from %v", i, 100*pause)
 			return
-		case <-time.After(time.Duration(100+i%7*9) * time.Millisecond):
+		case <-time.After(time.Duration(100+i%7*9) * pause):
 		}
 		if _, err := e.Option(t.Context(), host, []string{"probe", strconv.Itoa(i)}, ""); err != nil {
 			t.Fatal(err)

@@ -106,6 +106,7 @@ func hashFake(t *testing.T, packages int) (*fake, HashQuery) {
 func sri(digest []byte) string { return "sha256-" + base64.StdEncoding.EncodeToString(digest) }
 
 func TestBuildHash(t *testing.T) {
+	t.Parallel()
 	for _, attr := range []string{"vendorHash", "cargoHash", "npmDepsHash"} {
 		f, q := hashFake(t, 1)
 		q.Attr = attr
@@ -119,6 +120,7 @@ func TestBuildHash(t *testing.T) {
 
 // The build may start builders, and nothing else is looser than in an evaluation.
 func TestBuildIsRestricted(t *testing.T) {
+	t.Parallel()
 	f, q := hashFake(t, 1)
 	f.answer("build.err", complaint(drvName(0), wrongHash, rightHash))
 	if _, err := f.engine().BuildHash(t.Context(), q); err != nil {
@@ -147,6 +149,7 @@ func TestBuildIsRestricted(t *testing.T) {
 }
 
 func TestBuildHashFailures(t *testing.T) {
+	t.Parallel()
 	good := complaint(drvName(0), wrongHash, rightHash)
 	other := complaint(strings.Repeat("9", 32)+"-source.drv", staleHash, rightHash)
 	for name, test := range map[string]struct {
@@ -176,6 +179,7 @@ func TestBuildHashFailures(t *testing.T) {
 		"no derivation":    {1, map[string]string{"fix-0.json": `{"hash":"` + staleHash + `","drv":"--option"}`}, "no usable name"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, q := hashFake(t, test.packages)
 			for file, text := range test.answers {
 				f.answer(file, text)
@@ -193,6 +197,7 @@ func TestBuildHashFailures(t *testing.T) {
 
 // Packages that share a hash and need the same one are no problem.
 func TestBuildHashOfTwoPackages(t *testing.T) {
+	t.Parallel()
 	f, q := hashFake(t, 2)
 	for n := range 2 {
 		f.answer(drvName(n)+".err", complaint(drvName(n), wrongHash, rightHash))
@@ -207,6 +212,7 @@ func TestBuildHashOfTwoPackages(t *testing.T) {
 
 // Nix has the source of the version before under the old hash and would use it.
 func TestBuildHashChecksStoredSource(t *testing.T) {
+	t.Parallel()
 	f, q := hashFake(t, 1)
 	source, _ := json.Marshal(f.dir)
 	check := strings.Repeat("7", 32) + "-nixls-check.drv"
@@ -226,6 +232,7 @@ func TestBuildHashChecksStoredSource(t *testing.T) {
 }
 
 func TestLikelyPackageComesFirst(t *testing.T) {
+	t.Parallel()
 	f, q := hashFake(t, 1)
 	q.Likely, q.Single = []string{"p0"}, true
 	f.answer("names-packages.json", `["a","b","p0"]`)
@@ -239,6 +246,7 @@ func TestLikelyPackageComesFirst(t *testing.T) {
 }
 
 func TestLongBuildOutput(t *testing.T) {
+	t.Parallel()
 	good := complaint(drvName(0), wrongHash, rightHash)
 	f, q := hashFake(t, 1)
 	f.answer("build.err", strings.Repeat("noise\n", 1<<20)+good)
@@ -261,6 +269,7 @@ func TestLongBuildOutput(t *testing.T) {
 // Cancelling stops nix and what it started, and other questions are answered while
 // the build runs.
 func TestCancelStopsBuild(t *testing.T) {
+	t.Parallel()
 	f, q := hashFake(t, 1)
 	f.answer("build.do", "hang")
 	e := f.engine()
@@ -300,6 +309,7 @@ func TestCancelStopsBuild(t *testing.T) {
 
 // Cancelling also ends a search that hangs, long before its own limit.
 func TestCancelStopsSearch(t *testing.T) {
+	t.Parallel()
 	f, q := hashFake(t, 1)
 	f.answer("match.do", "work")
 	e := f.engine()
@@ -319,6 +329,7 @@ func TestCancelStopsSearch(t *testing.T) {
 }
 
 func TestTracked(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -370,6 +381,7 @@ const hashFixture = `{
 
 // TestRealHashSearch looks for packages with the installed nix but without nixpkgs.
 func TestRealHashSearch(t *testing.T) {
+	t.Parallel()
 	_, root := realEngine(t, "it's a \"flake\" ${x}")
 	const text = "{\n  hash = \"" + staleHash + "\";\n  version = \"1\";\n}\n"
 	odd := `dir "a" ${b}/package.nix`

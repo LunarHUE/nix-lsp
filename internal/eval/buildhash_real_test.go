@@ -113,6 +113,7 @@ func markOf(t *testing.T, text, name string) Mark {
 // TestRealBuildHash downloads a dependency for each of the three builders, with the
 // nixpkgs that this repository uses.
 func TestRealBuildHash(t *testing.T) {
+	t.Parallel()
 	nix, err := exec.LookPath("nix")
 	if err != nil {
 		t.Skip("no nix")
