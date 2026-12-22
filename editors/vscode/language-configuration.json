@@ -8,7 +8,7 @@
             "*/"
         ]
     },
-    // symbols used as brackets
+    // symbols used as brackets. Not < and >, which are also in ->, |> and <=.
     "brackets": [
         [
             "${",
@@ -25,10 +25,6 @@
         [
             "(",
             ")"
-        ],
-        [
-            "<",
-            ">"
         ]
     ],
     // symbols that are auto closed when typing
@@ -68,7 +64,7 @@
             ]
         }
     ],
-    "autoCloseBefore": ";:.,=}])>` \n\t\"",
+    "autoCloseBefore": ";:.,=}])>`' \n\t\"",
     // symbols that can be used to surround a selection
     "surroundingPairs": [
         [
@@ -111,55 +107,72 @@
             "end": "^\\s*#\\s*#?endregion\\b"
         }
     },
+    // VS Code uses the first rule that fits. [^#] keeps the words of a comment out,
+    // and the look around a keyword keeps out names such as my-let and let'.
     "onEnterRules": [
         {
-            "beforeText": "^.*\\blet\\s*$",
-            "afterText": "\\s*in\\b.*$",
+            "beforeText": "^[^#]*(?<![\\w'-])let\\s*$",
+            "afterText": "^\\s*in(?![\\w'-]).*$",
             "action": {
                 "indent": "indentOutdent"
             }
         },
         {
-            "beforeText": "^.*\\bif\\s*$",
-            "afterText": "\\s*then\\b.*$",
+            "beforeText": "^[^#]*(?<![\\w'-])if\\s*$",
+            "afterText": "^\\s*then(?![\\w'-]).*$",
             "action": {
                 "indent": "indentOutdent"
             }
         },
         {
-            "beforeText": "^.*\\bthen\\s*$",
-            "afterText": "\\s*else\\b.*$",
+            "beforeText": "^[^#]*(?<![\\w'-])then\\s*$",
+            "afterText": "^\\s*else(?![\\w'-]).*$",
             "action": {
                 "indent": "indentOutdent"
             }
         },
         {
-            "beforeText": "^.*''\\s*$",
-            "afterText": "\\s*''.*$",
+            // Only a '' that opens a string: after a space, a bracket or =, and not the
+            // second one of its line.
+            "beforeText": "^(?:(?!'').|''(?:(?!'').)*'')*(?<=^|[\\s(\\[=])''\\s*$",
+            "afterText": "^\\s*''.*$",
             "action": {
                 "indent": "indentOutdent"
             }
         },
         {
             "beforeText": "^.*/\\*\\*\\s*$",
-            "afterText": "\\s*\\*/.*$",
+            "afterText": "^\\s*\\*/.*$",
             "action": {
                 "indent": "indentOutdent"
             }
         },
         {
-            "beforeText": "^.*(?:=|/\\*\\*|'')\\s*$",
+            "beforeText": "^(?:(?!'').|''(?:(?!'').)*'')*(?<=^|[\\s(\\[=])''\\s*$",
+            "action": {
+                "indent": "indent"
+            }
+        },
+        {
+            "beforeText": "^.*/\\*\\*\\s*$",
+            "action": {
+                "indent": "indent"
+            }
+        },
+        {
+            "beforeText": "^[^#]*=\\s*$",
             "action": {
                 "indent": "indent"
             }
         },
         {
             // NOTE: `in` is not included on purpose, because nixfmt also doesn't indent after it.
-            "beforeText": "^.*\\b(?:let|with|if|then|else|rec|or|and|assert|inherit)\\s*$",
+            "beforeText": "^[^#]*(?<![\\w'-])(?:let|with|if|then|else|rec|or|assert|inherit)\\s*$",
             "action": {
                 "indent": "indent"
             }
-        },
+        }
     ],
-    "wordPattern": "(-?\\d*\\.\\d\\w*)|((~|[^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\<\\>\\/\\?\\s]+)/[^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\<\\>\\?\\s]+)|([^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)"
+    // The last but one part is a name with a ' in it, but not the '' that ends a string.
+    "wordPattern": "(-?\\d*\\.\\d\\w*)|((~|[^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\<\\>\\/\\?\\s]+)/[^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\<\\>\\?\\s]+)|((?<!')[A-Za-z_][\\w-]*(?:'(?!')[\\w-]*)+)|([^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)"
 }

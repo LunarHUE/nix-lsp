@@ -26,7 +26,7 @@
     "Linters",
     "Formatters"
   ],
-  "main": "./out/extension.js",
+  "main": "./out/bundle.js",
   "activationEvents": [
     "onLanguage:nix"
   ],
@@ -44,6 +44,10 @@
         "nixls.eval.memoryLimitMB",
         "nixls.eval.timeoutSeconds"
       ]
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "Only syntax highlighting works, because the server reads files from disk."
     }
   },
   "contributes": {
@@ -64,6 +68,11 @@
         "category": "nixls"
       },
       {
+        "command": "nixls.turnOnEvaluation",
+        "title": "Turn On Evaluation",
+        "category": "nixls"
+      },
+      {
         "command": "nixls.previewRebuild",
         "title": "Preview Rebuild",
         "category": "nixls"
@@ -72,6 +81,98 @@
         "command": "nixls.showEvaluationTrace",
         "title": "Show Evaluation Error",
         "category": "nixls"
+      },
+      {
+        "command": "nixls.showOutput",
+        "title": "Show Output",
+        "category": "nixls"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "nixls.restart",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "nixls.showOutput",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "nixls.installNix",
+          "when": "isWorkspaceTrusted && (!isWindows || remoteName)"
+        },
+        {
+          "command": "nixls.turnOnEvaluation",
+          "when": "isWorkspaceTrusted && !config.nixls.eval.enable"
+        },
+        {
+          "command": "nixls.selectConfiguration",
+          "when": "isWorkspaceTrusted && config.nixls.eval.enable"
+        },
+        {
+          "command": "nixls.previewRebuild",
+          "when": "isWorkspaceTrusted && config.nixls.eval.enable"
+        },
+        {
+          "command": "nixls.showEvaluationTrace",
+          "when": "isWorkspaceTrusted && config.nixls.eval.enable"
+        }
+      ]
+    },
+    "walkthroughs": [
+      {
+        "id": "start",
+        "title": "Get started with nixls",
+        "description": "Open a flake, and let nixls show the values of your own configuration.",
+        "steps": [
+          {
+            "id": "open",
+            "title": "Open a folder with Nix files",
+            "description": "nixls checks all Nix files of the folder, best with a flake.nix at its top. Completion, hover and rename work as soon as it has read them.\n[Open Folder](command:vscode.openFolder)\nVS Code may ask if you trust the folder. nixls starts after you do.",
+            "media": {
+              "markdown": "walkthrough/open.md"
+            },
+            "completionEvents": [
+              "onContext:workspaceFolderCount != 0"
+            ]
+          },
+          {
+            "id": "nix",
+            "title": "Install Nix if it is missing",
+            "description": "Most checks need no Nix. nixls uses it to update flake inputs and hashes, and to evaluate your configuration.\n[Install Nix](command:nixls.installNix)\nYou see the command before it runs in a terminal.",
+            "when": "!isWindows || remoteName",
+            "media": {
+              "markdown": "walkthrough/nix.md"
+            },
+            "completionEvents": [
+              "onCommand:nixls.installNix"
+            ]
+          },
+          {
+            "id": "evaluation",
+            "title": "Turn on evaluation if you trust the code",
+            "description": "Evaluation is off by default. It runs the Nix code of the repository you have open.\n[Turn On Evaluation](command:nixls.turnOnEvaluation)",
+            "media": {
+              "markdown": "walkthrough/evaluation.md"
+            },
+            "completionEvents": [
+              "onContext:config.nixls.eval.enable"
+            ]
+          },
+          {
+            "id": "machine",
+            "title": "Choose a machine",
+            "description": "A flake can hold several configurations. nixls evaluates one of them at a time.\n[Select Configuration](command:nixls.selectConfiguration)",
+            "when": "config.nixls.eval.enable",
+            "media": {
+              "markdown": "walkthrough/machine.md"
+            },
+            "completionEvents": [
+              "onCommand:nixls.selectConfiguration"
+            ]
+          }
+        ]
       }
     ],
     "languages": [
@@ -192,8 +293,9 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
+    "compile": "tsc -p ./ && npm run bundle",
+    "bundle": "esbuild src/extension.ts --bundle --minify --platform=node --target=node18 --format=cjs --main-fields=module,main --external:vscode --outfile=out/bundle.js",
+    "watch": "npm run bundle -- --watch",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
@@ -202,6 +304,9 @@
   "devDependencies": {
     "@types/node": "^18.19.0",
     "@types/vscode": "^1.82.0",
-    "typescript": "^5.4.0"
+    "esbuild": "^0.28.2",
+    "typescript": "^5.4.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
   }
 }

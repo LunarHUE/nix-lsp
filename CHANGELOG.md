@@ -59,6 +59,10 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   the files that import it. It also works on an argument of a file, a flake output where
   it is defined, an option that your modules declare, and a path. "Go to Definition" on
   such an option opens its declaration.
+- **The state of nixls in VS Code.** The `{}` button in the status bar shows if the server
+  is indexing, ready or stopped, and which machine it evaluates.
+- **"nixls: Turn On Evaluation"** in the command palette, and a walkthrough for the first
+  start.
 
 ### Changed (2026-12-22)
 
@@ -72,6 +76,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Saving in a huge workspace costs almost nothing.** In nixpkgs, saving a file takes
   about 3 ms of processor time instead of more than 2 seconds, and creating or deleting
   one about 12 ms. After indexing nixpkgs the server keeps 37 MB of memory instead of 58.
+- **A smaller VS Code extension.** Its own code is half the size and loads in about half
+  the time.
+- **A restart is offered** when you change the path of the server or its data.
 
 ### Fixed (2026-12-22)
 
@@ -95,6 +102,13 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   starts it from the Dock.
 - **Hover on a path** no longer says that it exists when nixls could not check.
 - **A long text without its comment sign** no longer slows the check of a file down.
+- **Evaluation that you turned off stays off** after a crash of the server.
+- **One clear message** when the server is missing or keeps crashing, with a button to
+  restart it.
+- **Highlighting** of comments that end in `**/`, names such as `rec-b`, floats, and paths
+  with `${}`.
+- **Editing.** Enter no longer indents after a comment or a closing `''`, and a double
+  click selects names that contain `'`.
 
 ## 0.0.7 - 2026-12-22
 

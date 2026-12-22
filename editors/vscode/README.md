@@ -1,11 +1,16 @@
 # nixls: Nix language server
 
-Editor support for Nix, NixOS, home-manager and flakes. The server is included, so
-there is nothing else to install.
+nixls checks your Nix files while you type, completes options and packages, and
+renames across files. It works for NixOS, nix-darwin, Home Manager and any flake. The
+server is included, and most of it needs no Nix on your machine.
+
+Open a folder with `.nix` files and trust it. The `{}` button in the status bar shows
+when nixls has read all files. For a tour, run **Welcome: Open Walkthrough** from the
+Command Palette and pick **Get started with nixls**.
 
 ## What it does
 
-- **Checks** the whole workspace: unused and duplicate names, missing files, misspelled
+- **Checks** the whole folder: unused and duplicate names, missing files, misspelled
   options and packages, wrong option types, and common mistakes in modules and flakes.
 - **Completion** for options, packages, builtins, `lib` functions, function arguments,
   names in scope and file paths.
@@ -17,18 +22,42 @@ there is nothing else to install.
 - **Quick fixes** that remove unused code, add a missing argument, update a hash or add
   a `follows` line. With evaluation on, also `vendorHash`, `cargoHash` and `npmDepsHash`.
 - **Formatting** with your installed nixfmt, alejandra or nixpkgs-fmt.
-- **Values from your own configuration**, off by default. Hover shows what an option is
-  set to and where, and evaluation errors appear on your line after a save.
 - **Highlighting** for Nix and the shell code inside it.
 
 It checks files for the Nix you use: Nix 2.3 to 2.36, Lix 2.91 to 2.96 or Determinate
-Nix 3. Nix itself is needed only to update inputs and hashes, and to evaluate your
-configuration if you turn that on. If it is missing,
-the extension offers to install it on Linux and macOS.
+Nix 3.
 
-## Supported systems
+## Values from your own configuration
 
-Linux and Windows on x64, Linux on ARM64, and Macs with Apple silicon.
+nixls can evaluate your flake with the Nix you have installed. Hover then shows what an
+option is set to and where, evaluation errors appear on your line after a save, and
+**nixls: Preview Rebuild** lists the packages that a rebuild would change.
+
+This is off by default, because **it runs the Nix code of the repository**. Run
+**nixls: Turn On Evaluation** to turn it on for one workspace or for all that you trust.
+If the settings of a repository turn it on, nixls asks you first. It does not build
+your system.
+
+If the flake has several configurations, choose one with **nixls: Select
+Configuration**.
+
+## When you need Nix
+
+nixls runs `nix` to update flake inputs and hashes, and to evaluate. If Nix is missing,
+the extension offers to install it on Linux and macOS. It shows you the command first.
+On Windows, open your folder in WSL for that.
+
+## Where it runs
+
+There are versions for Linux and Windows on x64, Linux on ARM64, and Macs with Apple
+silicon. In a WSL, SSH or dev container window, VS Code installs the extension on the
+remote side, and nixls uses the Nix that is there.
+
+- The server starts only in a workspace that you trust. Without trust you get
+  highlighting.
+- The server needs files on disk. In a virtual workspace, such as a repository that you
+  opened from GitHub without a clone, you get highlighting.
+- With several folders in one window, nixls reads the first one.
 
 ## Settings
 
@@ -43,7 +72,13 @@ Linux and Windows on x64, Linux on ARM64, and Macs with Apple silicon.
 | `nixls.eval.memoryLimitMB` | `4096` | The memory an evaluation may use before nixls stops it. |
 | `nixls.eval.timeoutSeconds` | `180` | The seconds an evaluation may take before nixls stops it. |
 
-The server starts only in a workspace that you trust. Without trust you get highlighting.
+The three paths, `serverPath`, `optionsPath` and `packagesPath`, take effect after
+**nixls: Restart Server**. The extension offers that when you change one.
+
+## If something is wrong
+
+Click the `{}` button in the status bar. It says if the server stopped and why, and has
+a link to restart it or to show its output.
 
 ## Network and privacy
 
@@ -51,7 +86,7 @@ nixls sends nothing about your code. To know the options and packages of your lo
 nixpkgs channel, it downloads their lists from `channels.nixos.org` and keeps them in
 your cache directory. Set `nixls.optionsPath` and `nixls.packagesPath` to `off` to stop
 that. Nix runs on your files only when you click an update button, or after
-you turn on `nixls.eval.enable`.
+you turn on evaluation.
 
 ## Credits
 

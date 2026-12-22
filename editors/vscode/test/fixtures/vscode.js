@@ -57,13 +57,17 @@ function withDefaults(known) {
 // install makes require("vscode") return the stand-in. It returns the commands
 // that the extension registered, the error messages that it showed, all messages
 // with their buttons, and the terminals that it opened. answer picks the button
-// that is clicked, and closeTerminal closes a terminal. ui may hold what else the
-// user does: trusted, answer and pick, and collects what the evaluation shows.
+// that is clicked, and closeTerminal closes a terminal. status holds the language
+// status items by id, each with every text it had, and channels the output channels
+// that are open. ui may hold what else the user does: trusted, folders, answer and
+// pick, and collects what the evaluation shows.
 function install({ config, folder, ui = {} }) {
   const commands = {};
   const errors = [];
   const messages = [];
   const terminals = [];
+  const status = {};
+  const channels = [];
   const terminalClosed = new EventEmitter();
   const user = { answer: () => undefined };
   const show = async (message, ...rest) => {
@@ -72,11 +76,37 @@ function install({ config, folder, ui = {} }) {
     messages.push({ message, detail, buttons });
     return user.answer(message, buttons);
   };
-  const channel = { append() {}, appendLine() {}, show() {}, clear() {}, dispose() {} };
+  const openChannel = () => {
+    const channel = {
+      append() {},
+      appendLine() {},
+      show: () => void (channel.shown = true),
+      clear() {},
+      dispose: () => void channels.splice(channels.indexOf(channel), 1),
+    };
+    channels.push(channel);
+    return channel;
+  };
+  const statusItem = (id) => {
+    const texts = [];
+    status[id] = {
+      texts,
+      get text() {
+        return texts.at(-1);
+      },
+      set text(text) {
+        texts.push(text);
+      },
+      dispose() {},
+    };
+    return status[id];
+  };
   const collection = { set() {}, delete() {}, clear() {}, dispose() {} };
   const api = {
     EventEmitter,
     Uri,
+    LanguageStatusSeverity: { Information: 0, Warning: 1, Error: 2 },
+    ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     version: "1.90.0",
     env: { appName: "test", language: "en" },
     extensions: { all: [] },
@@ -87,9 +117,13 @@ function install({ config, folder, ui = {} }) {
       },
       executeCommand: async (...args) => void (ui.executed ??= []).push(args),
     },
-    languages: withDefaults({ createDiagnosticCollection: () => collection, match: () => 1 }),
+    languages: withDefaults({
+      createDiagnosticCollection: () => collection,
+      createLanguageStatusItem: statusItem,
+      match: () => 1,
+    }),
     window: withDefaults({
-      createOutputChannel: () => channel,
+      createOutputChannel: openChannel,
       visibleTextEditors: [],
       tabGroups: { all: [], onDidChangeTabs: event },
       showErrorMessage: (message, ...rest) => {
@@ -97,11 +131,12 @@ function install({ config, folder, ui = {} }) {
         return show(message, ...rest);
       },
       showInformationMessage: show,
-      showWarningMessage: async (message) => {
+      showWarningMessage: async (message, ...rest) => {
         (ui.asked ??= []).push(message);
-        return ui.answer;
+        const answer = await ui.answer;
+        return rest.includes(answer) ? answer : undefined;
       },
-      showQuickPick: async (items) => items.find((item) => item.label === ui.pick),
+      showQuickPick: async (items) => (await items).find((item) => item.label === ui.pick),
       withProgress: (_, work) => work({}, { isCancellationRequested: false, onCancellationRequested: event }),
       onDidCloseTerminal: terminalClosed.event,
       createTerminal(options) {
@@ -110,12 +145,28 @@ function install({ config, folder, ui = {} }) {
       },
     }),
     workspace: withDefaults({
-      workspaceFolders: [{ uri: Uri.file(folder), name: "test", index: 0 }],
+      get workspaceFolders() {
+        return ui.folders ?? [{ uri: Uri.file(folder), name: "test", index: 0 }];
+      },
       textDocuments: [],
       notebookDocuments: [],
       getConfiguration: () => ({
         get: (name) => config[name],
-        inspect: (name) => ({ globalValue: ui.userSettings?.[name] }),
+        inspect: (name) => ({
+          globalValue: ui.userSettings?.[name],
+          workspaceValue: ui.workspaceSettings?.[name],
+        }),
+        update: async (name, value, target) => {
+          if (ui.readOnly) {
+            throw new Error("the settings are read-only");
+          }
+          const settings = target === 1 ? "userSettings" : "workspaceSettings";
+          (ui[settings] ??= {})[name] = value;
+          config[name] = value;
+          for (const listener of ui.configListeners ?? []) {
+            listener({ affectsConfiguration: (section) => `nixls.${name}`.startsWith(section) });
+          }
+        },
       }),
       get isTrusted() {
         return ui.trusted ?? true;
@@ -151,7 +202,17 @@ function install({ config, folder, ui = {} }) {
   Module._load = function (request, ...rest) {
     return request === "vscode" ? vscode : load.call(this, request, ...rest);
   };
-  return { commands, errors, messages, terminals, user, closeTerminal: (t) => terminalClosed.fire(t), Uri };
+  return {
+    commands,
+    errors,
+    messages,
+    terminals,
+    status,
+    channels,
+    user,
+    closeTerminal: (t) => terminalClosed.fire(t),
+    Uri,
+  };
 }
 
 module.exports = { install };

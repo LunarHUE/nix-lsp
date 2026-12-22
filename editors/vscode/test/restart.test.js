@@ -132,19 +132,19 @@ test("a restart that hangs does not block the next one", async () => {
   void commands["nixls.restart"]();
   await until(() => started().length === 3, "the third server starts");
   await onlyNewest();
-  // The client library may report the lost connection. The restart that was
-  // replaced must not be reported as failed.
-  assert.ok(!errors.some((message) => message.includes("failed to restart")), `errors: ${errors}`);
+  // The restart that was replaced must not be reported as failed.
+  assert.deepStrictEqual(errors, []);
 });
 
 test("a missing server is reported, and a restart recovers", async () => {
   config.serverPath = path.join(dir, "missing");
   activate("ok");
   await commands["nixls.restart"]();
-  assert.ok(
-    errors.some((message) => message.includes("failed to restart server")),
-    `errors: ${errors}`
-  );
+  await sleep(300);
+  // One message, from the start that was not replaced. None is the library's own.
+  const message = `nixls: there is no file ${config.serverPath}. The setting nixls.serverPath names this server.`;
+  assert.deepStrictEqual(errors, [message]);
+  assert.deepStrictEqual(messages.at(-1).buttons, ["Restart Server", "Open Settings"]);
   config.serverPath = server;
   await commands["nixls.restart"]();
   await onlyNewest();

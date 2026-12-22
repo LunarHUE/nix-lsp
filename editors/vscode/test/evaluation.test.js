@@ -30,7 +30,7 @@ fs.writeFileSync(server, `#!${process.execPath}\nrequire(${fake});\n`, { mode: 0
 
 const config = { serverPath: server };
 const ui = {};
-const { commands, errors, Uri } = install({ config, folder: dir, ui });
+const { commands, errors, status, Uri } = install({ config, folder: dir, ui });
 const extension = require("../out/extension.js");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -170,4 +170,67 @@ test("the commands ask the server", async () => {
   assert.strictEqual(command, "markdown.showPreview");
   assert.strictEqual(ui.pages.provideTextDocumentContent(uri), "# Packages");
   assert.deepStrictEqual(errors, []);
+});
+
+const evaluation = () => status["nixls.evaluation"];
+
+test("the status names the machine and follows a change", async () => {
+  config["eval.enable"] = true;
+  ui.userSettings = { "eval.enable": true };
+  activate();
+  await until(() => evaluation().text === "Evaluating box", "the machine shows");
+  assert.strictEqual(evaluation().detail, "NixOS");
+  assert.strictEqual(evaluation().command.command, "nixls.selectConfiguration");
+  config["eval.enable"] = false;
+  ui.userSettings = {};
+  changeSettings();
+  await until(() => evaluation().text === "Evaluation is off", "it goes off");
+});
+
+test("the command turns evaluation on only after a yes", async () => {
+  activate();
+  await sent();
+  await commands["nixls.turnOnEvaluation"]();
+  assert.deepStrictEqual([config["eval.enable"], ran("evalConfigure").length], [undefined, 0]);
+  ui.answer = "This Workspace";
+  await commands["nixls.turnOnEvaluation"]();
+  assert.deepStrictEqual(ui.workspaceSettings, { "eval.enable": true });
+  assert.strictEqual(ui.userSettings, undefined);
+  assert.strictEqual(ran("evalConfigure").at(-1)[0].enable, true);
+  await sleep(200);
+  // Two times the command, and no question about the setting it wrote itself.
+  assert.strictEqual(ui.asked.length, 2);
+});
+
+test("the command can turn evaluation on for all workspaces", async () => {
+  activate();
+  await sent();
+  ui.answer = "All Trusted Workspaces";
+  await commands["nixls.turnOnEvaluation"]();
+  assert.deepStrictEqual(ui.userSettings, { "eval.enable": true });
+  assert.strictEqual(ran("evalConfigure").at(-1)[0].enable, true);
+});
+
+test("a yes that could not be saved does not allow the repository's setting", async () => {
+  activate();
+  await sent();
+  ui.answer = "This Workspace";
+  ui.readOnly = true;
+  await commands["nixls.turnOnEvaluation"]();
+  assert.deepStrictEqual(errors, ["nixls: the settings are read-only"]);
+  assert.strictEqual(remembered["nixls.eval.allowed"], undefined);
+});
+
+test("a restart does not repeat a question that is still open", async () => {
+  config["eval.enable"] = true;
+  let reply;
+  ui.answer = new Promise((resolve) => (reply = resolve));
+  activate();
+  await until(() => ui.asked?.length === 1, "the question shows");
+  await commands["nixls.restart"]();
+  await sleep(200);
+  assert.strictEqual(ui.asked.length, 1);
+  reply("Evaluate");
+  await until(() => ran("evalConfigure").length === 1, "the answer arrived");
+  assert.strictEqual(ran("evalConfigure")[0][0].enable, true);
 });

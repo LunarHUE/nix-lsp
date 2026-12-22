@@ -3,13 +3,32 @@ import * as fs from "fs";
 import * as vscode from "vscode";
 import {
   CloseAction,
+  ErrorCodes,
   ErrorHandler,
   LanguageClient,
   LanguageClientOptions,
+  ResponseError,
+  State,
 } from "vscode-languageclient/node";
 
 // Shorter than the 5 seconds that VS Code gives deactivate.
 const stopTimeoutMs = 4000;
+
+// What the owner of a session hears about it.
+export interface SessionEvents {
+  // The server runs, or starts, also again after a crash.
+  onState(state: "starting" | "ready"): void;
+  // The server does not run and will not start by itself. This comes once.
+  onFailure(reason: string): void;
+}
+
+// Client keeps the library's own messages about a server that does not start in
+// the output channel. They come several at a time and say nothing to do about it.
+class Client extends LanguageClient {
+  error(message: string, data?: unknown, showNotification?: boolean | "force"): void {
+    super.error(message, data, showNotification === "force" ? false : showNotification);
+  }
+}
 
 // Session owns one client and the server process it runs. The client does not
 // expose its process, and it refuses to stop while it starts, so the session
@@ -21,12 +40,29 @@ export class Session {
   private readonly client: LanguageClient;
   private process: ChildProcess | undefined;
   private stopping: Promise<void> | undefined;
+  private failed = false;
   private abandonStart: (reason: Error) => void = () => undefined;
 
-  constructor(command: string, options: LanguageClientOptions) {
-    this.client = new LanguageClient("nixls", "nixls", () => this.spawn(command), {
+  constructor(
+    command: string,
+    options: LanguageClientOptions,
+    private readonly events: SessionEvents
+  ) {
+    this.client = new Client("nixls", "nixls", () => this.spawn(command), {
       ...options,
       errorHandler: this.errorHandler(),
+      initializationFailedHandler: (error) => {
+        // Without a code the server died instead of answering, and closed decides.
+        if (error instanceof ResponseError && error.code !== ErrorCodes.PendingResponseRejected) {
+          this.fail(`the server refused to start: ${error.message}`);
+        }
+        return false;
+      },
+    });
+    this.client.onDidChangeState(({ newState }) => {
+      if (!this.stopping && !this.failed && newState !== State.Stopped) {
+        events.onState(newState === State.Running ? "ready" : "starting");
+      }
     });
     const abandoned = new Promise<never>((_, reject) => {
       this.abandonStart = reject;
@@ -35,8 +71,8 @@ export class Session {
     // as if it had started. The second returns the promise that is rejected.
     this.client.start().catch(() => undefined);
     this.started = Promise.race([this.client.start(), abandoned]);
-    // A caller that does not wait must not cause an unhandled rejection. The
-    // client already reports the failure in the nixls output channel.
+    // A caller that does not wait must not cause an unhandled rejection.
+    // onFailure reports it.
     this.started.catch(() => undefined);
   }
 
@@ -84,11 +120,27 @@ export class Session {
     }
   }
 
-  // spawn also runs when the client restarts a server that crashed.
-  private spawn(command: string): Promise<ChildProcess> {
-    if (this.stopping) {
-      return Promise.reject(new Error("the server was stopped"));
+  private fail(reason: string): void {
+    if (!this.stopping && !this.failed) {
+      this.failed = true;
+      this.events.onFailure(reason);
     }
+  }
+
+  // spawn also runs when the client restarts a server that crashed.
+  private async spawn(command: string): Promise<ChildProcess> {
+    if (this.stopping) {
+      throw new Error("the server was stopped");
+    }
+    try {
+      return await this.run(command);
+    } catch (error) {
+      this.fail(startProblem(command, error));
+      throw error;
+    }
+  }
+
+  private run(command: string): Promise<ChildProcess> {
     // The working directory is the first folder, as it is for a client that
     // starts its own process.
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
@@ -109,8 +161,29 @@ export class Session {
     const handler = () => (fallback ??= this.client.createDefaultErrorHandler());
     return {
       error: (error, message, count) => handler().error(error, message, count),
-      closed: () =>
-        this.stopping ? { action: CloseAction.DoNotRestart, handled: true } : handler().closed(),
+      closed: async () => {
+        if (this.stopping || this.failed) {
+          return { action: CloseAction.DoNotRestart, handled: true };
+        }
+        const result = await handler().closed();
+        if (result.action === CloseAction.DoNotRestart) {
+          this.fail("the server stopped again and again, so it stays off");
+        }
+        return { ...result, handled: true };
+      },
     };
   }
+}
+
+// startProblem says why command did not start, in words the user can act on.
+function startProblem(command: string, error: unknown): string {
+  if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    if (!/[\\/]/.test(command)) {
+      return `there is no program "${command}" on the PATH`;
+    }
+    if (!fs.existsSync(command)) {
+      return `there is no file ${command}`;
+    }
+  }
+  return `${command} does not start: ${error instanceof Error ? error.message : error}`;
 }

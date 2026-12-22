@@ -1,6 +1,9 @@
 // A small language server. NIXLS_FAKE picks how it behaves:
 //   ok              answers everything
 //   no-nix          as ok, and says that Nix is missing, at first without a reason
+//   indexing        as ok, and reports the progress of indexing for a moment
+//   crash           exits when the client is ready
+//   refuse          answers initialize with an error
 //   hang-initialize never answers initialize
 //   hang-shutdown   never answers shutdown
 // It ignores SIGTERM and closed input, so only a forced kill stops a hung one.
@@ -11,7 +14,7 @@ const fs = require("fs");
 
 fs.appendFileSync(process.env.NIXLS_FAKE_LOG, `${process.pid}\n`);
 const mode = fs.readFileSync(process.env.NIXLS_FAKE, "utf8").trim();
-const answers = mode === "ok" || mode === "no-nix";
+const answers = !mode.startsWith("hang");
 if (!answers) {
   process.on("SIGTERM", () => undefined);
   setInterval(() => undefined, 1000);
@@ -41,7 +44,18 @@ process.stdin.on("data", (chunk) => {
     if (process.env.NIXLS_FAKE_MESSAGES) {
       fs.appendFileSync(process.env.NIXLS_FAKE_MESSAGES, `${JSON.stringify(message)}\n`);
     }
-    if (message.method === "initialize" && mode !== "hang-initialize") {
+    if (message.method === "initialize" && mode === "refuse") {
+      send({ id: message.id, error: { code: -32603, message: "no room" } });
+    } else if (message.method === "initialized" && mode === "crash") {
+      process.exit(1);
+    } else if (message.method === "initialized" && mode === "indexing") {
+      const token = "nix-lsp/indexing/1";
+      const progress = (value) => send({ method: "$/progress", params: { token, value } });
+      send({ id: 1, method: "window/workDoneProgress/create", params: { token } });
+      setTimeout(() => progress({ kind: "begin", title: "Indexing Nix workspace" }), 50);
+      setTimeout(() => progress({ kind: "report", message: "3/9 files" }), 100);
+      setTimeout(() => progress({ kind: "end", message: "Indexed 9 files" }), 400);
+    } else if (message.method === "initialize" && mode !== "hang-initialize") {
       reply(message.id, { capabilities: {} });
     } else if (message.method === "initialized" && mode === "no-nix") {
       for (const reason of ["", "", "Update failed: no Nix"]) {
