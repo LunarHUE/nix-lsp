@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,9 @@ import (
 // script puts a shell script named nix on an otherwise empty PATH.
 func script(t *testing.T, body string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not run scripts by their first line")
+	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "nix"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatal(err)

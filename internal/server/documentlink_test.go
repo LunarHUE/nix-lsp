@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -15,6 +17,7 @@ func TestDocumentLinks(t *testing.T) {
 		writeFile(t, filepath.Join(root, file), "1")
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the same on Windows
 	if err := os.Symlink("dir", filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +26,12 @@ func TestDocumentLinks(t *testing.T) {
 	defer handler.Close()
 	initWorkspace(t, handler, root)
 
-	source := `[ ./b.nix ./dir ./dir/sub ./absent.nix ~/h.nix ./link ` + filepath.Join(root, "b.nix") + ` ./b.nix
+	// A path that starts with a drive letter is not a path in Nix.
+	absolute := filepath.ToSlash(filepath.Join(root, "b.nix"))
+	if runtime.GOOS == "windows" {
+		absolute = ""
+	}
+	source := `[ ./b.nix ./dir ./dir/sub ./absent.nix ~/h.nix ./link ` + absolute + ` ./b.nix
   "é https://a.example/x." ]`
 	uri := mustURI(t, filepath.Join(root, "a.nix"))
 	openDocument(t, handler, uri, source)
@@ -47,9 +55,12 @@ func TestDocumentLinks(t *testing.T) {
 		"./dir -> " + mustURI(t, filepath.Join(root, "dir", "default.nix")),
 		"~/h.nix -> " + mustURI(t, filepath.Join(home, "h.nix")),
 		"./link -> " + mustURI(t, filepath.Join(root, "link", "default.nix")),
-		filepath.Join(root, "b.nix") + " -> " + b,
+		absolute + " -> " + b,
 		"./b.nix -> " + b,
 		"https://a.example/x -> https://a.example/x",
+	}
+	if absolute == "" {
+		want = slices.DeleteFunc(want, func(link string) bool { return strings.HasPrefix(link, " -> ") })
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
