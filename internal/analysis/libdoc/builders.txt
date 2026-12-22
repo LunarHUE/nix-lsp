@@ -1,0 +1,96 @@
+# Attributes that package builders commonly take, written by hand. A line
+# `= path base` starts a builder that also takes the attributes of base. In the
+# lines below it, `*` marks a required attribute.
+
+= stdenv.mkDerivation
+*pname: Name of the package, without the version.
+*version: Version of the package.
+name: Full name of the derivation. It defaults to `${pname}-${version}`.
+src: Source to unpack, usually from a fetcher such as `fetchFromGitHub`.
+srcs: List of sources to unpack, instead of `src`.
+sourceRoot: Directory to enter after unpacking.
+patches: List of patches for `patchPhase` to apply.
+postPatch: Shell code that runs after the patches are applied.
+nativeBuildInputs: Tools that run during the build, such as `cmake` and `pkg-config`.
+buildInputs: Libraries the package links to or uses at run time.
+propagatedBuildInputs: Like `buildInputs`, and also passed on to packages that depend on this one.
+nativeCheckInputs: Tools for `checkPhase`. They are only used when `doCheck` is true.
+checkInputs: Libraries for the tests. They are only used when `doCheck` is true.
+configureFlags: List of flags for the configure script.
+cmakeFlags: List of flags for CMake. They need `cmake` in `nativeBuildInputs`.
+mesonFlags: List of flags for Meson. They need `meson` in `nativeBuildInputs`.
+makeFlags: List of flags for every call of make.
+buildFlags: List of flags for make in `buildPhase`.
+installFlags: List of flags for make in `installPhase`.
+preConfigure: Shell code that runs before `configurePhase`.
+postConfigure: Shell code that runs after `configurePhase`.
+buildPhase: Shell code that builds the package, instead of running make.
+preBuild: Shell code that runs before `buildPhase`.
+postBuild: Shell code that runs after `buildPhase`.
+doCheck: Whether to run `checkPhase`.
+checkPhase: Shell code that runs the tests.
+installPhase: Shell code that installs to `$out`, instead of running `make install`.
+preInstall: Shell code that runs before `installPhase`.
+postInstall: Shell code that runs after `installPhase`.
+postFixup: Shell code that runs after `fixupPhase`, which strips and patches the installed files.
+doInstallCheck: Whether to run `installCheckPhase`, which tests the installed package.
+dontUnpack: Whether to skip `unpackPhase`, for a package without a source.
+dontConfigure: Whether to skip `configurePhase`.
+dontBuild: Whether to skip `buildPhase`.
+outputs: List of outputs. The default is `[ "out" ]`.
+env: Set of environment variables for the build.
+enableParallelBuilding: Whether make runs several jobs at once.
+strictDeps: Whether to keep `buildInputs` out of `PATH` during the build.
+passthru: Set of extra attributes on the result. They do not change the build.
+meta: Description, license, maintainers and platforms of the package.
+
+= mkShell
+packages: List of packages to put into the shell.
+inputsFrom: List of derivations whose build inputs the shell also gets.
+shellHook: Shell code that runs when the shell starts.
+name: Name of the shell. The default is `nix-shell`.
+nativeBuildInputs: Tools to put into the shell. `packages` does the same.
+buildInputs: Libraries to put into the shell.
+env: Set of environment variables for the shell.
+
+= buildGoModule stdenv.mkDerivation
+*vendorHash: Hash of the downloaded modules. Use `null` when the source has a `vendor` directory, and `lib.fakeHash` to find out the hash.
+modRoot: Directory of `go.mod`, relative to the source.
+subPackages: List of packages to build, relative to `modRoot`. The default is all of them.
+ldflags: List of flags for the Go linker, such as `"-X main.version=${version}"`.
+tags: List of Go build tags.
+proxyVendor: Whether to fetch modules through the module proxy instead of making a `vendor` directory.
+deleteVendor: Whether to delete the `vendor` directory of the source.
+excludedPackages: Packages not to build.
+overrideModAttrs: Function that changes the derivation of the downloaded modules.
+allowGoReference: Whether the result may refer to the Go compiler.
+
+= rustPlatform.buildRustPackage stdenv.mkDerivation
+cargoHash: Hash of the downloaded crates. Use `lib.fakeHash` to find it out.
+cargoLock: Set with `lockFile`, and `outputHashes` for git dependencies. It replaces `cargoHash`.
+cargoPatches: List of patches to `Cargo.lock` that also apply when crates are downloaded.
+cargoRoot: Directory of `Cargo.lock`, relative to the source.
+buildAndTestSubdir: Directory to build and test in, relative to the source.
+buildFeatures: List of Cargo features to build with.
+buildNoDefaultFeatures: Whether to build without the default features.
+checkFeatures: List of Cargo features to test with. The default is `buildFeatures`.
+buildType: Cargo profile to build. The default is `"release"`.
+checkType: Cargo profile to test. The default is `buildType`.
+cargoBuildFlags: List of flags for `cargo build`.
+cargoTestFlags: List of flags for `cargo test`.
+checkFlags: List of flags for the test binaries, such as `"--skip=name"`.
+useNextest: Whether to run the tests with cargo-nextest.
+
+= buildNpmPackage stdenv.mkDerivation
+npmDepsHash: Hash of the downloaded dependencies. `prefetch-npm-deps package-lock.json` prints it.
+npmDeps: Derivation with the dependencies, instead of `npmDepsHash`.
+npmBuildScript: Script of `package.json` to run. The default is `"build"`.
+npmFlags: List of flags for every npm command.
+npmInstallFlags: List of flags for `npm ci`.
+npmBuildFlags: List of flags for `npm run`.
+npmPackFlags: List of flags for `npm pack`.
+npmWorkspace: Workspace to build and install.
+makeCacheWritable: Whether npm may write to its cache during the build.
+forceGitDeps: Whether to allow git dependencies that have install scripts but no lock file.
+dontNpmBuild: Whether to skip `npm run build`.
+nodejs: Node.js package to use.

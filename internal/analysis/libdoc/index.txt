@@ -1,0 +1,1680 @@
+add b add
+addContextFrom f 0 483
+addDrvOutputDependencies b addDrvOutputDependencies
+addErrorContext b addErrorContext
+addMetaAttrs f 483 135
+all f 618 137
+allUnique f 755 131
+and f 886 58
+any f 944 142
+appendContext b appendContext
+appendToName f 1086 99
+applyModuleArgsIfFunction f 1185 72
+assertMsg f 1257 283
+assertOneOf f 1540 338
+asserts s 1878 22
+asserts.assertEachOneOf f 1900 369
+asserts.assertMsg f 1257 283
+asserts.assertOneOf f 1540 338
+asserts.checkAssertWarn f 2269 369
+attrByPath f 2638 433
+attrNames b attrNames
+attrVals f 3071 181
+attrValues b attrValues
+attrsToList f 3252 427
+attrsets s 3679 18
+attrsets.attrByPath f 2638 433
+attrsets.attrNames b attrNames
+attrsets.attrVals f 3071 181
+attrsets.attrValues b attrValues
+attrsets.attrsToList f 3252 427
+attrsets.cartesianProduct f 3697 181
+attrsets.catAttrs f 3878 194
+attrsets.chooseDevOutputs f 4072 96
+attrsets.collect f 4168 267
+attrsets.concatMapAttrs f 4435 175
+attrsets.dontRecurseIntoAttrs f 4610 93
+attrsets.filterAttrs f 4703 572
+attrsets.filterAttrsRecursive f 5275 233
+attrsets.foldAttrs f 5508 235
+attrsets.foldlAttrs f 5743 527
+attrsets.genAttrs f 6270 201
+attrsets.genAttrs' f 6471 370
+attrsets.getAttr b getAttr
+attrsets.getAttrFromPath f 6841 404
+attrsets.getAttrs f 7245 159
+attrsets.getBin f 7404 195
+attrsets.getDev f 7599 223
+attrsets.getFirstOutput f 7822 264
+attrsets.getInclude f 8086 208
+attrsets.getLib f 8294 222
+attrsets.getMan f 8516 224
+attrsets.getOutput f 8740 242
+attrsets.getStatic f 8982 211
+attrsets.hasAttr b hasAttr
+attrsets.hasAttrByPath f 9193 392
+attrsets.intersectAttrs b intersectAttrs
+attrsets.isAttrs b isAttrs
+attrsets.isDerivation f 9585 164
+attrsets.listToAttrs b listToAttrs
+attrsets.longestValidPathPrefix f 9749 439
+attrsets.mapAttrs f 10188 223
+attrsets.mapAttrs' f 10411 288
+attrsets.mapAttrsRecursive f 10699 365
+attrsets.mapAttrsRecursiveCond f 11064 337
+attrsets.mapAttrsToList f 11401 203
+attrsets.mapAttrsToListRecursive f 11604 479
+attrsets.mapAttrsToListRecursiveCond f 12083 724
+attrsets.mapCartesianProduct f 12807 280
+attrsets.matchAttrs f 13087 230
+attrsets.mergeAttrsList f 13317 316
+attrsets.nameValuePair f 13633 175
+attrsets.optionalAttrs f 13808 180
+attrsets.overrideExisting f 13988 190
+attrsets.recurseIntoAttrs f 14178 271
+attrsets.recursiveUpdate f 14449 258
+attrsets.recursiveUpdateUntil f 14707 680
+attrsets.removeAttrs b removeAttrs
+attrsets.setAttrByPath f 15387 189
+attrsets.showAttrPath f 15576 247
+attrsets.toDerivation f 15823 78
+attrsets.unionOfDisjoint f 15901 156
+attrsets.updateManyAttrsByPath f 16057 565
+attrsets.zipAttrs v 16622 174
+attrsets.zipAttrsWith b zipAttrsWith fallback
+attrsets.zipAttrsWithNames f 16796 250
+baseNameOf b baseNameOf
+bitAnd b bitAnd
+bitNot v 17046 47
+bitOr b bitOr
+bitXor b bitXor
+boolToString f 17093 142
+boolToYesNo f 17235 112
+callPackageWith f 17347 375
+callPackagesWith f 17722 170
+canCleanSource f 17892 34
+cartesianProduct f 3697 181
+catAttrs f 3878 194
+ceil b ceil
+checkFlag v
+checkListOfEnum f 17926 282
+checkReqs v
+chooseDevOutputs f 4072 96
+cleanSource f 18208 119
+cleanSourceFilter f 18327 155
+cleanSourceWith f 18482 470
+cli s 18952 24
+cli.toCommandLine f 18976 1237
+cli.toCommandLineGNU f 20213 456
+cli.toCommandLineShell f 20669 158
+cli.toCommandLineShellGNU f 20827 163
+cli.toGNUCommandLine f 20990 913
+cli.toGNUCommandLineShell f 21903 404
+closePropagation v
+cmakeBool f 22307 219
+cmakeFeature f 22526 224
+cmakeOptionType f 22750 337
+collect f 4168 267
+commitIdFromGitRepo f 23087 103
+compare f 23190 99
+compareLists f 23289 452
+compareVersions b compareVersions
+composeExtensions f 23741 123
+composeManyExtensions f 23864 678
+concat f 24542 97
+concatAttrValues f 24639 162
+concatImapStrings f 24801 186
+concatImapStringsSep f 24987 237
+concatLines f 25224 138
+concatLists b concatLists
+concatMap b concatMap
+concatMapAttrs f 4435 175
+concatMapAttrsStringSep f 25362 251
+concatMapStrings f 25613 145
+concatMapStringsSep f 25758 244
+concatStrings v 26002 81
+concatStringsSep f 26083 168
+condConcat v
+const f 26251 171
+converge f 26422 149
+convertHash b convertHash
+count f 26571 141
+crossLists f 26712 210
+customisation s 26922 21
+customisation.callPackageWith f 17347 375
+customisation.callPackagesWith f 17722 170
+customisation.extendDerivation f 26943 151
+customisation.extendMkDerivation f 27094 1319
+customisation.hydraJob f 28413 185
+customisation.makeOverridable f 28598 287
+customisation.makeScope f 28885 1251
+customisation.makeScopeWithSplicing f 30136 163
+customisation.makeScopeWithSplicing' f 30299 687
+customisation.mapCrossIndex f 30986 376
+customisation.overrideDerivation f 31362 743
+customisation.renameCrossIndexFrom f 32105 259
+customisation.renameCrossIndexTo f 32364 254
+debug s
+debug.addErrorContext b addErrorContext
+debug.runTests f 32618 449
+debug.testAllTrue f 33067 111
+debug.throwTestFailures f 33178 648
+debug.trace b trace
+debug.traceFnSeqN f 33826 284
+debug.traceIf f 34110 183
+debug.traceSeq f 34293 168
+debug.traceSeqN f 34461 216
+debug.traceVal f 34677 105
+debug.traceValFn f 34782 173
+debug.traceValSeq f 34955 129
+debug.traceValSeqFn f 35084 209
+debug.traceValSeqN f 35293 146
+debug.traceValSeqNFn f 35439 216
+debug.unsafeGetAttrPos b unsafeGetAttrPos
+deepSeq b deepSeq
+defaultFunctor f 35655 32
+defaultMerge v
+defaultMergeArg v
+defaultTo f 35687 145
+defaultTypeMerge f 35832 75
+derivations s
+derivations.addDrvOutputDependencies b addDrvOutputDependencies
+derivations.lazyDerivation f 35907 806
+derivations.optionalDrvAttr f 36713 288
+derivations.unsafeDiscardOutputDependency b unsafeDiscardOutputDependency
+derivations.warnOnInstantiate f 37001 307
+dirOf b dirOf
+dischargeProperties f 37308 236
+div b div
+doRename f 37544 975
+dontDistribute f 38519 72
+dontRecurseIntoAttrs f 4610 93
+drop f 38591 138
+dropEnd f 38729 136
+elem b elem
+elemAt b elemAt
+enableFeature f 38865 183
+enableFeatureAs f 39048 217
+escape f 39265 159
+escapeRegex f 39424 122
+escapeShellArg f 39546 228
+escapeShellArgs f 39774 177
+escapeURL f 39951 139
+escapeXML f 40090 167
+evalModules f 40257 586
+evalOptionValue v
+extend f 40843 360
+extendDerivation f 26943 151
+extendMkDerivation f 27094 1319
+extends f 41203 1019
+fakeHash v
+fakeSha256 v
+fakeSha512 v
+fetchers s 42222 34
+fetchers.normalizeHash f 42256 472
+fetchers.proxyImpureEnvVars v
+fetchers.withNormalizedHash f 42728 693
+fileContents f 43421 126
+fileset s
+fileset.difference f 43547 467
+fileset.empty v 44014 96
+fileset.fileFilter f 44110 654
+fileset.fromSource f 44764 583
+fileset.gitTracked f 45347 371
+fileset.gitTrackedWith f 45718 1012
+fileset.intersection f 46730 354
+fileset.isFileset f 47084 141
+fileset.maybeMissing f 47225 225
+fileset.toList f 47450 367
+fileset.toSource f 47817 888
+fileset.trace f 48705 404
+fileset.traceVal f 49109 432
+fileset.union f 49541 407
+fileset.unions f 49948 491
+filesystem s
+filesystem.baseNameOf b baseNameOf
+filesystem.dirOf b dirOf
+filesystem.hashFile b hashFile
+filesystem.haskellPathsInDir f 50439 164
+filesystem.isPath b isPath
+filesystem.listFilesRecursive f 50603 124
+filesystem.locateDominatingFile f 50727 217
+filesystem.packagesFromDirectoryRecursive f 50944 1346
+filesystem.pathIsDirectory f 52290 136
+filesystem.pathIsRegularFile f 52426 171
+filesystem.pathType b readFileType
+filesystem.readDir b readDir
+filesystem.readFileType b readFileType
+filesystem.resolveDefaultNix f 52597 438
+filter b filter
+filterAttrs f 4703 572
+filterAttrsRecursive f 5275 233
+filterOverrides f 53035 246
+filterSource b filterSource
+findFirst f 53281 188
+findSingle f 53469 267
+fix f 53736 785
+fix' f 54521 167
+fixMergeModules f 54688 59
+fixedPoints s
+fixedPoints.composeExtensions f 23741 123
+fixedPoints.composeManyExtensions f 23864 678
+fixedPoints.converge f 26422 149
+fixedPoints.extends f 41203 1019
+fixedPoints.fix f 53736 785
+fixedPoints.fix' f 54521 167
+fixedPoints.makeExtensible f 54747 220
+fixedPoints.makeExtensibleWithCustomName f 54967 103
+fixedPoints.toExtension f 55070 497
+fixedWidthNumber f 55567 127
+fixedWidthString f 55694 198
+fixupOptionType f 55892 153
+flakeRefToString b flakeRefToString
+flakes s 56045 18
+flakes.flakeRefToString b flakeRefToString
+flakes.parseFlakeRef b parseFlakeRef
+flatten f 56063 154
+flip f 56217 128
+floor b floor
+fold v 56345 57
+foldArgs v
+foldAttrs f 5508 235
+foldl f 56402 266
+foldl' f 56668 767
+foldlAttrs f 5743 527
+foldr f 57435 295
+forEach f 57730 154
+fromHexString f 57884 144
+fromJSON b fromJSON
+fromTOML b fromTOML
+fullDepEntry f 58028 44
+functionArgs f 58072 194
+genAttrs f 6270 201
+genAttrs' f 6471 370
+genList b genList
+generators s
+generators.mkDconfKeyValue f 58266 129
+generators.mkKeyValueDefault f 58395 297
+generators.mkLuaInline f 58692 123
+generators.mkValueStringDefault f 58815 183
+generators.toDconfINI f 58998 136
+generators.toDhall f 59134 180
+generators.toGitINI f 59314 356
+generators.toINI f 59670 526
+generators.toINIWithGlobalSection f 60196 709
+generators.toJSON f 60905 163
+generators.toKeyValue f 61068 224
+generators.toLua f 61292 611
+generators.toPlist f 61903 220
+generators.toPretty f 62123 405
+generators.toYAML f 62528 222
+generators.withRecursion f 62750 262
+genericClosure b genericClosure
+genericModules s 63012 53
+genericModules.assertions v
+genericModules.meta-maintainers v
+getAttr b getAttr
+getAttrFromPath f 6841 404
+getAttrs f 7245 159
+getBin f 7404 195
+getContext b getContext
+getDarwinApp f 63065 249
+getDarwinApp' f 63314 254
+getDev f 7599 223
+getExe f 63568 227
+getExe' f 63795 231
+getFiles v 64026 123
+getFirstOutput f 7822 264
+getInclude f 8086 208
+getLib f 8294 222
+getLicenseFromSpdxId f 64149 324
+getLicenseFromSpdxIdOr f 64473 385
+getMan f 8516 224
+getName f 64858 175
+getOutput f 8740 242
+getStatic f 8982 211
+getValue v
+getValues v 65033 117
+getVersion f 65150 176
+groupBy b groupBy fallback
+groupBy' f 65326 424
+gvariant s
+gvariant.intConstructors v
+gvariant.isGVariant f 65750 70
+gvariant.mkArray f 65820 133
+gvariant.mkBoolean f 65953 71
+gvariant.mkDictionaryEntry f 66024 248
+gvariant.mkDouble f 66272 78
+gvariant.mkEmptyArray f 66350 132
+gvariant.mkInt16 f 66482 64
+gvariant.mkInt32 f 66546 70
+gvariant.mkInt64 f 66616 64
+gvariant.mkJust f 66680 72
+gvariant.mkMaybe f 66752 93
+gvariant.mkNothing f 66845 84
+gvariant.mkObjectpath f 66929 78
+gvariant.mkString f 67007 67
+gvariant.mkTuple f 67074 77
+gvariant.mkUchar f 67151 65
+gvariant.mkUint16 f 67216 66
+gvariant.mkUint32 f 67282 66
+gvariant.mkUint64 f 67348 66
+gvariant.mkValue f 67414 134
+gvariant.mkVariant f 67548 156
+gvariant.type s
+gvariant.type.arrayOf f 67704 32
+gvariant.type.boolean v
+gvariant.type.dictionaryEntryOf f 67736 48
+gvariant.type.double v
+gvariant.type.int16 v
+gvariant.type.int32 v
+gvariant.type.int64 v
+gvariant.type.maybeOf f 67784 32
+gvariant.type.string v
+gvariant.type.tupleOf f 67816 33
+gvariant.type.uchar v
+gvariant.type.uint16 v
+gvariant.type.uint32 v
+gvariant.type.uint64 v
+gvariant.type.variant v
+hasAttr b hasAttr
+hasAttrByPath f 9193 392
+hasContext b hasContext
+hasInfix f 67849 136
+hasPrefix f 67985 137
+hasSuffix f 68122 142
+hashFile b hashFile
+hashString b hashString
+head b head
+hiPrio f 68264 121
+hiPrioSet f 68385 81
+hydraJob f 28413 185
+id f 68466 99
+ifEnable v
+ifilter0 f 68565 442
+imap v
+imap0 f 69007 135
+imap1 f 69142 135
+importJSON f 69277 196
+importService f 69473 35
+importTOML f 69508 179
+inNixShell v 69687 85
+inPureEvalMode v 69772 147
+info f 69919 21
+init f 69940 116
+innerClosePropagation v
+innerModifySumArgs v
+intersectAttrs b intersectAttrs
+intersectLists f 70056 150
+intersperse f 70206 148
+isAttrs b isAttrs
+isBool b isBool
+isDerivation f 9585 164
+isFloat b isFloat
+isFunction f 70354 83
+isInOldestRelease f 70437 211
+isInt b isInt
+isList b isList
+isOption f 70648 120
+isOptionType f 70768 24
+isPath b isPath
+isStorePath f 70792 192
+isString b isString
+isStringLike f 70984 170
+isType f 71154 24
+isValidPosixName f 71178 144
+join f 71322 167
+kernel s 71489 33
+kernel.freeform f 71522 29
+kernel.module s
+kernel.no s
+kernel.option f 71551 86
+kernel.unset s
+kernel.whenHelpers f 71637 89
+kernel.yes s
+last f 71726 107
+lazyDerivation f 35907 806
+lazyGenericClosure v
+length b length
+lessThan b lessThan
+licenses s 71833 25
+licenses.AND f 71858 216
+licenses.OR f 72074 213
+licenses.PLUS f 72287 259
+licenses.WITH f 72546 235
+licenses.abstyles s
+licenses.acsl14 s
+licenses.activision s
+licenses.adobeDisplayPostScript s
+licenses.adobeUtopia s
+licenses.afl20 s
+licenses.afl21 s
+licenses.afl3 s
+licenses.agpl3Only s
+licenses.agpl3Plus s
+licenses.aladdin s
+licenses.amazonsl s
+licenses.amd s
+licenses.aml s
+licenses.ampas s
+licenses.aom s
+licenses.apple-psl10 s
+licenses.apple-psl20 s
+licenses.arphicpl s
+licenses.artistic1 s
+licenses.artistic1-cl8 s
+licenses.artistic2 s
+licenses.asl11 s
+licenses.asl20 s
+licenses.baekmuk s
+licenses.beerware s
+licenses.bisonException22 s
+licenses.bitTorrent10 s
+licenses.bitTorrent11 s
+licenses.bitstreamCharter s
+licenses.bitstreamVera s
+licenses.blessing s
+licenses.blueOak100 s
+licenses.boehmGC s
+licenses.bola11 s
+licenses.boost s
+licenses.bsd0 s
+licenses.bsd1 s
+licenses.bsd2 s
+licenses.bsd2Patent s
+licenses.bsd2WithViews s
+licenses.bsd3 s
+licenses.bsd3ClauseTso s
+licenses.bsd3Clear s
+licenses.bsd3Flex s
+licenses.bsd3Lbnl s
+licenses.bsd3Modification s
+licenses.bsdAskToEndorse s
+licenses.bsdAxisNoDisclaimerUnmodified s
+licenses.bsdOriginal s
+licenses.bsdOriginalShortened s
+licenses.bsdOriginalUC s
+licenses.bsdProtection s
+licenses.bsdSourceCode s
+licenses.bsl11 s
+licenses.buddy s
+licenses.bugroff s
+licenses.bzip2 s
+licenses.cal10 s
+licenses.caldera s
+licenses.capec s
+licenses.cc-by-10 s
+licenses.cc-by-20 s
+licenses.cc-by-30 s
+licenses.cc-by-40 s
+licenses.cc-by-nc-30 s
+licenses.cc-by-nc-30-igo s
+licenses.cc-by-nc-40 s
+licenses.cc-by-nc-nd-30 s
+licenses.cc-by-nc-nd-40 s
+licenses.cc-by-nc-sa-20 s
+licenses.cc-by-nc-sa-25 s
+licenses.cc-by-nc-sa-30 s
+licenses.cc-by-nc-sa-40 s
+licenses.cc-by-nd-30 s
+licenses.cc-by-nd-40 s
+licenses.cc-by-sa-10 s
+licenses.cc-by-sa-20 s
+licenses.cc-by-sa-25 s
+licenses.cc-by-sa-30 s
+licenses.cc-by-sa-40 s
+licenses.cc-pddc s
+licenses.cc-sa-10 s
+licenses.cc0 s
+licenses.cddl s
+licenses.cecill-b s
+licenses.cecill-c s
+licenses.cecill20 s
+licenses.cecill21 s
+licenses.cfitsio s
+licenses.clArtistic s
+licenses.classpathException20 s
+licenses.cnri-python s
+licenses.cockroachdb-community-license s
+licenses.commons-clause s
+licenses.containsLicenses f 72781 219
+licenses.cpal10 s
+licenses.cpl10 s
+licenses.cronyx s
+licenses.curl s
+licenses.databricks s
+licenses.databricks-dbx s
+licenses.databricks-license s
+licenses.dec3Clause s
+licenses.doc s
+licenses.docBookDtd s
+licenses.drl10 s
+licenses.dtoa s
+licenses.eapl s
+licenses.ecl20 s
+licenses.efl10 s
+licenses.efl20 s
+licenses.elastic20 s
+licenses.enpl s
+licenses.epl10 s
+licenses.epl20 s
+licenses.epson s
+licenses.eupl11 s
+licenses.eupl12 s
+licenses.evaluateNamedProperty f 73000 286
+licenses.evaluateProperty f 73286 267
+licenses.fair s
+licenses.fairsource09 s
+licenses.fdl11Only s
+licenses.fdl11Plus s
+licenses.fdl12Only s
+licenses.fdl12Plus s
+licenses.fdl13Only s
+licenses.fdl13Plus s
+licenses.ffsl s
+licenses.fontException s
+licenses.fraunhofer-fdk s
+licenses.fraunhofer-fdk-mpeg-h s
+licenses.free s
+licenses.fsfap s
+licenses.fsfullr s
+licenses.fsl11Asl20 s
+licenses.fsl11Mit s
+licenses.ftl s
+licenses.g4sl s
+licenses.gccException20 s
+licenses.gccException31 s
+licenses.generaluser s
+licenses.geogebra s
+licenses.gfsl s
+licenses.giftware s
+licenses.gnuplot s
+licenses.gpl1Only s
+licenses.gpl1Plus s
+licenses.gpl2 s 73553 50
+licenses.gpl2Only s
+licenses.gpl2Plus s
+licenses.gpl3 s
+licenses.gpl3Only s
+licenses.gpl3Plus s
+licenses.hl3 s
+licenses.hpnd s
+licenses.hpndDec s
+licenses.hpndDifferentDisclaimer s
+licenses.hpndDoc s
+licenses.hpndDocSell s
+licenses.hpndSellVariant s
+licenses.hpndSellVariantMitDisclaimerXserver s
+licenses.hpndSellVariantSafetyClause s
+licenses.hpndUc s
+licenses.hyphenBulgarian s
+licenses.iasl s 73603 44
+licenses.icu s
+licenses.ijg s
+licenses.imagemagick s
+licenses.imlib2 s
+licenses.info-zip s
+licenses.inria-compcert s
+licenses.inria-icesl s
+licenses.inria-zelus s
+licenses.intel-eula s
+licenses.interbase s
+licenses.ipa s
+licenses.ipl10 s
+licenses.isFree f 73647 170
+licenses.isRedistributable f 73817 175
+licenses.isc s
+licenses.issl s
+licenses.jpl-image s
+licenses.json s
+licenses.knuth s
+licenses.lal12 s
+licenses.lal13 s
+licenses.lens s
+licenses.lgpl2 s
+licenses.lgpl21 s
+licenses.lgpl21Only s
+licenses.lgpl21Plus s
+licenses.lgpl2Only s
+licenses.lgpl2Plus s
+licenses.lgpl3 s
+licenses.lgpl3LinkingException s
+licenses.lgpl3Only s
+licenses.lgpl3Plus s
+licenses.lgpllr s
+licenses.libpng s
+licenses.libpng2 s
+licenses.libtiff s
+licenses.liliq-p-11 s
+licenses.llgplPreamble s
+licenses.llvm-exception s
+licenses.lpl-102 s
+licenses.lppl1 s
+licenses.lppl12 s
+licenses.lppl13a s
+licenses.lppl13c s
+licenses.lsof s
+licenses.miros s
+licenses.mit s
+licenses.mit-click s
+licenses.mit-cmu s
+licenses.mit-enna s
+licenses.mit-feh s
+licenses.mit-modern s
+licenses.mit0 s
+licenses.mitAdvertising s
+licenses.mitOpenGroup s
+licenses.mkLicense f 73992 264
+licenses.mpich2 s
+licenses.mpl10 s
+licenses.mpl11 s
+licenses.mpl20 s
+licenses.mplus s
+licenses.mspl s
+licenses.mulan-psl2 s
+licenses.naist-2003 s
+licenses.nasa13 s
+licenses.ncbiPd s
+licenses.ncsa s
+licenses.ncul1 s
+licenses.netboxLimitedUse s
+licenses.ngpl s
+licenses.ngrep s
+licenses.nistSoftware s
+licenses.nlpl s
+licenses.nposl3 s
+licenses.ntp s 74256 111
+licenses.nvidiaCuda s
+licenses.nvidiaCudaPython s
+licenses.nvidiaCudaRedist s
+licenses.nvidiaCudnn s
+licenses.nvidiaCuptiPython s
+licenses.nvidiaCusparse_lt s
+licenses.nvidiaCutensor s
+licenses.nvidiaCutlassDsl s
+licenses.nvidiaMath_sdk_sla s
+licenses.nvidiaTensorrt s
+licenses.obsidian s
+licenses.ocamlLgplLinkingException s
+licenses.ocamlpro_nc s
+licenses.odbl s
+licenses.ofl s
+licenses.ofl10 s
+licenses.ogluk30 s
+licenses.oml s
+licenses.openldap s
+licenses.openssl s
+licenses.opubl s
+licenses.osl2 s
+licenses.osl21 s
+licenses.osl3 s
+licenses.owl094 s
+licenses.paratype s
+licenses.parity70 s
+licenses.php301 s
+licenses.postgresql s
+licenses.postman s
+licenses.prosperity30 s
+licenses.psfl s
+licenses.publicDomain s
+licenses.qhull s
+licenses.qpl s
+licenses.qtGplException10 s
+licenses.qtLgplException11 s
+licenses.qwtException s
+licenses.reticulum s
+licenses.ruby s
+licenses.sendmail s
+licenses.sfl s
+licenses.sgi-b-20 s
+licenses.sgmlug s 74367 140
+licenses.sissl11 s
+licenses.sl s
+licenses.sleepycat s
+licenses.smail s
+licenses.smlnj s
+licenses.sspl s
+licenses.stalwart s
+licenses.stk s
+licenses.sustainableUse s
+licenses.tcltk s
+licenses.tcpWrappers s
+licenses.teamspeak s
+licenses.tekHvcLicense s
+licenses.toSPDX f 74507 193
+licenses.torque11 s
+licenses.tost s
+licenses.tsl s
+licenses.ttyp0 s
+licenses.ubdlException s
+licenses.ucd s
+licenses.ufl s
+licenses.unfree s
+licenses.unfreeRedistributable s
+licenses.unfreeRedistributableFirmware s
+licenses.unicode-30 s
+licenses.unicode-dfs-2015 s
+licenses.unicode-dfs-2016 s
+licenses.unicodeTOU s
+licenses.universalFOSSException-10 s
+licenses.unlicense s
+licenses.upl s
+licenses.valveSDK s
+licenses.vim s
+licenses.virtualbox-puel s
+licenses.vol-sl s
+licenses.vsl10 s
+licenses.w3c s
+licenses.w3c-19980720 s
+licenses.w3c-20150513 s
+licenses.w3m s
+licenses.wadalab s
+licenses.watcom s
+licenses.wordnet s
+licenses.wtfpl s
+licenses.wxWindowsException31 s
+licenses.x11 s
+licenses.x11BsdClause s
+licenses.x11NoPermitPersons s
+licenses.xerox s
+licenses.xfig s
+licenses.xinetd s
+licenses.xskat s
+licenses.zlib s
+licenses.zpl20 s
+licenses.zpl21 s
+licensesSpdx v 74700 176
+listDfs f 74876 416
+listToAttrs b listToAttrs
+lists s
+lists.all f 618 137
+lists.allUnique f 755 131
+lists.any f 944 142
+lists.commonPrefix f 75292 134
+lists.commonPrefixLength f 75426 241
+lists.compareLists f 23289 452
+lists.concatAttrValues f 24639 162
+lists.concatLists b concatLists
+lists.concatMap b concatMap
+lists.count f 26571 141
+lists.crossLists f 26712 210
+lists.drop f 38591 138
+lists.dropEnd f 38729 136
+lists.elem b elem
+lists.elemAt b elemAt
+lists.filter b filter
+lists.findFirst f 53281 188
+lists.findFirstIndex f 75667 202
+lists.findSingle f 53469 267
+lists.flatten f 56063 154
+lists.fold v 56345 57
+lists.foldl f 56402 266
+lists.foldl' f 56668 767
+lists.foldr f 57435 295
+lists.forEach f 57730 154
+lists.genList b genList
+lists.groupBy b groupBy fallback
+lists.groupBy' f 65326 424
+lists.hasPrefix f 75869 131
+lists.head b head
+lists.ifilter0 f 68565 442
+lists.imap0 f 69007 135
+lists.imap1 f 69142 135
+lists.init f 69940 116
+lists.intersectLists f 70056 150
+lists.isList b isList
+lists.last f 71726 107
+lists.length b length
+lists.listDfs f 74876 416
+lists.map b map
+lists.mutuallyExclusive f 76000 146
+lists.naturalSort f 76146 212
+lists.optional f 76358 210
+lists.optionals f 76568 156
+lists.partition f 76724 188
+lists.range f 76912 152
+lists.remove f 77064 143
+lists.removePrefix f 77207 162
+lists.replaceElemAt f 77369 152
+lists.replicate f 77521 122
+lists.reverseList f 77643 102
+lists.singleton f 77745 168
+lists.sort f 77913 283
+lists.sortOn f 78196 282
+lists.sublist f 78478 190
+lists.subtractLists f 78668 155
+lists.tail b tail
+lists.take f 78823 132
+lists.takeEnd f 78955 145
+lists.toList f 79100 199
+lists.toposort f 79299 374
+lists.unique f 79673 201
+lists.uniqueStrings f 79874 286
+lists.zipLists f 80160 191
+lists.zipListsWith f 80351 240
+literalExpression f 80591 298
+literalMD f 80889 152
+lowPrio f 81041 122
+lowPrioSet f 81163 81
+lowerChars v 81244 46
+makeBinPath f 81290 187
+makeExtensible f 54747 220
+makeExtensibleWithCustomName f 54967 103
+makeIncludePath f 81477 320
+makeLibraryPath f 81797 295
+makeOverridable f 28598 287
+makeScope f 28885 1251
+makeScopeWithSplicing f 30136 163
+makeScopeWithSplicing' f 30299 687
+makeSearchPath f 82092 227
+makeSearchPathOutput f 82319 364
+map b map
+mapAttrs f 10188 223
+mapAttrs' f 10411 288
+mapAttrsRecursive f 10699 365
+mapAttrsRecursiveCond f 11064 337
+mapAttrsToList f 11401 203
+mapAttrsToListRecursive f 11604 479
+mapAttrsToListRecursiveCond f 12083 724
+mapCartesianProduct f 12807 280
+mapCrossIndex f 30986 376
+mapDerivationAttrset f 82683 92
+mapNullable f 82775 161
+match b match
+matchAttrs f 13087 230
+max f 82936 70
+maybeAttr v
+maybeAttrNullable v
+maybeEnv v
+mergeAttrBy v
+mergeAttrByFunc v
+mergeAttrs f 83006 162
+mergeAttrsByFuncDefaults v
+mergeAttrsByFuncDefaultsClean v
+mergeAttrsConcatenateValues v
+mergeAttrsList f 13317 316
+mergeAttrsNoOverride v
+mergeAttrsWithFunc v
+mergeDefaultOption f 83168 556
+mergeDefinitions f 83724 60
+mergeEqualOption f 83784 98
+mergeModules f 83882 387
+mergeModules' f 84269 38
+mergeOneOption f 84307 107
+mergeOptionDecls f 84414 373
+mergeUniqueOption f 84787 358
+mesonBool f 85145 205
+mesonEnable f 85350 204
+mesonOption f 85554 172
+meta s
+meta.addMetaAttrs f 483 135
+meta.appendToName f 1086 99
+meta.availableOn f 85726 214
+meta.cpeFullVersionWithVendor f 85940 280
+meta.defaultPriority v 86220 126
+meta.dontDistribute f 38519 72
+meta.getDarwinApp f 63065 249
+meta.getDarwinApp' f 63314 254
+meta.getExe f 63568 227
+meta.getExe' f 63795 231
+meta.getLicenseFromSpdxId f 64149 324
+meta.getLicenseFromSpdxIdOr f 64473 385
+meta.hiPrio f 68264 121
+meta.hiPrioSet f 68385 81
+meta.licensesSpdx v 74700 176
+meta.lowPrio f 81041 122
+meta.lowPrioSet f 81163 81
+meta.mapDerivationAttrset f 82683 92
+meta.platformMatch f 86346 289
+meta.setName f 86635 180
+meta.setPrio f 86815 142
+meta.updateName f 86957 150
+min f 87107 70
+mirrorFunctionArgs f 87177 268
+misc v
+mkAfter f 87445 26
+mkAliasAndWrapDefinitions f 87471 43
+mkAliasDefinitions f 87514 353
+mkAliasOptionModule f 87867 100
+mkAliasOptionModuleMD v 87967 114
+mkAssert f 88081 43
+mkBefore f 87445 26
+mkChangedOptionModule f 88124 415
+mkDefault f 88539 96
+mkDefinition f 88635 71
+mkDerivedConfig f 88706 488
+mkEUI64Suffix f 89194 204
+mkEnableOption f 89398 211
+mkFixStrictness v
+mkForce f 89609 71
+mkIf f 89680 32
+mkImageMediaOverride f 89712 165
+mkLuaInline f 58692 123
+mkMerge f 89877 27
+mkMergedOptionModule f 89904 460
+mkOption f 90364 729
+mkOptionDefault f 91093 77
+mkOptionType f 91170 2528
+mkOrder f 93698 38
+mkOverride f 93736 403
+mkPackageOption f 94139 1470
+mkRemovedOptionModule f 95609 315
+mkRenamedOptionModule f 95924 512
+mkRenamedOptionModuleWith f 96436 193
+mkSinkUndeclaredOptions f 96629 212
+mkVMOverride f 96841 80
+mod f 96921 91
+modifySumArgs v
+modules s 97012 20
+modules.applyModuleArgsIfFunction f 1185 72
+modules.collectModules f 97032 43
+modules.defaultOrderPriority v
+modules.defaultOverridePriority v
+modules.dischargeProperties f 37308 236
+modules.doRename f 37544 975
+modules.evalModules f 40257 586
+modules.evalOptionValue f 97075 105
+modules.filterOverrides f 53035 246
+modules.filterOverrides' f 97180 34
+modules.fixMergeModules f 54688 59
+modules.fixupOptionType f 55892 153
+modules.importApply f 97214 795
+modules.importJSON f 98009 86
+modules.importTOML f 98095 86
+modules.mapAttrsOfSubmodule f 98181 639
+modules.mapDefinitionValue f 98820 128
+modules.mergeAttrDefinitionsWithPrio f 98948 201
+modules.mergeDefinitions f 83724 60
+modules.mergeModules f 83882 387
+modules.mergeModules' f 84269 38
+modules.mergeOptionDecls f 84414 373
+modules.mkAfter f 87445 26
+modules.mkAliasAndWrapDefinitions f 87471 43
+modules.mkAliasAndWrapDefsWithPriority f 99149 147
+modules.mkAliasDefinitions f 87514 353
+modules.mkAliasIfDef v
+modules.mkAliasOptionModule f 87867 100
+modules.mkAliasOptionModuleMD v 87967 114
+modules.mkAssert f 88081 43
+modules.mkBefore f 87445 26
+modules.mkChangedOptionModule f 88124 415
+modules.mkDefault f 88539 96
+modules.mkDefinition f 88635 71
+modules.mkDerivedConfig f 88706 488
+modules.mkFixStrictness v
+modules.mkForce f 89609 71
+modules.mkIf f 89680 32
+modules.mkImageMediaOverride f 89712 165
+modules.mkMerge f 89877 27
+modules.mkMergedOptionModule f 89904 460
+modules.mkOptionDefault f 91093 77
+modules.mkOrder f 93698 38
+modules.mkOverride f 93736 403
+modules.mkRemovedOptionModule f 95609 315
+modules.mkRenamedOptionModule f 95924 512
+modules.mkRenamedOptionModuleWith f 96436 193
+modules.mkVMOverride f 96841 80
+modules.pushDownProperties f 99296 301
+modules.setDefaultModuleLocation f 99597 88
+modules.sortProperties f 99685 133
+modules.unifyModuleSyntax f 99818 197
+mul b mul
+mutuallyExclusive f 76000 146
+nameFromURL f 100015 228
+nameValuePair f 13633 175
+naturalSort f 76146 212
+network s 100243 20
+network.ipv6 s
+network.ipv6.fromString f 100263 354
+network.ipv6.mkEUI64Suffix f 89194 204
+nixType v
+nixpkgsVersion v
+noDepEntry f 100617 36
+nvs v
+oldestSupportedReleaseIsAtLeast f 100653 136
+optionAttrSetToDocList f 100789 105
+optionAttrSetToDocList' f 100894 32
+optional f 76358 210
+optionalAttrs f 13808 180
+optionalDrvAttr f 36713 288
+optionalString f 100926 188
+optionals f 76568 156
+options s
+options.getFiles v 64026 123
+options.getValues v 65033 117
+options.isOption f 70648 120
+options.literalCode f 101114 361
+options.literalExpression f 80591 298
+options.literalMD f 80889 152
+options.mergeDefaultOption f 83168 556
+options.mergeEqualOption f 83784 98
+options.mergeOneOption f 84307 107
+options.mergeUniqueOption f 84787 358
+options.mkEnableOption f 89398 211
+options.mkOption f 90364 729
+options.mkPackageOption f 94139 1470
+options.mkSinkUndeclaredOptions f 96629 212
+options.optionAttrSetToDocList f 100789 105
+options.optionAttrSetToDocList' f 100894 32
+options.renderOptionValue f 101475 108
+options.scrubOptionValue f 101583 258
+options.showDefs f 101841 26
+options.showFiles f 101867 24
+options.showOption f 101891 262
+options.showOptionWithDefLocs f 102153 289
+options.unknownModule v
+overrideDerivation f 31362 743
+overrideExisting f 13988 190
+packEntry f 102442 35
+packagesFromDirectoryRecursive f 50944 1346
+parseDrvName b parseDrvName
+parseFlakeRef b parseFlakeRef
+partition f 76724 188
+path s 102477 38
+path.append f 102515 45
+path.hasPrefix f 102560 276
+path.hasStorePathPrefix f 102836 544
+path.removePrefix f 103380 238
+path.splitRoot f 103618 46
+path.subpath s
+path.subpath.components f 103664 52
+path.subpath.isValid f 103716 40
+path.subpath.join f 103756 48
+path.subpath.normalise f 103804 40
+pathExists b pathExists
+pathHasContext b hasContext fallback
+pathIsDirectory f 52290 136
+pathIsGitRepo f 103844 32
+pathIsRegularFile f 52426 171
+pathType b readFileType
+pipe f 103876 434
+placeholder b placeholder
+platforms s 104310 74
+platforms.aarch v
+platforms.aarch64 v
+platforms.all v
+platforms.arc v
+platforms.arm v
+platforms.armv7 v
+platforms.bigEndian v
+platforms.cygwin v
+platforms.darwin v
+platforms.embedded v
+platforms.freebsd v
+platforms.genode v
+platforms.gnu v
+platforms.i686 v
+platforms.illumos v
+platforms.js v
+platforms.linux v
+platforms.littleEndian v
+platforms.loongarch64 v
+platforms.m68k v
+platforms.microblaze v
+platforms.mips v
+platforms.mmix v
+platforms.netbsd v
+platforms.none v
+platforms.openbsd v
+platforms.or1k v
+platforms.power v
+platforms.redox v
+platforms.riscv v
+platforms.riscv32 v
+platforms.riscv64 v
+platforms.rx v
+platforms.s390 v
+platforms.s390x v
+platforms.sh4 v
+platforms.uefi v
+platforms.unix v
+platforms.vc4 v
+platforms.wasi v
+platforms.windows v
+platforms.x86 v
+platforms.x86_64 v
+pushDownProperties f 99296 301
+range f 76912 152
+readDir b readDir
+readFile b readFile
+readFileType b readFileType
+recurseIntoAttrs f 14178 271
+recursiveUpdate f 14449 258
+recursiveUpdateUntil f 14707 680
+remove f 77064 143
+removeAttrs b removeAttrs
+removePrefix f 104384 156
+removeSuffix f 104540 153
+renameCrossIndexFrom f 32105 259
+renameCrossIndexTo f 32364 254
+replaceElemAt f 77369 152
+replaceString f 104693 214
+replaceStrings b replaceStrings
+replicate f 77521 122
+repoRevToName f 104907 306
+revOrTag f 105213 110
+reverseList f 77643 102
+runTests f 32618 449
+scrubOptionValue f 101583 258
+seq b seq
+services v
+setAttr v
+setAttrByPath f 15387 189
+setAttrMerge v
+setDefaultModuleLocation f 99597 88
+setFunctionArgs f 105323 296
+setName f 86635 180
+setPrio f 86815 142
+setType f 105619 30
+showAttrPath f 15576 247
+showFiles f 101867 24
+showOption f 101891 262
+showOptionWithDefLocs f 102153 289
+showWarnings f 105649 32
+singleton f 77745 168
+sort f 77913 283
+sortOn f 78196 282
+sortProperties f 99685 133
+sourceByRegex f 105681 151
+sourceFilesBySuffices f 105832 75
+sourceTypes s
+sourceTypes.binaryBytecode s
+sourceTypes.binaryFirmware s
+sourceTypes.binaryNativeCode s
+sourceTypes.fromSource s
+sourceTypes.obfuscatedCode s
+sources s
+sources.canCleanSource f 17892 34
+sources.cleanSource f 18208 119
+sources.cleanSourceFilter f 18327 155
+sources.cleanSourceWith f 18482 470
+sources.commitIdFromGitRepo f 23087 103
+sources.filterSource b filterSource
+sources.pathHasContext b hasContext fallback
+sources.pathIsGitRepo f 103844 32
+sources.repoRevToName f 104907 306
+sources.revOrTag f 105213 110
+sources.shortRev f 105907 116
+sources.sourceByGlobs f 106023 397
+sources.sourceByRegex f 105681 151
+sources.sourceFilesBySuffices f 105832 75
+sources.trace f 106420 100
+sources.urlToName f 106520 105
+split b split
+splitByAndCompare f 106625 339
+splitString f 106964 190
+splitStringBy f 107154 699
+splitVersion b splitVersion
+stringAfter f 107853 38
+stringAsChars f 107891 62
+stringLength b stringLength
+stringToCharacters f 107953 347
+strings s
+strings.addContextFrom f 0 483
+strings.appendContext b appendContext
+strings.charToInt f 108300 115
+strings.cmakeBool f 22307 219
+strings.cmakeFeature f 22526 224
+strings.cmakeOptionType f 22750 337
+strings.commonPrefixLength f 108415 109
+strings.commonSuffixLength f 108524 99
+strings.compareVersions b compareVersions
+strings.concatImapStrings f 24801 186
+strings.concatImapStringsSep f 24987 237
+strings.concatLines f 25224 138
+strings.concatMap b concatMap
+strings.concatMapAttrsStringSep f 25362 251
+strings.concatMapStrings f 25613 145
+strings.concatMapStringsSep f 25758 244
+strings.concatStrings v 26002 81
+strings.concatStringsSep f 26083 168
+strings.elem b elem
+strings.elemAt b elemAt
+strings.enableFeature f 38865 183
+strings.enableFeatureAs f 39048 217
+strings.escape f 39265 159
+strings.escapeC f 108623 208
+strings.escapeNixIdentifier f 108831 139
+strings.escapeNixString f 108970 128
+strings.escapeRegex f 39424 122
+strings.escapeShellArg f 39546 228
+strings.escapeShellArgs f 39774 177
+strings.escapeURL f 39951 139
+strings.escapeXML f 40090 167
+strings.fileContents f 43421 126
+strings.filter b filter
+strings.fixedWidthNumber f 55567 127
+strings.fixedWidthString f 55694 198
+strings.floatToString f 109098 172
+strings.fromJSON b fromJSON
+strings.genList b genList
+strings.getName f 64858 175
+strings.getVersion f 65150 176
+strings.hasInfix f 67849 136
+strings.hasPrefix f 67985 137
+strings.hasSuffix f 68122 142
+strings.head b head
+strings.intersperse f 70206 148
+strings.isAttrs b isAttrs
+strings.isConvertibleWithToString f 109270 178
+strings.isInt b isInt
+strings.isList b isList
+strings.isPath b isPath
+strings.isStorePath f 70792 192
+strings.isString b isString
+strings.isStringLike f 70984 170
+strings.isValidPosixName f 71178 144
+strings.join f 71322 167
+strings.levenshtein f 109448 263
+strings.levenshteinAtMost f 109711 260
+strings.lowerChars v 81244 46
+strings.makeBinPath f 81290 187
+strings.makeIncludePath f 81477 320
+strings.makeLibraryPath f 81797 295
+strings.makeSearchPath f 82092 227
+strings.makeSearchPathOutput f 82319 364
+strings.match b match
+strings.mesonBool f 85145 205
+strings.mesonEnable f 85350 204
+strings.mesonOption f 85554 172
+strings.nameFromURL f 100015 228
+strings.normalizePath f 109971 105
+strings.optionalString f 100926 188
+strings.parseDrvName b parseDrvName
+strings.readFile b readFile
+strings.removePrefix f 104384 156
+strings.removeSuffix f 104540 153
+strings.replaceString f 104693 214
+strings.replaceStrings b replaceStrings
+strings.replicate f 110076 146
+strings.sanitizeDerivationName f 110222 201
+strings.split b split
+strings.splitString f 106964 190
+strings.splitStringBy f 107154 699
+strings.storeDir b storeDir
+strings.stringAsChars f 107891 62
+strings.stringLength b stringLength
+strings.stringToCharacters f 107953 347
+strings.substring b substring
+strings.tail b tail
+strings.toCamelCase f 110423 184
+strings.toInt f 110607 278
+strings.toIntBase10 f 110885 216
+strings.toJSON b toJSON
+strings.toLower f 111101 109
+strings.toSentenceCase f 111210 167
+strings.toShellVar f 111377 382
+strings.toShellVars f 111759 208
+strings.toUpper f 111967 109
+strings.trim f 112076 175
+strings.trimWith f 112251 312
+strings.typeOf b typeOf
+strings.unsafeDiscardStringContext b unsafeDiscardStringContext
+strings.upperChars v
+strings.versionAtLeast f 112563 149
+strings.versionOlder f 112712 134
+strings.withFeature f 112846 182
+strings.withFeatureAs f 113028 219
+stringsWithDeps s
+stringsWithDeps.fullDepEntry f 58028 44
+stringsWithDeps.noDepEntry f 100617 36
+stringsWithDeps.packEntry f 102442 35
+stringsWithDeps.stringAfter f 107853 38
+stringsWithDeps.textClosureList f 113247 672
+stringsWithDeps.textClosureMap f 113919 49
+sub b sub
+sublist f 78478 190
+substring b substring
+subtractLists f 78668 155
+systems s
+systems.architectures s
+systems.architectures.canExecute f 113968 164
+systems.architectures.features s 114132 69
+systems.architectures.hasInferior f 114201 167
+systems.architectures.inferiors s 114368 101
+systems.architectures.predicates s
+systems.doubles s 104310 74
+systems.elaborate f 114469 220
+systems.equals f 114689 376
+systems.examples s
+systems.flakeExposed v 115065 167
+systems.functionNames v 115232 217
+systems.inspect s
+systems.inspect.matchAnyPattern f 115449 46
+systems.inspect.patternLogicalAnd f 115495 131
+systems.inspect.patterns s 115626 187
+systems.inspect.platformPatterns s
+systems.inspect.predicates s
+systems.parse s
+systems.parse.abis s
+systems.parse.cpuTypes s
+systems.parse.darwinArch f 115813 39
+systems.parse.doubleFromSystem f 115852 68
+systems.parse.execFormats s
+systems.parse.gnuNetBSDDefaultExecFormat f 115920 108
+systems.parse.isCompatible f 116028 400
+systems.parse.isSystem f 116428 32
+systems.parse.kernelFamilies s
+systems.parse.kernelName f 116460 38
+systems.parse.kernels s
+systems.parse.mkMuslSystem f 116498 93
+systems.parse.mkSkeletonFromList f 116591 45
+systems.parse.mkSystem f 116636 41
+systems.parse.mkSystemFromSkeleton f 116677 262
+systems.parse.mkSystemFromString f 116939 38
+systems.parse.significantBytes s
+systems.parse.tripleFromSystem f 116977 78
+systems.parse.types s
+systems.parse.vendors s
+systems.platforms s
+systems.platforms.aarch64-multiplatform s
+systems.platforms.apple-m1 s
+systems.platforms.armv5tel-multiplatform s
+systems.platforms.armv7a-android s 117055 83
+systems.platforms.armv7l-hf-multiplatform s
+systems.platforms.ben_nanonote s
+systems.platforms.bluefield2 s 117138 70
+systems.platforms.fuloong2f_n32 s
+systems.platforms.gcc_mips32r2_o32 s 117208 68
+systems.platforms.gcc_mips32r6_o32 s
+systems.platforms.gcc_mips64r2_64 s
+systems.platforms.gcc_mips64r2_n32 s
+systems.platforms.gcc_mips64r6_64 s
+systems.platforms.gcc_mips64r6_n32 s
+systems.platforms.loongarch64-multiplatform s
+systems.platforms.raspberrypi s
+systems.platforms.raspberrypi2 s 117276 89
+systems.platforms.select f 117365 148
+systems.platforms.zero-gravitas s
+systems.platforms.zero-sugar s
+systems.systemToAttrs f 117513 94
+tail b tail
+take f 78823 132
+takeEnd f 78955 145
+testAllTrue f 33067 111
+textClosureList f 113247 672
+textClosureMap f 113919 49
+throwIf f 117607 109
+throwIfNot f 117716 323
+toBaseDigits f 118039 167
+toCamelCase f 110423 184
+toDerivation f 15823 78
+toExtension f 55070 497
+toFile b toFile
+toFunction f 118206 131
+toHexString f 118337 129
+toInt f 110607 278
+toIntBase10 f 110885 216
+toJSON b toJSON
+toList f 79100 199
+toLower f 111101 109
+toSentenceCase f 111210 167
+toShellVar f 111377 382
+toShellVars f 111759 208
+toString b toString
+toUpper f 111967 109
+toXML b toXML
+toposort f 79299 374
+trace b trace
+traceFnSeqN f 33826 284
+traceIf f 34110 183
+traceSeq f 34293 168
+traceSeqN f 34461 216
+traceVal f 34677 105
+traceValFn f 34782 173
+traceValSeq f 34955 129
+traceValSeqFn f 35084 209
+traceValSeqN f 35293 146
+traceValSeqNFn f 35439 216
+trim f 112076 175
+trimWith f 112251 312
+trivial s 118466 49
+trivial.add b add
+trivial.and f 886 58
+trivial.bitAnd b bitAnd
+trivial.bitNot v 17046 47
+trivial.bitOr b bitOr
+trivial.bitXor b bitXor
+trivial.boolToString f 17093 142
+trivial.boolToYesNo f 17235 112
+trivial.ceil b ceil
+trivial.checkListOfEnum f 17926 282
+trivial.codeName v 118515 120
+trivial.compare f 23190 99
+trivial.concat f 24542 97
+trivial.const f 26251 171
+trivial.deepSeq b deepSeq
+trivial.defaultTo f 35687 145
+trivial.div b div
+trivial.flip f 56217 128
+trivial.floor b floor
+trivial.fromHexString f 57884 144
+trivial.functionArgs f 58072 194
+trivial.genericClosure b genericClosure
+trivial.id f 68466 99
+trivial.importJSON f 69277 196
+trivial.importTOML f 69508 179
+trivial.inNixShell v 69687 85
+trivial.inPureEvalMode v 69772 147
+trivial.info f 69919 21
+trivial.isBool b isBool
+trivial.isFloat b isFloat
+trivial.isFunction f 70354 83
+trivial.isInOldestRelease f 70437 211
+trivial.isInt b isInt
+trivial.lessThan b lessThan
+trivial.mapNullable f 82775 161
+trivial.max f 82936 70
+trivial.mergeAttrs f 83006 162
+trivial.min f 87107 70
+trivial.mirrorFunctionArgs f 87177 268
+trivial.mod f 96921 91
+trivial.mul b mul
+trivial.nixpkgsVersion v
+trivial.oldestSupportedRelease v 118635 71
+trivial.oldestSupportedReleaseIsAtLeast f 100653 136
+trivial.pathExists b pathExists
+trivial.pipe f 103876 434
+trivial.readFile b readFile
+trivial.release v 118706 52
+trivial.revisionWithDefault f 118758 138
+trivial.seq b seq
+trivial.setFunctionArgs f 105323 296
+trivial.showWarnings f 105649 32
+trivial.splitByAndCompare f 106625 339
+trivial.sub b sub
+trivial.throwIf f 117607 109
+trivial.throwIfNot f 117716 323
+trivial.toBaseDigits f 118039 167
+trivial.toFunction f 118206 131
+trivial.toHexString f 118337 129
+trivial.version v 118896 50
+trivial.versionSuffix v 118946 55
+trivial.warn b warn fallback
+trivial.warnIf f 119001 205
+trivial.warnIfNot f 119206 190
+trivial.xor f 119396 160
+tryEval b tryEval
+typeOf b typeOf
+types s
+types.addCheck f 119556 269
+types.anything v 119825 246
+types.attrListOf f 120071 447
+types.attrListWith f 120518 452
+types.attrTag f 120970 553
+types.attrs v 121523 210
+types.attrsOf f 121733 184
+types.attrsWith f 121917 1382
+types.bool v 123299 116
+types.boolByOr v 123415 141
+types.coercedTo f 123556 184
+types.commas v 123740 71
+types.defaultFunctor f 35655 32
+types.defaultTypeMerge f 35832 75
+types.deferredModule v 123811 376
+types.deferredModuleWith f 124187 151
+types.either f 124338 479
+types.enum f 124817 178
+types.envVar v 124995 74
+types.externalPath v 125069 286
+types.fileset v
+types.float v 125355 145
+types.functionTo f 125500 26
+types.int v 125526 32
+types.ints s 125558 345
+types.ints.between f 125903 35
+types.ints.positive v
+types.ints.s16 v
+types.ints.s32 v
+types.ints.s8 v
+types.ints.u16 v
+types.ints.u32 v 125938 94
+types.ints.u8 v
+types.ints.unsigned v
+types.isOptionType f 70768 24
+types.isType f 71154 24
+types.json v 126032 147
+types.lazyAttrsOf f 126179 215
+types.lines v 126394 73
+types.listOf f 126467 109
+types.loaOf f 126576 55
+types.luaInline v 126631 119
+types.mergeTypes f 126750 360
+types.mkOptionType f 91170 2528
+types.noCheckForDocsModule s
+types.nonEmptyListOf f 127110 36
+types.nonEmptyStr v
+types.nullOr f 127146 226
+types.number v 127372 143
+types.numbers s 127515 153
+types.numbers.between f 127668 40
+types.numbers.nonnegative v
+types.numbers.positive v
+types.oneOf f 127708 502
+types.optionDeclaration v 128210 368
+types.optionDescriptionPhrase f 128578 298
+types.optionType v 128876 180
+types.package v 129056 88
+types.passwdEntry f 129144 31
+types.path v 129175 121
+types.pathInStore v 129296 151
+types.pathWith f 129447 352
+types.pkgs v 129799 50
+types.port v 129849 53
+types.raw v 129902 302
+types.separatedString f 130204 99
+types.serializableValueWith f 130303 254
+types.setType f 105619 30
+types.shellPackage v
+types.singleLineStr v 130557 80
+types.str v 130637 52
+types.strMatching f 130689 126
+types.submodule f 130815 874
+types.submoduleWith f 131689 858
+types.toml v 132547 142
+types.types s 132689 72
+types.types.addCheck f 119556 269
+types.types.anything v 119825 246
+types.types.attrListOf f 120071 447
+types.types.attrListWith f 120518 452
+types.types.attrTag f 120970 553
+types.types.attrs v 121523 210
+types.types.attrsOf f 121733 184
+types.types.attrsWith f 121917 1382
+types.types.bool v 123299 116
+types.types.boolByOr v 123415 141
+types.types.coercedTo f 123556 184
+types.types.commas v 123740 71
+types.types.defaultFunctor f 35655 32
+types.types.defaultTypeMerge f 35832 75
+types.types.deferredModule v 123811 376
+types.types.deferredModuleWith f 124187 151
+types.types.either f 124338 479
+types.types.enum f 124817 178
+types.types.envVar v 124995 74
+types.types.externalPath v 125069 286
+types.types.fileset v
+types.types.float v 125355 145
+types.types.functionTo f 125500 26
+types.types.int v 125526 32
+types.types.ints s 125558 345
+types.types.isOptionType f 70768 24
+types.types.isType f 71154 24
+types.types.json v 126032 147
+types.types.lazyAttrsOf f 126179 215
+types.types.lines v 126394 73
+types.types.listOf f 126467 109
+types.types.loaOf f 126576 55
+types.types.luaInline v 126631 119
+types.types.mergeTypes f 126750 360
+types.types.mkOptionType f 91170 2528
+types.types.noCheckForDocsModule s
+types.types.nonEmptyListOf f 127110 36
+types.types.nonEmptyStr v
+types.types.nullOr f 127146 226
+types.types.number v 127372 143
+types.types.numbers s 127515 153
+types.types.oneOf f 127708 502
+types.types.optionDeclaration v 128210 368
+types.types.optionDescriptionPhrase f 128578 298
+types.types.optionType v 128876 180
+types.types.package v 129056 88
+types.types.passwdEntry f 129144 31
+types.types.path v 129175 121
+types.types.pathInStore v 129296 151
+types.types.pathWith f 129447 352
+types.types.pkgs v 129799 50
+types.types.port v 129849 53
+types.types.raw v 129902 302
+types.types.separatedString f 130204 99
+types.types.serializableValueWith f 130303 254
+types.types.setType f 105619 30
+types.types.shellPackage v
+types.types.singleLineStr v 130557 80
+types.types.str v 130637 52
+types.types.strMatching f 130689 126
+types.types.submodule f 130815 874
+types.types.submoduleWith f 131689 858
+types.types.toml v 132547 142
+types.types.types s 132689 72
+types.types.uniq f 132761 110
+types.types.unique f 132871 164
+types.types.unspecified v
+types.uniq f 132761 110
+types.unique f 132871 164
+types.unspecified v
+unifyModuleSyntax f 99818 197
+uniqList v
+uniqListExt v
+unique f 79673 201
+uniqueStrings f 79874 286
+unknownModule v
+unsafeDiscardOutputDependency b unsafeDiscardOutputDependency
+unsafeDiscardStringContext b unsafeDiscardStringContext
+unsafeGetAttrPos b unsafeGetAttrPos
+updateManyAttrsByPath f 16057 565
+updateName f 86957 150
+upperChars v
+version v 118896 50
+versionAtLeast f 112563 149
+versionOlder f 112712 134
+versions s
+versions.compareVersions b compareVersions
+versions.major f 133035 89
+versions.majorMinor f 133124 120
+versions.minor f 133244 89
+versions.pad f 133333 155
+versions.patch f 133488 89
+versions.splitVersion b splitVersion
+warn b warn fallback
+warnIf f 119001 205
+warnIfNot f 119206 190
+warnOnInstantiate f 37001 307
+withFeature f 112846 182
+withFeatureAs f 113028 219
+xor f 119396 160
+zipAttrs v 16622 174
+zipAttrsWith b zipAttrsWith fallback
+zipAttrsWithNames f 16796 250
+zipLists f 80160 191
+zipListsWith f 80351 240
