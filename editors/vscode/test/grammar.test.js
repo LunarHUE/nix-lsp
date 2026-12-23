@@ -5,7 +5,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
-const { tokenize } = require("./fixtures/tokenize");
+const { timer, tokenize } = require("./fixtures/tokenize");
 
 const root = path.join(__dirname, "..");
 const read = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
@@ -118,4 +118,18 @@ test("a float is one number", async () => {
 
 test("a path with ${} in it stays a path", async () => {
   assert.deepStrictEqual(await colors("[ ./${x}/y ]", "string.unquoted.path"), ["./", "/y"]);
+});
+
+// The editor shows colors late, and only for the part in view, if a grammar is slow.
+test("the embedded shell grammars add little time to plain Nix", async () => {
+  const source = `{
+${'  "@scope/some-package@1.2.3" = fetchurl { url = "https://example.org/some-package-1.2.3.tgz"; };\n'.repeat(300)}}`;
+  const [plain, all] = [await timer(false), await timer(true)];
+  // The quickest of a few runs, so a busy machine does not count.
+  let [least, most] = [Infinity, Infinity];
+  for (let run = 0; run < 7; run++) {
+    least = Math.min(least, plain(source));
+    most = Math.min(most, all(source));
+  }
+  assert.ok(most < 4 * least, `${most.toFixed(1)} ms with embedded shell, ${least.toFixed(1)} ms without`);
 });

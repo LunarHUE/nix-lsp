@@ -5,6 +5,12 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+### Fixed (2026-12-23)
+
+- **Highlighting is about ten times faster on large files.** Colors came late, and only
+  for the part of the file in view, because the rule for embedded shell code did a slow
+  check at every character. A file of 4,500 lines took 3.7 seconds and now takes 0.4.
+
 ## 0.0.9 - 2026-12-23
 
 ### Added (2026-12-22)
