@@ -41,9 +41,14 @@ func (p *pathPattern) leadsTo(target string, texts []string) bool {
 	if !strings.HasPrefix(target, p.start) || !strings.HasSuffix(target, p.end) {
 		return false
 	}
-	_, rest, found := strings.Cut(target[len(p.start):], p.middle)
-	if !found {
-		return false
+	rest := target[len(p.start):]
+	if p.middle != "" {
+		// The way to the workspace can have the same names.
+		i := strings.LastIndex(rest, p.middle)
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len(p.middle):]
 	}
 	anywhere := p.start == "" && p.middle == ""
 	if anywhere && strings.Contains(p.end, "/") || !anywhere && !strings.Contains(strings.Trim(strings.TrimSuffix(rest, p.end), "/"), "/") {

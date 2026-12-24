@@ -403,3 +403,22 @@ func TestPassedWithKnownNames(t *testing.T) {
 		})
 	}
 }
+
+// The folder that a string names can also be in the way to the workspace.
+func TestBuiltPathMentions(t *testing.T) {
+	for _, tc := range []struct {
+		src, target string
+		want        bool
+	}{
+		{`{ root, n }: import (root + "/nix/${n}.nix")`, "/nix/builds/p/nix/a.nix", true},
+		{`{ root, n }: import "${root}/nix/${n}"`, "/home/nix/p/nix/a.nix", true},
+		{`{ root, n }: import (root + "/nix/${n}.nix")`, "/nix/nix/a.nix", true},
+		{`{ root, n }: import (root + "/nix/${n}.nix")`, "/nix/builds/p/lib/a.nix", false},
+		{`{ root, n }: import (root + "/${n}/a.nix")`, "/nix/builds/p/lib/a.nix", true},
+	} {
+		mentions := mentionsOf("/nix/builds/p/b.nix", []byte(tc.src))
+		if _, _, at := mentions.of(tc.target); (len(at) > 0) != tc.want {
+			t.Errorf("%s: leads to %s = %v, want %v", tc.src, tc.target, !tc.want, tc.want)
+		}
+	}
+}
