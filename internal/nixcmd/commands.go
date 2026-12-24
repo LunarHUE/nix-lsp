@@ -73,6 +73,20 @@ func Prefetch(f fetchers.Fetch) (Command, error) {
 	return Command{Name: "nix-prefetch-url", Args: append(args, "--", f.URL), Dir: "/"}, nil
 }
 
+// ShellCheck checks a bash script and prints the errors and warnings as JSON. program
+// is its absolute path. --norc and the empty variable keep it from reading options
+// that a project or the environment sets, and without -x it reads no other file.
+func ShellCheck(program, script string) Command {
+	return Command{
+		Name:  program,
+		Args:  []string{"--norc", "-f", "json1", "-s", "bash", "-S", "warning", "-"},
+		Dir:   "/",
+		Env:   []string{"SHELLCHECK_OPTS="},
+		Stdin: script,
+		Found: 1,
+	}
+}
+
 // Hash downloads what f does and returns the hash the fetcher expects. It
 // refuses the results where Nix and the fetcher in nixpkgs do not agree.
 func Hash(ctx context.Context, r Runner, f fetchers.Fetch) ([]byte, error) {

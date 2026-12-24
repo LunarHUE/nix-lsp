@@ -175,6 +175,16 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   `# nixls: ignore unused-binding, bad-inherit -- why`. Syntax errors always show, and a
   code that does not exist gets a warning (`unknown-ignore-code`). **Ignore ... here** is
   a quick fix on every diagnostic that a comment can silence.
+- The errors and warnings of [ShellCheck](https://www.shellcheck.net) in the shell scripts
+  of open files, if `shellcheck` is on `PATH`: build phases and hooks, `script` and
+  `preStart` of systemd units, and the scripts of `writeShellScript(Bin)`,
+  `writeShellApplication` and `runCommand`. Only indented strings (`''`) are checked.
+  Findings that Nix makes meaningless are left out, such as SC2154 for a variable that the
+  build sets. `# shellcheck disable=SC2068` works in the script. `# nixls: ignore SC2068`
+  works above the attribute or call and covers the whole script. ShellCheck reads no
+  `.shellcheckrc` and no other file, and a program inside the opened folder or repository
+  never runs. To turn it off, set `nixls.shellcheck.enable` to `false`. Other editors can
+  send `{"shellcheck": {"enable": false}}` the way they send `nixVersion`.
 - Binding diagnostics: unused bindings (warning), plus duplicate and
   bad-`inherit` bindings (error).
 - Flake diagnostics on the root `flake.nix`, and on every other one with its own

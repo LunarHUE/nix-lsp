@@ -189,6 +189,12 @@ func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Res
 	if err != nil {
 		return result, err
 	}
+	if closed || snap.Shell == nil {
+		h.shell.stop(path)
+	} else {
+		scripts := result.scripts
+		result.then = func() { h.checkShell(path, scripts, snap.Shell) }
+	}
 	if closed && inWorkspace(snap.Disk, path) {
 		h.symbols.names.Put(snap.Disk.Files, path, result.stamp, result.names)
 	}

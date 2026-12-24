@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,5 +193,18 @@ func TestRealNix(t *testing.T) {
 	_, err = nixcmd.Hash(t.Context(), nixcmd.Exec{}, fetch(fetchers.File, server.URL+"/gone", ""))
 	if err == nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("got %v, want a 404", err)
+	}
+}
+
+func TestShellCheck(t *testing.T) {
+	c := nixcmd.ShellCheck("/bin/shellcheck", "echo $x")
+	if c.Name != "/bin/shellcheck" || c.Stdin != "echo $x" || c.Dir != "/" || c.Found != 1 {
+		t.Errorf("got %+v", c)
+	}
+	if !slices.Contains(c.Args, "--norc") || slices.Contains(c.Args, "-x") || c.Args[len(c.Args)-1] != "-" {
+		t.Errorf("got %q", c.Args)
+	}
+	if !slices.Contains(c.Env, "SHELLCHECK_OPTS=") {
+		t.Errorf("got %q", c.Env)
 	}
 }

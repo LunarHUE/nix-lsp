@@ -1,4 +1,5 @@
-// Package codes lists every diagnostic code the server can publish.
+// Package codes lists every diagnostic code the server can publish, except those of
+// ShellCheck.
 package codes
 
 import (
@@ -15,7 +16,9 @@ import (
 // server adds itself.
 const CodeEvalError = "eval-error"
 
-// All returns every code. TestAllIsComplete fails when one is missing.
+// All returns every code of the server itself. TestAllIsComplete fails when one is
+// missing. The codes of ShellCheck depend on the installed version, so no list here
+// can be complete. shellcode.IsCode knows them by their form, such as SC2086.
 func All() []string {
 	return []string{
 		CodeEvalError,

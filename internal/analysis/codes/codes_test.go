@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/shellcode"
 )
 
 var codeName = regexp.MustCompile(`^Code[A-Z]`)
@@ -58,6 +60,9 @@ func TestAllIsComplete(t *testing.T) {
 	for _, code := range defined {
 		if !slices.Contains(all, code) {
 			t.Errorf("code %q is missing from All", code)
+		}
+		if shellcode.IsCode(code) {
+			t.Errorf("code %q looks like one of ShellCheck, which All leaves out", code)
 		}
 	}
 	for _, code := range all {

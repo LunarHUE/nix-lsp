@@ -45,6 +45,7 @@ func run() int {
 	handler.EnableNixDetection()
 	// The client still has to turn evaluation on for a workspace.
 	handler.EnableEvaluation()
+	handler.EnableShellCheck()
 	defer handler.Close()
 
 	lspServer := lsp.NewServer(os.Stdin, os.Stdout, handler)

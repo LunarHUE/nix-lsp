@@ -29,6 +29,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **Shell colors in more places:** the scripts of `writeShellApplication` and `runCommand`,
   `writeShellScript` with any name, and `commands` and `preCommands`. A string inside a
   `${...}` no longer ends the colors of the script around it.
+- **ShellCheck in the scripts of a Nix file.** With `shellcheck` on `PATH`, nixls shows its
+  errors and warnings in the shell scripts of open files, without those that Nix makes
+  meaningless. `nixls.shellcheck.enable` turns it off.
 
 ## 0.0.11 - 2026-12-24
 

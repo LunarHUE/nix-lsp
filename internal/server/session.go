@@ -58,6 +58,7 @@ type Snapshot struct {
 	Flakes   []*flakeData                       // those below the root with their own lock, in the order of Disk.Nested
 	Root     string                             // the workspace directory, as long as Disk is nil
 	GoFiles  int                                // goes up when Go files on disk change
+	Shell    shellResults                       // what ShellCheck said about scripts, nil if it is off
 }
 
 // Session owns the current Snapshot and the diagnostics published from it.
@@ -464,6 +465,11 @@ func (s *Session) run(ctx context.Context, snap *Snapshot, path string, item *wo
 	}
 	if err := guard(func() { s.show(result, item) }); err != nil {
 		log.Printf("nixls: publish diagnostics for %s: %v", path, err)
+	}
+	if result.then != nil {
+		if err := guard(result.then); err != nil {
+			log.Printf("nixls: after the diagnostics for %s: %v", path, err)
+		}
 	}
 	return result, took, err
 }

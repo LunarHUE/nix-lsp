@@ -268,6 +268,11 @@
           "default": "",
           "description": "Program that formats Nix files, with its arguments, such as \"nixfmt --width=80\" or [\"/path/with spaces/nixfmt\"]. It gets the file on stdin. Empty uses nixfmt, alejandra or nixpkgs-fmt from PATH. Programs inside the opened folder never run."
         },
+        "nixls.shellcheck.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show what the shellcheck on PATH finds in the shell scripts of open files. Without shellcheck this does nothing. Programs inside the opened folder never run."
+        },
         "nixls.eval.enable": {
           "type": "boolean",
           "default": false,

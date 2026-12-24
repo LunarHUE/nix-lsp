@@ -94,6 +94,7 @@ func (h *Handler) startDialect(params json.RawMessage) {
 	}
 	h.formatter.start(params)
 	h.formatter.read(decoded.Options)
+	h.readShellCheck(decoded.Options)
 	client := decoded.Capabilities.Workspace
 
 	s := &h.dialect
@@ -135,7 +136,9 @@ func (h *Handler) didChangeConfiguration(params json.RawMessage) error {
 		return nil
 	}
 	h.formatter.read(sections[settingsSection])
+	h.readShellCheck(sections[settingsSection])
 	h.formatter.read(decoded.Settings)
+	h.readShellCheck(decoded.Settings)
 	version := readNixVersion(sections[settingsSection])
 	if version == nil {
 		version = readNixVersion(decoded.Settings)
@@ -179,6 +182,7 @@ func (h *Handler) pullSettings() {
 			return
 		}
 		h.formatter.read(sections[0])
+		h.readShellCheck(sections[0])
 		if version := readNixVersion(sections[0]); version != nil {
 			h.setNixVersion(*version)
 		}

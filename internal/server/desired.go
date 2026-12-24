@@ -19,6 +19,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/shellcode"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/symbols"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
@@ -68,6 +69,11 @@ type Result struct {
 	// file without a signature has the stamp 0.
 	names symbols.Signature
 	stamp symbols.Stamp
+
+	// scripts are the texts of the shell scripts in an open file, if they are checked.
+	scripts []string
+	// then runs after the diagnostics are published. It must not block.
+	then func()
 }
 
 // desired returns what the client should see for path: the diagnostics of the
@@ -199,6 +205,13 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 		}
 	}
 	rules := ignore.Parse(tree)
+	if doc != nil && snap.Shell != nil {
+		scripts := shellcode.Find(tree)
+		for _, s := range scripts {
+			result.scripts = append(result.scripts, s.Text)
+		}
+		diagnostics = append(diagnostics, shellDiagnostics(tree, scripts, snap.Shell, rules)...)
+	}
 	result.Diagnostics = rules.Filter(append(diagnostics, rules.Unknown(codes.All())...))
 	if len(result.Diagnostics) == 0 && ctx.Err() == nil {
 		known.put(key, savedFile{refs: literalsOf(refs), files: literalsOf(files), names: result.names, usesPackages: result.UsesPackages}, nixpkgs)

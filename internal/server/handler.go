@@ -17,6 +17,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/nixpkgs"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/shellcode"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/lockfile"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
@@ -67,6 +68,7 @@ type Handler struct {
 	own         ownOptions
 	files       fileCache
 	nix         nixState // runs the Nix commands the user clicks (see nixrun.go)
+	shell       shellState
 
 	// storePath says where Nix keeps a source. Tests point it at a directory.
 	storePath func(narHash, name string) (string, bool)
@@ -87,6 +89,7 @@ func NewHandler() *Handler {
 	h.openDatasets(nil, "")
 	h.session = NewSession(h.compute, h.publishDiagnostics)
 	h.keeper = project.NewKeeper(h.diskChanged)
+	h.shell = newShellState(h)
 	h.dialect.ctx, h.dialect.stop = context.WithCancel(context.Background())
 	return h
 }
@@ -664,6 +667,12 @@ type protocolDiagnostic struct {
 	Source   string        `json:"source,omitempty"`
 	Message  string        `json:"message"`
 	Tags     []int         `json:"tags,omitempty"`
+	// CodeDescription links to a page about the code.
+	CodeDescription *codeDescription `json:"codeDescription,omitempty"`
+}
+
+type codeDescription struct {
+	Href string `json:"href"`
 }
 
 // tagDeprecated is DiagnosticTag.Deprecated, which editors show struck through.
@@ -746,6 +755,10 @@ func toProtocolDiagnostics(diagnostics []syntax.Diagnostic) []protocolDiagnostic
 	protocolDiagnostics := make([]protocolDiagnostic, 0, len(diagnostics))
 	for _, diagnostic := range diagnostics {
 		var tags []int
+		source, link := "nix-lsp", (*codeDescription)(nil)
+		if shellcode.IsCode(diagnostic.Code) {
+			source, link = "shellcheck", &codeDescription{Href: shellcode.Link(diagnostic.Code)}
+		}
 		if diagnostic.Code == datadiag.CodeRenamedOption {
 			tags = []int{tagDeprecated}
 		}
@@ -756,9 +769,11 @@ func toProtocolDiagnostics(diagnostics []syntax.Diagnostic) []protocolDiagnostic
 			},
 			Severity: lspSeverity(diagnostic.Severity),
 			Code:     diagnostic.Code,
-			Source:   "nix-lsp",
+			Source:   source,
 			Message:  diagnostic.Message,
 			Tags:     tags,
+
+			CodeDescription: link,
 		})
 	}
 	return protocolDiagnostics

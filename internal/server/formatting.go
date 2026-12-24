@@ -78,11 +78,18 @@ func (f *formatterSetting) read(settings json.RawMessage) {
 func (f *formatterSetting) find(path string) ([]string, error) {
 	f.mu.Lock()
 	command, bad := f.command, f.bad
-	roots := slices.Clone(f.folders)
 	f.mu.Unlock()
 	if bad {
 		return nil, errors.New("nixls.formatter must be a text or a list of texts")
 	}
+	return format.Find(command, os.Getenv("PATH"), f.roots(path))
+}
+
+// roots returns the folders whose programs must not run for the file at path.
+func (f *formatterSetting) roots(path string) []string {
+	f.mu.Lock()
+	roots := slices.Clone(f.folders)
+	f.mu.Unlock()
 	for _, marker := range []string{".git", "flake.nix"} {
 		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 			if _, err := os.Lstat(filepath.Join(dir, marker)); err == nil {
@@ -94,7 +101,7 @@ func (f *formatterSetting) find(path string) ([]string, error) {
 			}
 		}
 	}
-	return format.Find(command, os.Getenv("PATH"), slices.DeleteFunc(roots, func(root string) bool { return root == "" }))
+	return slices.DeleteFunc(roots, func(root string) bool { return root == "" })
 }
 
 // formatting answers textDocument/formatting with the edits of the formatter. When

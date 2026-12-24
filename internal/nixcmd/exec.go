@@ -39,15 +39,21 @@ func (Exec) Run(ctx context.Context, c Command) (string, error) {
 	cmd := exec.CommandContext(ctx, program, c.Args...)
 	cmd.Dir = c.Dir
 	cmd.Env = append(os.Environ(), c.Env...)
+	if c.Stdin != "" {
+		cmd.Stdin = strings.NewReader(c.Stdin)
+	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 3 * time.Second
 	err := cmd.Run()
+	var exit *exec.ExitError
 	switch {
 	case stdout.over:
 		return "", fmt.Errorf("%s printed too much", c.Name)
 	case err != nil && ctx.Err() != nil:
 		return "", ctx.Err()
+	case c.Found != 0 && errors.As(err, &exit) && exit.ExitCode() == c.Found:
+		// The output has what it found.
 	case errors.Is(err, exec.ErrNotFound):
 		return "", fmt.Errorf("%s is not on the PATH of the language server", c.Name)
 	case err != nil:

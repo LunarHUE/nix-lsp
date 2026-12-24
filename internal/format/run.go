@@ -61,6 +61,13 @@ func Find(setting []string, path string, roots []string) ([]string, error) {
 	return nil, fmt.Errorf("nixls.formatter: '%s' was not found", name)
 }
 
+// Installed returns the program called name on path, or "" when there is none
+// outside of roots.
+func Installed(name, path string, roots []string) string {
+	found, _ := search(name, path, roots)
+	return found
+}
+
 // search finds name on path. refused reports whether a program was passed over
 // because it comes from the opened folders.
 func search(name, path string, roots []string) (found string, refused bool) {

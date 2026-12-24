@@ -35,6 +35,19 @@ func TestExec(t *testing.T) {
 	}
 }
 
+func TestExecLinter(t *testing.T) {
+	script(t, `read -r line; echo "$line"; exit "$line"`)
+	for status, ok := range map[string]bool{"0": true, "1": true, "2": false} {
+		out, err := Exec{}.Run(t.Context(), Command{Name: "nix", Dir: "/", Stdin: status + "\n", Found: 1})
+		if (err == nil) != ok || ok && out != status+"\n" {
+			t.Errorf("status %s: got %q, %v", status, out, err)
+		}
+	}
+	if _, err := (Exec{}).Run(t.Context(), Command{Name: "nix", Dir: "/", Stdin: "1\n"}); err == nil {
+		t.Error("status 1 is a success without Found")
+	}
+}
+
 func TestExecErrors(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"error line", `echo "warning: x" >&2; printf '\033[31;1merror:\033[0m no such host\n' >&2; exit 1`, "no such host"},

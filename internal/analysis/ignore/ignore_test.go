@@ -121,6 +121,8 @@ func TestUnknown(t *testing.T) {
 		{"{ } # nixls: ignore", "", ""},
 		{"{ } # nixls: ignore unused-binding", "", ""},
 		{"{ } # deadnix: skip", "", ""},
+		{"{ } # nixls: ignore SC2086", "", ""},
+		{"{ } # nixls: ignore SC20", "SC20", `unknown diagnostic code "SC20"`},
 		{"{ } # nixls: ignore unused-bindng", "unused-bindng", `unknown diagnostic code "unused-bindng"; did you mean "unused-binding"?`},
 		{"{ } /* nixls: ignore unused-binding,é*/", "é", `unknown diagnostic code "é"`},
 		{"# nixls: ignore-file nonsense\n{ }", "nonsense", `unknown diagnostic code "nonsense"`},

@@ -12,6 +12,8 @@ Command Palette and pick **Get started with nixls**.
 
 - **Checks** the whole folder: unused and duplicate names, missing files, misspelled
   options and packages, wrong option types, and common mistakes in modules and flakes.
+- **ShellCheck** warnings in build phases and other shell scripts, if you have `shellcheck`
+  installed.
 - **Completion** for options, packages, builtins, `lib` functions, function arguments,
   names in scope and file paths.
 - **Hover** with the documentation of NixOS options, builtins and `lib` functions, package
@@ -73,6 +75,7 @@ remote side, and nixls uses the Nix that is there.
 | `nixls.serverPath` | `nixls` | Another server to run instead of the included one. |
 | `nixls.nixVersion` | `auto` | The Nix version to check for, such as `2.18` or `lix-2.91`. |
 | `nixls.formatter` | | The formatter to run, with its arguments. |
+| `nixls.shellcheck.enable` | `true` | Show what the `shellcheck` on your `PATH` finds in shell scripts. |
 | `nixls.optionsPath` | | A local `options.json`, or `off`. |
 | `nixls.packagesPath` | | A local `packages.json`, or `off`. |
 | `nixls.eval.enable` | `false` | Run Nix on your flake to show option values and errors. This runs code from the workspace. |

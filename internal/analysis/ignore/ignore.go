@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/editdist"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/shellcode"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -125,11 +126,11 @@ func (r Rules) Filter(diagnostics []syntax.Diagnostic) []syntax.Diagnostic {
 }
 
 // Unknown returns a warning for each code in a comment that is not in known,
-// the list of every code there is.
+// the list of every code of this server. ShellCheck has its own, which nobody lists here.
 func (r Rules) Unknown(known []string) []syntax.Diagnostic {
 	var diagnostics []syntax.Diagnostic
 	for _, c := range r.named {
-		if slices.Contains(known, c.name) {
+		if slices.Contains(known, c.name) || shellcode.IsCode(c.name) {
 			continue
 		}
 		message := fmt.Sprintf("unknown diagnostic code %q", c.name)
