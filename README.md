@@ -162,6 +162,9 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - Warnings for NixOS and Home Manager options that were renamed (`renamed-option`) or
   removed (`removed-option`) by the release that `flake.lock` names, with quick fixes
   that write the new name. An unknown or pinned release gets none.
+- A warning for a misspelled option in a read with a fallback (`unknown-option-read`), as
+  in `config.my.optoin or 1`, with a quick fix. It covers only namespaces in which your own
+  modules declare options, and a name that nothing else in the workspace uses.
 - Comments that silence diagnostics. `# nixls: ignore` covers its own line, or the next
   line of code when it stands alone. `# nixls: ignore-file` covers the file and goes
   above the first line of code. Both take a list of codes, as in

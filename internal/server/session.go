@@ -52,6 +52,7 @@ type Snapshot struct {
 	Options  *dataset.Snapshot[*options.Index]  // nil until loaded
 	Packages *dataset.Snapshot[*packages.Index] // nil until loaded
 	Dialect  dialect.Dialect                    // Update puts every File of Open in it
+	Own      *ownView                           // the options of the workspace, nil until something asks
 	Eval     *evalProblem                       // the error in the saved configuration, nil if none or off
 	Releases renamed.Releases                   // of the flake.lock in Disk
 	Flakes   []*flakeData                       // those below the root with their own lock, in the order of Disk.Nested
@@ -111,6 +112,7 @@ type workItem struct {
 	cancel    context.CancelFunc // non-nil while a goroutine owns the path
 	packages  bool               // the last completed compute asked for the packages
 	goFiles   bool               // the last completed compute looked at Go files
+	own       bool               // it asked for the options of the workspace
 	// cost is the longest compute of the current text. Later ones find a part of
 	// their answers ready.
 	cost     time.Duration
@@ -150,8 +152,9 @@ func (s *Session) Snapshot() *Snapshot {
 // Update changes the state. change edits next, a private copy of the current
 // snapshot, and must neither block nor keep next. Paths whose document changed
 // are found by comparison, new options and a new dialect affect every file, and
-// new packages and Go files the files that asked for them. change returns the other affected paths, which are
-// the Affected and Removed a Keeper reports.
+// new packages, Go files or options of the workspace the files that asked for them.
+// change returns the other affected paths, which are the Affected and Removed a Keeper
+// reports.
 func (s *Session) Update(change func(next *Snapshot) []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -199,6 +202,13 @@ func (s *Session) Update(change func(next *Snapshot) []string) {
 	if next.GoFiles != prev.GoFiles {
 		for path, item := range s.items {
 			if item.goFiles || item.cancel != nil {
+				s.mark(path)
+			}
+		}
+	}
+	if next.Own != prev.Own {
+		for path, item := range s.items {
+			if item.own || item.cancel != nil {
 				s.mark(path)
 			}
 		}
@@ -407,7 +417,7 @@ func (s *Session) start(path string, urgent bool) {
 			s.background--
 		}
 		if err == nil && !item.dirty {
-			item.packages, item.goFiles = result.UsesPackages, result.UsesGoFiles
+			item.packages, item.goFiles, item.own = result.UsesPackages, result.UsesGoFiles, result.UsesOwn
 		}
 		if !item.dirty {
 			item.urgent = false
@@ -481,7 +491,7 @@ func (s *Session) show(result Result, item *workItem) {
 // forget drops an idle entry that holds nothing worth remembering. An open document
 // keeps its debounce.
 func (s *Session) forget(path string, item *workItem) {
-	if s.snap.Open[path] == nil && !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed && !item.packages && !item.goFiles {
+	if s.snap.Open[path] == nil && !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed && !item.packages && !item.goFiles && !item.own {
 		delete(s.items, path)
 	}
 }

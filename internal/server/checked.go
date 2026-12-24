@@ -20,18 +20,21 @@ type checked struct {
 	releases     renamed.Releases
 	packages     *dataset.Snapshot[*packages.Index]
 	usesPackages bool // whether the file names one that needs the data
+	own          *ownView
+	usesOwn      bool     // whether the file has a read that depends on own
+	askOwn       []string // the names that own should know
 
 	data     []datadiag.Diagnostic
 	mistakes []mistakes.Finding
 }
 
-// check returns what the checks find in file with this data. d is the open document
-// of file, or nil. It keeps the last answer, because an editor asks for code actions
+// check returns what the checks find in the file at path with this data. d is the open document
+// of the file, or nil. It keeps the last answer, because an editor asks for code actions
 // each time the cursor moves. A file that needs the packages calls load every time.
-func (d *Document) check(ctx context.Context, file *facts.File, data *dataset.Snapshot[*options.Index], at renamed.Releases, load func() *dataset.Snapshot[*packages.Index]) (*checked, error) {
+func (d *Document) check(ctx context.Context, path string, file *facts.File, data *dataset.Snapshot[*options.Index], at renamed.Releases, own *ownView, load func() *dataset.Snapshot[*packages.Index]) (*checked, error) {
 	if d != nil {
 		last := d.checked.Load()
-		if last != nil && last.options == data && last.releases == at && (!last.usesPackages || last.packages == load()) {
+		if last != nil && last.options == data && last.releases == at && (!last.usesPackages || last.packages == load()) && (!last.usesOwn || last.own == own) {
 			return last, nil
 		}
 	}
@@ -43,11 +46,16 @@ func (d *Document) check(ctx context.Context, file *facts.File, data *dataset.Sn
 	if err != nil {
 		return nil, err
 	}
-	c := &checked{options: data, releases: at}
+	c := &checked{options: data, releases: at, own: own}
 	c.data = datasetDiagnostics(tree, data, at, sync.OnceValue(func() *dataset.Snapshot[*packages.Index] {
 		c.packages, c.usesPackages = load(), true
 		return c.packages
 	}))
+	if data != nil && data.ID.Exact && !tree.Root().HasError() {
+		reads := own.checkReads(tree, names, data.Index, path)
+		c.data = append(c.data, reads.Found...)
+		c.usesOwn, c.askOwn = reads.UsesOwn, reads.Ask
+	}
 	c.mistakes = findMistakes(tree, names, data)
 	if d != nil {
 		d.checked.Store(c)

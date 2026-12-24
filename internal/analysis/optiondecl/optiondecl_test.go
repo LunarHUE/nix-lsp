@@ -369,3 +369,35 @@ func TestReadsOfMissingFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestUnread(t *testing.T) {
+	for _, test := range []struct{ name, source, want string }{
+		{"all is known", `{ lib, ... }: { imports = [ ./b.nix { options.x = lib.mkOption { }; } ]; options.my.a = lib.mkOption { type = lib.types.attrsOf other; }; }
+== b.nix
+{ }`, ""},
+		{"value", `{ x, ... }: { options.my = { a = x.y; b = { }; }; }`, "my.a"},
+		{"dynamic name", `{ x, ... }: { options.my.a.${x} = 1; }`, "my.a"},
+		{"dynamic first name", `{ x, ... }: { options.${x}.a = 1; }`, ""},
+		{"dynamic first name beside others", `{ lib, x, ... }: { options = { my.a.b = lib.mkOption { }; ${x}.a = 1; }; }`, "my.a"},
+		{"update", `{ x, ... }: { options.my.a = { b = { }; } // x; }`, "my.a"},
+		{"file that is not there", `{ options.my.a = import ./b.nix; }`, "my.a"},
+		{"file that is there", `{ options.my.a = import ./b.nix; }
+== b.nix
+{ b.c = { }; }`, ""},
+		{"in a submodule", `{ lib, x, ... }: { options.my.a = lib.mkOption { type = lib.types.submodule { options.b = x; }; }; }`, ""},
+		{"import that is not there", `{ lib, ... }: { imports = [ ./b.nix ]; options.my.a.b = lib.mkOption { }; }`, "my.a"},
+		{"import of another flake", `{ lib, inputs, ... }: { imports = [ inputs.x.y ]; options.my.a.b = lib.mkOption { }; }`, "my.a"},
+		{"import of this flake", `{ lib, inputs, self, ... }: { imports = [ inputs.self.x self.y ]; options.my.a.b = lib.mkOption { }; }`, ""},
+		{"import of nixpkgs", `{ lib, modulesPath, ... }: { imports = [ (modulesPath + "/x.nix") "${modulesPath}/y.nix" ]; options.my.a.b = lib.mkOption { }; }`, ""},
+		{"imports of unknown length", `{ lib, x, ... }: { imports = [ ] ++ x; options.my.a.b = lib.mkOption { }; }`, "my.a"},
+		{"any setting is allowed", `{ lib, ... }: { freeformType = lib.types.attrs; options.my.a.b = lib.mkOption { }; }`, "my.a"},
+	} {
+		var got []string
+		for _, path := range extract(t, test.source).Unread {
+			got = append(got, strings.Join(path, "."))
+		}
+		if got := strings.Join(got, " "); got != test.want {
+			t.Errorf("%s: got %q, want %q", test.name, got, test.want)
+		}
+	}
+}

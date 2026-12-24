@@ -42,7 +42,7 @@ func datasetDiagnostics(tree *syntax.Tree, data *dataset.Snapshot[*options.Index
 func (h *Handler) check(ctx context.Context, doc *document) (*checked, error) {
 	nixpkgs := doc.snap.flakeOf(doc.path)
 	load := func() *dataset.Snapshot[*packages.Index] { return h.packagesFor(nixpkgs) }
-	return doc.snap.Open[doc.path].check(ctx, doc.file, h.optionsFor(nixpkgs), nixpkgs.Releases, load)
+	return doc.snap.Open[doc.path].check(ctx, doc.path, doc.file, h.optionsFor(nixpkgs), nixpkgs.Releases, doc.snap.Own, load)
 }
 
 // datasetCodeActions offers one "Change to '<name>'" quick fix for each

@@ -54,12 +54,14 @@ type ownOptions struct {
 	due     time.Time       // when the last edit has been quiet for long enough
 	idle    chan struct{}   // closed when the goroutine ends
 	eager   bool            // tests set it to have no delay after an edit
+	asking  map[string]bool // names to look for, see lookForNames
 
 	// Only the goroutine touches these.
 	files  map[string]*declaringFile
-	makers map[string]bool // optionMakers and the helper functions known to lead to them
-	built  *options.Index  // the last index of everything
-	since  map[string]bool // the options that changed since, by options.Key
+	makers map[string]bool            // optionMakers and the helper functions known to lead to them
+	built  *options.Index             // the last index of everything
+	since  map[string]bool            // the options that changed since, by options.Key
+	names  map[string]map[string]bool // the files that use each name somebody asked about
 }
 
 // declaringFile is what stays of a file that declares options or helps to.
@@ -155,7 +157,7 @@ func (h *Handler) keepOwnOptions(ctx context.Context) {
 		}
 	}()
 	for {
-		stale, full, ok := own.next(ctx, h.session)
+		stale, asking, full, ok := own.next(ctx, h.session)
 		if !ok {
 			finished = true
 			return
@@ -166,14 +168,26 @@ func (h *Handler) keepOwnOptions(ctx context.Context) {
 		} else {
 			pass.readChanged(stale)
 		}
+		if own.names == nil {
+			own.names = map[string]map[string]bool{}
+		}
+		named := pass.lookForNames(own.names, asking, stale, full)
 		if ctx.Err() != nil {
 			continue // next ends the loop
 		}
+		before := own.index.Load()
 		own.files, own.makers = pass.files, pass.makers
 		if full || pass.moved {
 			own.publishPlaces()
 		}
 		own.update(pass.changed, full || pass.regrouped)
+		if full || named || pass.moved || pass.regrouped || pass.reread || own.index.Load() != before {
+			view := own.view()
+			h.session.Update(func(next *Snapshot) []string {
+				next.Own = view
+				return nil
+			})
+		}
 		if full {
 			// The pass leaves garbage that an idle server would keep.
 			debug.FreeOSMemory()
@@ -250,20 +264,20 @@ func (own *ownOptions) under(path string, m scopes.OptionModule) []string {
 }
 
 // next takes the work there is. Without any it lets the goroutine end.
-func (own *ownOptions) next(ctx context.Context, session *Session) (stale map[string]bool, full, ok bool) {
+func (own *ownOptions) next(ctx context.Context, session *Session) (stale, asking map[string]bool, full, ok bool) {
 	for {
 		own.mu.Lock()
 		wait := time.Until(own.due)
-		if ctx.Err() != nil || !own.full && len(own.stale) == 0 || session.Snapshot().Disk == nil {
+		if ctx.Err() != nil || !own.full && len(own.stale) == 0 && len(own.asking) == 0 || session.Snapshot().Disk == nil {
 			own.stop()
 			own.mu.Unlock()
-			return nil, false, false
+			return nil, nil, false, false
 		}
 		if own.full || wait <= 0 {
-			stale, full = own.stale, own.full
-			own.stale, own.full = nil, false
+			stale, asking, full = own.stale, own.asking, own.full
+			own.stale, own.asking, own.full = nil, nil, false
 			own.mu.Unlock()
-			return stale, full, true
+			return stale, asking, full, true
 		}
 		own.mu.Unlock()
 		select {
@@ -293,6 +307,7 @@ type ownPass struct {
 	changed   map[string]bool // the options that are new, different or gone, by options.Key
 	regrouped bool            // other files than before are parts of a submodule
 	moved     bool            // submodules are at other places
+	reread    bool            // other options than before are unreadable
 }
 
 // readAll looks at every file. It reads those that mention no helper once or twice,
@@ -425,18 +440,21 @@ func (p *ownPass) look(path string, words map[string]bool) (file *declaringFile,
 
 // read returns the content of a file, or nil. A large file is data, not a module.
 func (p *ownPass) read(path string) (file *facts.File, leave func()) {
+	file, leave = p.readAny(path)
+	if file != nil && len(file.Content()) >= largeFile {
+		leave()
+		return nil, nil
+	}
+	return file, leave
+}
+
+// readAny is read for a file of any size.
+func (p *ownPass) readAny(path string) (file *facts.File, leave func()) {
 	if doc := p.snap.Open[path]; doc != nil {
-		if len(doc.File.Content()) >= largeFile {
-			return nil, nil
-		}
 		return doc.File, func() {}
 	}
 	content, leave, err := closedFiles.read(p.ctx, path)
 	if err != nil {
-		return nil, nil
-	}
-	if len(content) >= largeFile {
-		leave()
 		return nil, nil
 	}
 	return facts.NewFile(content).In(p.snap.Dialect), leave
@@ -484,7 +502,7 @@ func (p *ownPass) extract(paths []string) {
 			if len(file.result.Options) > 0 && src.Tree.Root().HasError() {
 				return // half typed, so what it had is better than what is readable now
 			}
-			result = optiondecl.Extract(src, optiondecl.Workspace{Load: p.load, Helper: func(name string) []*optiondecl.Source {
+			result = optiondecl.Extract(src, optiondecl.Workspace{Load: p.load, Has: p.hasImport, Helper: func(name string) []*optiondecl.Source {
 				return p.helperFiles(name, path)
 			}})
 		}
@@ -526,6 +544,7 @@ func (p *ownPass) compare(old, now optiondecl.Result) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.regrouped = p.regrouped || !slices.Equal(old.Parts, now.Parts)
+	p.reread = p.reread || !reflect.DeepEqual(old.Unread, now.Unread)
 	p.moved = p.moved || !reflect.DeepEqual(old.Places, now.Places)
 	if p.changed == nil {
 		p.changed = map[string]bool{}
@@ -553,12 +572,22 @@ func docsByKey(docs []options.Doc) map[string][]options.Doc {
 
 // load returns the file that an import of path reads.
 func (p *ownPass) load(path string) *optiondecl.Source {
-	for _, name := range []string{path, filepath.Join(path, "default.nix")} {
-		if p.has(name) {
-			return p.source(name)
-		}
+	if name := p.imported(path); name != "" {
+		return p.source(name)
 	}
 	return nil
+}
+
+func (p *ownPass) hasImport(path string) bool { return p.imported(path) != "" }
+
+// imported returns the file of the workspace that an import of path reads, or "".
+func (p *ownPass) imported(path string) string {
+	for _, name := range []string{path, filepath.Join(path, "default.nix")} {
+		if p.has(name) {
+			return name
+		}
+	}
+	return ""
 }
 
 func (p *ownPass) source(path string) *optiondecl.Source {
@@ -646,12 +675,7 @@ func (p *ownPass) readChanged(stale map[string]bool) {
 // option can have several declarations, in modules for different systems for example.
 // What they do not agree on is left open.
 func joinOptions(files map[string]*declaringFile, only map[string]bool) []options.Doc {
-	parts := map[string]bool{}
-	for _, file := range files {
-		for _, part := range file.result.Parts {
-			parts[part] = true
-		}
-	}
+	parts := partsOf(files)
 	var docs []options.Doc
 	at := map[string]int{}
 	for _, path := range slices.Sorted(maps.Keys(files)) {
@@ -672,6 +696,17 @@ func joinOptions(files map[string]*declaringFile, only map[string]bool) []option
 		}
 	}
 	return docs
+}
+
+// partsOf returns the files that others use as submodules.
+func partsOf(files map[string]*declaringFile) map[string]bool {
+	parts := map[string]bool{}
+	for _, file := range files {
+		for _, part := range file.result.Parts {
+			parts[part] = true
+		}
+	}
+	return parts
 }
 
 func joinDocs(a, b options.Doc) options.Doc {

@@ -113,6 +113,8 @@ type evaluator struct {
 	result  Result
 	// open holds the modules of the submodules that emit is inside of.
 	open []*thunk
+	// unreadTop is set if the first names of the module's options are not all known.
+	unreadTop bool
 	// inside has the sets that emit is inside of and the types that describe is, as
 	// both can contain themselves.
 	inside map[any]bool

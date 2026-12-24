@@ -34,7 +34,7 @@ func TestChecksFollowTheirData(t *testing.T) {
 		} {
 			ask := func(doc *Document) (*checked, bool) {
 				asked := false
-				got, err := doc.check(context.Background(), file, d.options, d.releases, func() *dataset.Snapshot[*packages.Index] {
+				got, err := doc.check(context.Background(), "/a.nix", file, d.options, d.releases, nil, func() *dataset.Snapshot[*packages.Index] {
 					asked = true
 					return d.packages
 				})

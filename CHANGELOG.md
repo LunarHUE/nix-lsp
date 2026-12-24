@@ -20,6 +20,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   a `buildGoModule` does not list a package that the build imports, `go build` works in
   your checkout and fails in the sandbox. nixls says so (`source-missing-package`), with a
   quick fix that adds the package.
+- **A warning for a misspelled option that `or` hides.** `config.flock.update.chanel or
+  "stable"` never fails, it just always gives `"stable"`. nixls says so for options that
+  your own modules declare (`unknown-option-read`), with a quick fix.
 
 ## 0.0.11 - 2026-12-24
 

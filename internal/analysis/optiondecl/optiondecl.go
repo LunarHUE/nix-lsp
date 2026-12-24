@@ -31,6 +31,8 @@ type Source struct {
 type Workspace struct {
 	// Load returns the file that an import of path reads.
 	Load func(path string) *Source
+	// Has reports whether Load has that file. It may be nil, and costs less than Load.
+	Has func(path string) bool
 	// Helper returns the files that define a helper function, see Helpers.
 	Helper func(name string) []*Source
 }
@@ -45,6 +47,9 @@ type Result struct {
 	// Parts are files that this one uses as submodules. What they declare is not at
 	// the top of any configuration.
 	Parts []string
+	// Unread are paths that may have options, or more of them, which nobody could read. A
+	// path is the name of an option or a group for sure.
+	Unread [][]string
 	// Places say where submodules are written.
 	Places []Place
 }
@@ -73,6 +78,9 @@ func Extract(src *Source, work Workspace) Result {
 	for _, m := range moduleNodes(src.Tree) {
 		e.module(&thunk{node: m.node, env: e.envAt(src, m.node)}, m.depth, emit)
 	}
+	if e.fuel <= 0 {
+		e.unreadGroups(e.result.Options)
+	}
 	for _, names := range []*[]string{&e.result.Reads, &e.result.Wants, &e.result.Parts} {
 		slices.Sort(*names)
 		*names = slices.Compact(*names)
@@ -96,9 +104,14 @@ func (e *evaluator) module(t *thunk, depth int, emit func(options.Doc)) {
 	if !ok || s.option {
 		return
 	}
+	before := len(e.result.Options)
 	if t := s.attrs["options"]; t != nil {
 		e.emit(nil, t, emit)
 	}
+	if own := e.result.Options[before:]; len(own) > 0 && (e.unreadTop || !e.importsKnown(s)) {
+		e.unreadGroups(own)
+	}
+	e.unreadTop = false
 	// Files in this list are modules of their own.
 	inline, _ := e.force(s.attrs["imports"]).(list)
 	for _, item := range inline.items {
@@ -110,20 +123,101 @@ func (e *evaluator) module(t *thunk, depth int, emit func(options.Doc)) {
 	}
 }
 
+// importsKnown reports whether the source has everything that the module s consists of.
+// If not, there may be more options in the groups that it declares some in.
+func (e *evaluator) importsKnown(s *set) bool {
+	if s.open || s.rest != nil || s.attrs["freeformType"] != nil {
+		return false
+	}
+	t := s.attrs["imports"]
+	if t == nil {
+		return true
+	}
+	imports, ok := e.force(t).(list)
+	if !ok || imports.open {
+		return false
+	}
+	for _, item := range imports.items {
+		switch v := e.force(item).(type) {
+		case *set, function:
+		case filePath:
+			if !e.has(string(v)) {
+				return false
+			}
+		case outside:
+			// The modules of this flake are in files of the workspace too.
+			if len(v.path) == 0 || v.path[0] != "self" && (len(v.path) < 2 || v.path[0] != "inputs" || v.path[1] != "self") {
+				return false
+			}
+		default:
+			// Those of nixpkgs are in the list of its options.
+			if !strings.Contains(item.node.Text(), "modulesPath") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// has reports whether the workspace has the file that an import of path reads.
+func (e *evaluator) has(path string) bool {
+	if e.work.Has == nil && e.work.Load(path) != nil || e.work.Has != nil && e.work.Has(path) {
+		return true
+	}
+	e.missing(path)
+	return false
+}
+
+// missing notes a file that is not there. Somebody may add it later.
+func (e *evaluator) missing(path string) {
+	e.result.Reads = append(e.result.Reads, path, filepath.Join(path, "default.nix"))
+}
+
+// unread notes that nobody knows what options there are at path. What an option has
+// below it does not matter. If not even the first names are known, the doubt is only
+// about the groups that the module declares options in. Files that print or convert
+// options look like this, and would otherwise put all groups in doubt.
+func (e *evaluator) unread(path []string) {
+	switch {
+	case len(e.open) > 0:
+	case len(path) == 0:
+		e.unreadTop = true
+	default:
+		e.result.Unread = append(e.result.Unread, slices.Clone(path))
+	}
+}
+
+// unreadGroups does so for the groups of these options.
+func (e *evaluator) unreadGroups(docs []options.Doc) {
+	seen := map[string]bool{}
+	for _, doc := range docs {
+		group := doc.Loc[:len(doc.Loc)-1]
+		if key := options.Key(group); !seen[key] {
+			seen[key] = true
+			e.unread(group)
+		}
+	}
+}
+
 func sortedNames(s *set) []string { return slices.Sorted(maps.Keys(s.attrs)) }
 
 // emit walks an options set.
 func (e *evaluator) emit(path []string, t *thunk, emit func(options.Doc)) {
 	s, ok := e.force(t).(*set)
 	if !ok || len(path) > maxPath || len(e.result.Options) >= maxOptions {
+		e.unread(path)
 		return
 	}
 	leave, ok := e.enter(s)
 	if !ok {
+		e.unread(path)
 		return
 	}
 	defer leave()
 	if !s.option {
+		if s.open || s.rest != nil {
+			e.unread(path)
+		}
 		for _, name := range sortedNames(s) {
 			e.emit(append(slices.Clip(path), name), s.attrs[name], emit)
 		}
@@ -308,8 +402,7 @@ func (e *evaluator) doc(path []string, s *set) options.Doc {
 func (e *evaluator) load(path string) value {
 	src := e.work.Load(path)
 	if src == nil {
-		// Somebody may add the file later.
-		e.result.Reads = append(e.result.Reads, path, filepath.Join(path, "default.nix"))
+		e.missing(path)
 		return nil
 	}
 	e.result.Reads = append(e.result.Reads, src.Path)

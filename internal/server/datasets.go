@@ -201,6 +201,9 @@ func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Res
 	if f.Packages == nil && result.UsesPackages && (!closed || !f.nested || servedBy(h.packages, f.want.Packages)) {
 		got = h.packagesFor(f) != nil || got
 	}
+	if result.UsesOwn {
+		h.askOwn(snap.Own, result.askOwn)
+	}
 	if got {
 		// The store calls this too, but maybe not yet.
 		h.datasetsChanged()

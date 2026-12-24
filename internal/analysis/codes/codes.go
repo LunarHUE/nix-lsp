@@ -25,6 +25,7 @@ func All() []string {
 		datadiag.CodeRemovedOption,
 		datadiag.CodeRenamedOption,
 		datadiag.CodeUnknownOption,
+		datadiag.CodeUnknownOptionRead,
 		datadiag.CodeUnknownPackage,
 		flake.CodeDanglingFollows,
 		flake.CodeFlakesOff,

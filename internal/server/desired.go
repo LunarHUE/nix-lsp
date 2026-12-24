@@ -57,6 +57,10 @@ type Result struct {
 	UsesPackages bool
 	// UsesGoFiles reports that they depend on Go files.
 	UsesGoFiles bool
+	// UsesOwn reports that they depend on the options of the workspace, and askOwn has
+	// the names to look for in its files.
+	UsesOwn bool
+	askOwn  []string
 
 	// names is the signature of a closed file, and stamp the content it is for. A
 	// file without a signature has the stamp 0.
@@ -160,9 +164,12 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 		result.UsesPackages = true
 		return nixpkgs.Packages
 	}
-	checks, err := snap.Open[path].check(ctx, file, nixpkgs.Options, nixpkgs.Releases, loaded)
+	checks, err := snap.Open[path].check(ctx, path, file, nixpkgs.Options, nixpkgs.Releases, snap.Own, loaded)
 	if err != nil {
 		return Result{}, err
+	}
+	if result.UsesOwn, result.askOwn = checks.usesOwn, checks.askOwn; result.UsesOwn {
+		key = "" // the options of the workspace are in other files
 	}
 	for _, found := range checks.data {
 		diagnostics = append(diagnostics, found.Diagnostic)
