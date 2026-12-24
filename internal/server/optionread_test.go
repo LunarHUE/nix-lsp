@@ -140,7 +140,7 @@ func TestOptionReads(t *testing.T) {
 		{"options from an import that is not there", `{ config, ... }: { a = config.flock.net.adress or 1; }`,
 			map[string]string{
 				"a.nix": `{ lib, ... }: { options.flock.net.address = lib.mkOption { }; }`,
-				"b.nix": `{ lib, ... }: { options.flock.net = import ./missing.nix { inherit lib; }; x = lib.mkOption; }`,
+				"b.nix": `{ lib, ... }: { options.flock.net = import ./missing.nix { inherit lib; }; config.x = lib.mkOption; }`,
 			}, nil},
 		{"the module imports a file that is not there", `{ config, ... }: { a = config.flock.net.adress or 1; }`,
 			map[string]string{"b.nix": `{ lib, ... }: { imports = [ ./missing.nix ]; options.flock.net.address = lib.mkOption { }; }`}, nil},
@@ -214,7 +214,7 @@ func TestOptionReadsFollowOtherFiles(t *testing.T) {
 		expect("declared with this name", false)
 		write("flock.nix", flockModule, 2)
 		expect("declared as before", true)
-		write("more.nix", `{ lib, ... }: { options.flock.update = import ./late.nix lib; x = lib.mkOption; }`, 2)
+		write("more.nix", `{ lib, ... }: { options.flock.update = import ./late.nix lib; config.x = lib.mkOption; }`, 2)
 		expect("other options are missing", false)
 		write("late.nix", `lib: { late = lib.mkOption { }; }`, 1)
 		expect("the missing file is there", true)

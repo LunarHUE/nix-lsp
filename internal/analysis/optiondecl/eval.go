@@ -115,6 +115,10 @@ type evaluator struct {
 	open []*thunk
 	// unreadTop is set if the first names of the module's options are not all known.
 	unreadTop bool
+	// files has the paths of the files whose whole value is a set.
+	files map[*set]string
+	// placing is set while emit looks for what is at a path of the options.
+	placing bool
 	// inside has the sets that emit is inside of and the types that describe is, as
 	// both can contain themselves.
 	inside map[any]bool
@@ -381,6 +385,9 @@ func (e *evaluator) selectName(v value, name string) value {
 		}
 		if t == nil || t.unsure {
 			return nil
+		}
+		if file := e.files[v]; file != "" && name == "options" && e.placing {
+			e.result.Parts = append(e.result.Parts, file)
 		}
 		return e.force(t)
 	case outside:
@@ -657,7 +664,18 @@ func (e *evaluator) call(f function, argument *thunk, called bool) value {
 			inner.names[name] = e.parameter(given, name, formal.ChildByFieldName("default"), inner)
 		}
 	}
-	return e.eval(f.node.ChildByFieldName("body"), inner)
+	v := e.eval(f.node.ChildByFieldName("body"), inner)
+	if f.node == syntax.Unwrap(f.env.src.Tree.Body()) {
+		e.ofFile(v, f.env.src)
+	}
+	return v
+}
+
+// ofFile notes that v is the value of a file.
+func (e *evaluator) ofFile(v value, src *Source) {
+	if s, ok := v.(*set); ok {
+		e.files[s] = src.Path
+	}
 }
 
 func (e *evaluator) parameter(given *set, name string, fallback syntax.Node, scope *env) *thunk {

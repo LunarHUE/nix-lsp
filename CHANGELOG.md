@@ -13,6 +13,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **No more red text in the hover of library functions and builtins.** The types and the
   results of examples were colored as broken Nix. Types are plain text now, and results
   are comments, as in `# => [ "xa" "yb" ]`.
+- **Options from a helper file show up only where you put them.** With
+  `options.my.vms = (import ./storage.nix { ... }).options`, nixls also listed the options
+  of `storage.nix` at the top level, where they do not exist.
 
 ### Added (2026-12-24)
 

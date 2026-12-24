@@ -44,8 +44,8 @@ type Result struct {
 	// Reads are the files that the options also come from, and Wants the names of the
 	// helper functions that were looked for.
 	Reads, Wants []string
-	// Parts are files that this one uses as submodules. What they declare is not at
-	// the top of any configuration.
+	// Parts are files that this one uses as submodules, or whose options it puts at a
+	// path of its own. What they declare is not at the top of any configuration.
 	Parts []string
 	// Unread are paths that may have options, or more of them, which nobody could read. A
 	// path is the name of an option or a group for sure.
@@ -64,7 +64,7 @@ type Place struct {
 
 // Extract returns the options that the modules in src declare.
 func Extract(src *Source, work Workspace) Result {
-	e := &evaluator{work: work, fuel: evalFuel, envs: map[syntax.Node]*env{}, helpers: map[string]value{}, inside: map[any]bool{}}
+	e := &evaluator{work: work, fuel: evalFuel, envs: map[syntax.Node]*env{}, helpers: map[string]value{}, files: map[*set]string{}, inside: map[any]bool{}}
 	seen := map[string]bool{}
 	emit := func(doc options.Doc) {
 		key := strings.Join(doc.Loc, "\x00")
@@ -101,7 +101,7 @@ func (e *evaluator) module(t *thunk, depth int, emit func(options.Doc)) {
 		return
 	}
 	s, ok := e.opened(v).(*set)
-	if !ok || s.option {
+	if !ok || s.option || !mayBeModule(s) {
 		return
 	}
 	before := len(e.result.Options)
@@ -121,6 +121,20 @@ func (e *evaluator) module(t *thunk, depth int, emit func(options.Doc)) {
 			e.depth--
 		}
 	}
+}
+
+// moduleNames are all that a module with options can have. Nix fails for any other name.
+var moduleNames = []string{"_class", "_file", "config", "disabledModules", "freeformType", "imports", "key", "meta", "options"}
+
+// mayBeModule reports whether s can be a module. A file can also return options for
+// another one to put somewhere, and other values next to them.
+func mayBeModule(s *set) bool {
+	for name := range s.attrs {
+		if !slices.Contains(moduleNames, name) {
+			return s.attrs["options"] == nil
+		}
+	}
+	return true
 }
 
 // importsKnown reports whether the source has everything that the module s consists of.
@@ -203,7 +217,10 @@ func sortedNames(s *set) []string { return slices.Sorted(maps.Keys(s.attrs)) }
 
 // emit walks an options set.
 func (e *evaluator) emit(path []string, t *thunk, emit func(options.Doc)) {
+	outer := e.placing
+	e.placing = len(path) > 0
 	s, ok := e.force(t).(*set)
+	e.placing = outer
 	if !ok || len(path) > maxPath || len(e.result.Options) >= maxOptions {
 		e.unread(path)
 		return
@@ -407,7 +424,9 @@ func (e *evaluator) load(path string) value {
 	}
 	e.result.Reads = append(e.result.Reads, src.Path)
 	body := src.Tree.Body()
-	return e.eval(body, e.envAt(src, body))
+	v := e.eval(body, e.envAt(src, body))
+	e.ofFile(v, src)
+	return v
 }
 
 // MaxHelpers is how many definitions of a helper function are worth a look.

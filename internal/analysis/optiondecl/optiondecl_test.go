@@ -267,6 +267,43 @@ func TestPartsAndReads(t *testing.T) {
 	}
 }
 
+// A file can return options for another one to put somewhere. They are no options at the
+// top of a configuration then.
+func TestFragments(t *testing.T) {
+	const fragment = "{ lib, cfg, ... }: { options.a = lib.mkEnableOption \"a\"; config.x = cfg.a; }"
+	for _, test := range []struct{ name, source, options, parts string }{
+		{"names that no module has", `{ lib, ... }: { options.a = lib.mkEnableOption "a"; manifest = 1; }`, "", ""},
+		{"all names of a module", `{ lib, ... }: { _class = "nixos"; _file = "x"; key = "x"; disabledModules = [ ]; imports = [ ]; meta = { }; freeformType = 1; config = { }; options.a = lib.mkEnableOption "a"; }`, "a: boolean = false", ""},
+		{"through a function", `{ config, lib, ... }: let get = file: import file { inherit lib; cfg = config.my; }; part = get ./part.nix; in { options.my = { b = part.options; }; config = part.config; }
+== part.nix
+` + fragment, "my.b.a: boolean = false", "part.nix"},
+		{"by name", `{ config, lib, ... }: let part = import ./part.nix { inherit lib; cfg = config.my; }; in { options.my = { inherit (part.options) a; }; }
+== part.nix
+` + fragment, "my.a: boolean = false", "part.nix"},
+		{"without a function", `{ options.my = (import ./part.nix).options; }
+== part.nix
+{ options.a = (import <nixpkgs/lib>).mkEnableOption "a"; }`, "my.a: boolean = false", "part.nix"},
+		{"a module that another one extends", `{ lib, ... }: let part = import ./part.nix { inherit lib; cfg = { }; }; in { options = part.options; }
+== part.nix
+` + fragment, "a: boolean = false", ""},
+		{"a module whose options are documented", `{ lib, ... }: let part = import ./part.nix { inherit lib; cfg = { }; }; in { options.my.c = lib.mkEnableOption "c"; config.docs = part.options; }
+== part.nix
+` + fragment, "my.c: boolean = false", ""},
+	} {
+		result := extract(t, test.source)
+		if got := summary(result.Options); got != test.options {
+			t.Errorf("%s: got options %q, want %q", test.name, got, test.options)
+		}
+		var parts []string
+		for _, path := range result.Parts {
+			parts = append(parts, filepath.Base(path))
+		}
+		if got := strings.Join(parts, " "); got != test.parts {
+			t.Errorf("%s: got parts %q, want %q", test.name, got, test.parts)
+		}
+	}
+}
+
 // A common word that is taken for a helper makes the server parse the whole workspace.
 func TestHelpers(t *testing.T) {
 	tree, err := syntax.Parse([]byte(`{ lib, ... }:
