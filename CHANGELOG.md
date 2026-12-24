@@ -5,6 +5,8 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+## 0.0.10 - 2026-12-24
+
 ### Fixed (2026-12-23)
 
 - **Highlighting is about ten times faster on large files.** Colors came late, and only
