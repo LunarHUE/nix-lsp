@@ -5,6 +5,8 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+## 0.0.12 - 2026-12-24
+
 ### Fixed (2026-12-24)
 
 - **nixls no longer offers a `follows` line that you decided against.** An input whose
