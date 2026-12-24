@@ -35,7 +35,7 @@ LanguageClient.prototype.stop = function (...args) {
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const lines = (file) => fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+const lines = (file) => fs.readFileSync(file, "utf8").split("\n").slice(0, -1).filter(Boolean);
 const starts = () => lines(log).length;
 const got = (name) => lines(received).map((line) => JSON.parse(line)).filter(({ method }) => method === name);
 

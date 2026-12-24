@@ -35,7 +35,7 @@ const extension = require("../out/extension.js");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const received = () =>
-  fs.readFileSync(messages, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  fs.readFileSync(messages, "utf8").split("\n").slice(0, -1).filter(Boolean).map((line) => JSON.parse(line));
 const ran = (command) =>
   received()
     .filter((m) => m.method === "workspace/executeCommand" && m.params.command === `nix-lsp.${command}`)

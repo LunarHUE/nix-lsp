@@ -35,7 +35,8 @@ const { commands, errors, messages, status, user, Uri } = editor;
 const extension = require("../../out/extension.js");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const lines = (file) => fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+// lines leaves out a last line that a server is still writing.
+const lines = (file) => fs.readFileSync(file, "utf8").split("\n").slice(0, -1).filter(Boolean);
 const folder = (name) => ({ uri: Uri.file(path.join(dir, name)), name: path.basename(name) });
 const file = (name) => Uri.file(path.join(dir, name));
 
