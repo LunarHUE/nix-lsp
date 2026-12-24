@@ -26,6 +26,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **A warning for an outdated `vendorHash`.** nixls says so when `go.mod`, `go.sum`,
   `package-lock.json`, `npm-shrinkwrap.json` or `Cargo.lock` changed since the last commit
   and `vendorHash`, `npmDepsHash` or `cargoHash` did not (`outdated-hash`).
+- **Shell colors in more places:** the scripts of `writeShellApplication` and `runCommand`,
+  `writeShellScript` with any name, and `commands` and `preCommands`. A string inside a
+  `${...}` no longer ends the colors of the script around it.
 
 ## 0.0.11 - 2026-12-24
 

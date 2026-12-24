@@ -270,8 +270,8 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   [Evaluating your configuration](#evaluating-your-configuration).
 - Editor niceties from the bundled extension: full TextMate syntax highlighting
   with embedded-bash regions in shebang strings, `script`/`shellHook` attrs,
-  and `writeShellScript(Bin)` calls; `flake.lock` highlighted as JSON; Nix file
-  icons.
+  and calls of `writeShellScript(Bin)`, `writeShellApplication` and `runCommand`;
+  `flake.lock` highlighted as JSON; Nix file icons.
 - Workspace symbol search (`Ctrl+T`) over let/rec/attribute bindings in every
   `.nix` file (case-insensitive substring match, results capped at 128).
 - Automatic diagnostics refresh on external file changes and branch switches,

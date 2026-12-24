@@ -14,6 +14,9 @@
     "expression": {
       "patterns": [
         {
+          "include": "source.nix.embedded-shell#calls"
+        },
+        {
           "include": "#parens-and-cont"
         },
         {
@@ -70,6 +73,9 @@
       "begin": "(?=.?)",
       "end": "(?=([\\])};,]|(?<![\\w-])(?<!\\w')(else|then)(?![\\w'-])))",
       "patterns": [
+        {
+          "include": "source.nix.embedded-shell#calls"
+        },
         {
           "include": "#parens"
         },

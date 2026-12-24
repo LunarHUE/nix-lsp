@@ -6,15 +6,12 @@
   "patterns": [
     {
       "include": "#attr-shell"
-    },
-    {
-      "include": "#call-shell"
     }
   ],
   "repository": {
     "attr-shell": {
-      "comment": "Trigger B: a binding whose last attrpath segment is a well-known script-carrying name, valued by an indented string. Alternation is a single alphabetical group covering: systemd/service hooks (script, preStart/postStart, preStop/postStop, extraCommands, extraStopCommands, reload), shell init options (shellHook, shellInit, interactiveShellInit, loginShellInit, promptInit, initExtra, bashrcExtra, profileExtra, envExtra, logoutExtra), and stdenv builder phases (*Phase plus the pre*/post* family). Known approximation: programs.fish.* init options get bash coloring — the trigger sees only the attr name; acceptable. `text` and systemd Exec* are deliberately absent (arbitrary content / command lines, not scripts). CRITICAL SHAPE: the attr name lives in a LOOKBEHIND, so the match begins at the `=`. The host must tokenize the name itself: its attrset-or-function rule disambiguates attrset-vs-function via a zero-width lookahead at the first binding's name and then pushes the region that owns the closing `}` — if this rule consumed the name (an L: injection wins that tie), a trigger attr as FIRST binding of a multi-line attrset would desync the host and render the closing `}` invalid.illegal. Starting at `=` lets the host's disambiguation and #attribute-name run first (scoping the name as entity.other.attribute-name.multipart.nix), then this rule takes over. Oniguruma accepts variable-length alternation of fixed strings in lookbehind but NOT a nested (?<!) — hence the (?:^|[^\\w'-]) prefix guard for exact-segment semantics on Nix identifiers (which may contain ' and -): `foo.shellInit` fires; `shellInitFor`, `notAShellInit`, `my-shellInit`, `descript` do not (the \\s*= after the lookbehind implicitly rejects names extended to the right). The (?=\\s*=\\s*'') in front changes no match. It is there for speed: without it the engine tries every name at every character of the file. This rule still consumes the `=`, so the host never opens its binding region — therefore the end must also consume the trailing `;` (scoped exactly as the host would: punctuation.terminator.bind.nix) so the host resumes at a clean binding boundary instead of seeing a stray `;` (which it scopes invalid.illegal).",
-      "begin": "(?=\\s*=\\s*'')(?<=(?:^|[^\\w'-])(?:bashrcExtra|buildPhase|checkPhase|configurePhase|distPhase|envExtra|extraCommands|extraStopCommands|fixupPhase|initExtra|installCheckPhase|installPhase|interactiveShellInit|loginShellInit|logoutExtra|patchPhase|postBuild|postCheck|postConfigure|postDist|postFixup|postInstall|postPatch|postStart|postStop|preBuild|preCheck|preConfigure|preDist|preFixup|preInstall|prePatch|preStart|preStop|profileExtra|promptInit|reload|script|shellHook|shellInit|unpackPhase))\\s*(=)\\s*('')",
+      "comment": "Trigger B: a binding whose last attrpath segment is a well-known script-carrying name, valued by an indented string. Alternation is a single alphabetical group covering: systemd/service hooks (script, preStart/postStart, preStop/postStop, extraCommands, extraStopCommands, reload), shell init options (shellHook, shellInit, interactiveShellInit, loginShellInit, promptInit, initExtra, bashrcExtra, profileExtra, envExtra, logoutExtra), stdenv builder phases (*Phase plus the pre*/post* family), and commands and preCommands, which helpers around runCommand take. Known approximation: programs.fish.* init options get bash coloring — the trigger sees only the attr name; acceptable. `text` and systemd Exec* are deliberately absent (arbitrary content / command lines, not scripts); #call-app colors the `text` of writeShellApplication. CRITICAL SHAPE: the attr name lives in a LOOKBEHIND, so the match begins at the `=`. The host must tokenize the name itself: its attrset-or-function rule disambiguates attrset-vs-function via a zero-width lookahead at the first binding's name and then pushes the region that owns the closing `}` — if this rule consumed the name (an L: injection wins that tie), a trigger attr as FIRST binding of a multi-line attrset would desync the host and render the closing `}` invalid.illegal. Starting at `=` lets the host's disambiguation and #attribute-name run first (scoping the name as entity.other.attribute-name.multipart.nix), then this rule takes over. Oniguruma accepts variable-length alternation of fixed strings in lookbehind but NOT a nested (?<!) — hence the (?:^|[^\\w'-]) prefix guard for exact-segment semantics on Nix identifiers (which may contain ' and -): `foo.shellInit` fires; `shellInitFor`, `notAShellInit`, `my-shellInit`, `descript` do not (the \\s*= after the lookbehind implicitly rejects names extended to the right). The (?=\\s*=\\s*'') in front changes no match. It is there for speed: without it the engine tries every name at every character of the file. This rule still consumes the `=`, so the host never opens its binding region — therefore the end must also consume the trailing `;` (scoped exactly as the host would: punctuation.terminator.bind.nix) so the host resumes at a clean binding boundary instead of seeing a stray `;` (which it scopes invalid.illegal).",
+      "begin": "(?=\\s*=\\s*'')(?<=(?:^|[^\\w'-])(?:bashrcExtra|buildPhase|checkPhase|commands|configurePhase|distPhase|envExtra|extraCommands|extraStopCommands|fixupPhase|initExtra|installCheckPhase|installPhase|interactiveShellInit|loginShellInit|logoutExtra|patchPhase|postBuild|postCheck|postConfigure|postDist|postFixup|postInstall|postPatch|postStart|postStop|preBuild|preCheck|preCommands|preConfigure|preDist|preFixup|preInstall|prePatch|preStart|preStop|profileExtra|promptInit|reload|script|shellHook|shellInit|unpackPhase))\\s*(=)\\s*('')",
       "beginCaptures": {
         "1": {
           "name": "keyword.operator.bind.nix"
@@ -35,24 +32,174 @@
       "contentName": "meta.embedded.block.shellscript",
       "patterns": [
         {
-          "include": "#shell-last-line"
+          "include": "#shell-lines"
         },
         {
-          "include": "#shell-lines"
+          "include": "#shell-open-interpolation"
+        },
+        {
+          "include": "#shell-text"
+        }
+      ]
+    },
+    "calls": {
+      "comment": "Calls that take a script. The Nix grammar includes this where an expression can stand. It is not injected, because an injected rule also starts inside strings, where the arguments of a call would run past the end of the string. The rules start at the name of the function, so the engine finds them with a plain text search.",
+      "patterns": [
+        {
+          "include": "#call-shell"
+        },
+        {
+          "include": "#call-app"
         }
       ]
     },
     "call-shell": {
-      "comment": "Trigger C: writeShellScript/writeShellScriptBin calls — the body is shell even without a #! (the builder adds it at build time). Owns the ''...'' delimiters like attr-shell, but must NOT consume the trailing `;`: here the host DID tokenize `name =` and opened its binding region (which ends at `;`), so the host needs the `;` to close it — consuming it would desync the host. Deliberately does not trigger on bare `text = ''` attrs (arbitrary file content, too many false positives), so writeShellApplication bodies stay unhighlighted.",
-      "begin": "\\b(writeShellScript|writeShellScriptBin)\\b\\s*(\"[^\"]*\")\\s*('')",
+      "comment": "Trigger C: the '' string among the arguments of runCommand and writeShellScript is a script. The arguments before it can be anything and can span lines, so this rule reads them one by one, and ends where the expression ends. After the script, or at something that is not an argument, #expression-cont of the Nix grammar goes on.",
+      "begin": "\\b(runCommand|runCommandCC|runCommandLocal|runCommandNoCC|writeShellScript|writeShellScriptBin)(?![\\w'-])",
       "beginCaptures": {
         "1": {
           "name": "variable.parameter.name.nix"
+        }
+      },
+      "end": "(?=([\\])};,]|(?<![\\w-])(?<!\\w')(else|then)(?![\\w'-])))",
+      "patterns": [
+        {
+          "include": "source.nix#comment"
+        },
+        {
+          "begin": "(?='')",
+          "end": "(?=([\\])};,]|(?<![\\w-])(?<!\\w')(else|then)(?![\\w'-])))",
+          "patterns": [
+            {
+              "include": "#shell-string"
+            },
+            {
+              "include": "source.nix#expression-cont"
+            }
+          ]
+        },
+        {
+          "include": "source.nix#string-quoted"
+        },
+        {
+          "include": "source.nix#parens"
+        },
+        {
+          "include": "#argument-set"
+        },
+        {
+          "match": "\\b[a-zA-Z_][\\w'-]*(?:\\.[a-zA-Z_][\\w'-]*)*",
+          "name": "variable.parameter.name.nix"
+        },
+        {
+          "begin": "(?=[^\\s\\w'\\\"({#])",
+          "end": "(?=([\\])};,]|(?<![\\w-])(?<!\\w')(else|then)(?![\\w'-])))",
+          "patterns": [
+            {
+              "include": "source.nix#expression-cont"
+            }
+          ]
+        }
+      ]
+    },
+    "call-app": {
+      "comment": "Trigger D: `text` directly in the set given to writeShellApplication. Elsewhere `text` is mostly plain text. This rule owns the braces of the set, so a `text` in a set further in does not count.",
+      "begin": "\\bwriteShellApplication(?=\\s*(?:rec\\b\\s*)?(?:\\{|$))",
+      "beginCaptures": {
+        "0": {
+          "name": "variable.parameter.name.nix"
+        }
+      },
+      "end": "(?=([\\])};,]|(?<![\\w-])(?<!\\w')(else|then)(?![\\w'-])))",
+      "patterns": [
+        {
+          "include": "source.nix#comment"
+        },
+        {
+          "match": "\\brec(?![\\w'-])",
+          "name": "keyword.other.nix"
+        },
+        {
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.attrset.nix"
+            }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.attrset.nix"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#app-text"
+            },
+            {
+              "include": "source.nix#attrset-contents"
+            }
+          ]
+        },
+        {
+          "begin": "(?=[^\\s{#])",
+          "end": "(?=([\\])};,]|(?<![\\w-])(?<!\\w')(else|then)(?![\\w'-])))",
+          "patterns": [
+            {
+              "include": "source.nix#expression-cont"
+            }
+          ]
+        }
+      ]
+    },
+    "app-text": {
+      "begin": "\\b(text)\\s*(=)",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.other.attribute-name.multipart.nix"
         },
         "2": {
-          "name": "string.quoted.double.nix"
+          "name": "keyword.operator.bind.nix"
+        }
+      },
+      "end": ";",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.terminator.bind.nix"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#shell-string"
         },
-        "3": {
+        {
+          "include": "source.nix#expression"
+        }
+      ]
+    },
+    "argument-set": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.attrset.nix"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.attrset.nix"
+        }
+      },
+      "patterns": [
+        {
+          "include": "source.nix#attrset-contents"
+        }
+      ]
+    },
+    "shell-string": {
+      "begin": "''",
+      "beginCaptures": {
+        "0": {
           "name": "string.quoted.other.nix punctuation.definition.string.other.start.nix"
         }
       },
@@ -65,29 +212,59 @@
       "contentName": "meta.embedded.block.shellscript",
       "patterns": [
         {
-          "include": "#shell-last-line"
+          "include": "#shell-lines"
         },
         {
-          "include": "#shell-lines"
+          "include": "#shell-open-interpolation"
+        },
+        {
+          "include": "#shell-text"
         }
       ]
     },
     "shell-lines": {
-      "comment": "Per-line shell wrapper used inside attr-shell and call-shell. Its while condition fails on the line that holds the closing '' and force-pops any shell rule the shell grammar left open across the line boundary, so control returns to the outer rule whose end consumes the ''. The begin is anchored at line-start (^) so source.shell sees ^ on the region's first content line (its ^-anchored statement rules consume the indent themselves). Both use the same guard: it reads the line as Nix string text, skipping the escapes ''$ ''' ''\\x and one-line ${...}, and fails if an unescaped '' follows. #shell-last-line handles the text before that ''.",
-      "begin": "^(?!(?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*''(?!['$\\\\]))",
-      "while": "^(?!(?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*''(?!['$\\\\]))",
+      "comment": "The lines that are shell from start to end. The while condition closes every shell rule that is still open, such as a quote, before a line that holds the closing '' or a ${ that ends on a later line. Such a line, and the Nix after the ${, belongs to the rules below, which count the braces and strings. The condition reads the line as Nix string text and skips the escapes ''$ ''' ''\\x and a ${...} that ends on the line. The begin is anchored at ^ so that source.shell sees the start of the line.",
+      "begin": "^(?!(?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*(?:''(?!['$\\\\])|\\$\\{(?!(?:[^{}]|\\{[^{}]*\\})*\\})))",
+      "while": "^(?!(?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*(?:''(?!['$\\\\])|\\$\\{(?!(?:[^{}]|\\{[^{}]*\\})*\\})))",
       "patterns": [
         {
           "include": "#shell-body"
         }
       ]
     },
-    "shell-last-line": {
-      "comment": "The last content line when the closing '' is on the same line, as in `cp a b'';`. #shell-lines refuses that line, so this match gives the text before the '' to the shell grammar. A capture cannot leave a shell rule open past its text, so the outer rule always sees the ''.",
-      "match": "^((?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*)(?=''(?!['$\\\\]))",
+    "shell-open-interpolation": {
+      "comment": "Text up to a ${ that ends on a later line, and the Nix in it. No shell rule can be open here, so a '' string inside the ${...} cannot end the outer string.",
+      "begin": "((?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))*)(\\$\\{(?!(?:[^{}]|\\{[^{}]*\\})*\\}))",
+      "beginCaptures": {
+        "1": {
+          "patterns": [
+            {
+              "include": "#shell-body"
+            }
+          ]
+        },
+        "2": {
+          "name": "meta.embedded.expression.nix punctuation.section.embedded.begin.nix"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "meta.embedded.expression.nix punctuation.section.embedded.end.nix"
+        }
+      },
+      "contentName": "meta.embedded.expression.nix",
+      "patterns": [
+        {
+          "include": "source.nix"
+        }
+      ]
+    },
+    "shell-text": {
+      "comment": "Text up to the closing '' on the same line, as in `cp a b'';`, and text up to the end of the line where the line did not start as shell. A capture cannot leave a shell rule open past its text, so the outer rule always sees the ''.",
+      "match": "((?:''(?:['$]|\\\\.)|\\$\\{(?:[^{}]|\\{[^{}]*\\})*\\}|'(?!')|[^'$]|\\$(?!\\{))+)(?=''(?!['$\\\\])|$)",
       "captures": {
         "1": {
-          "name": "meta.embedded.block.shellscript",
           "patterns": [
             {
               "include": "#shell-body"
