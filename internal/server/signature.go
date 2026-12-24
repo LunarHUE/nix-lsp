@@ -55,13 +55,13 @@ func (h *Handler) signatureHelp(ctx context.Context, params json.RawMessage) (an
 	}
 	label := help.Label()
 	info := SignatureInformation{Label: label.Text, Parameters: []ParameterInformation{}}
-	text := signature.Summary(help.Function.Doc)
+	text := colorable(signature.Summary(help.Function.Doc))
 	if help.Function.Type != "" {
-		text = strings.TrimSpace(nixFence(help.Function.Type) + "\n\n" + text)
+		text = strings.TrimSpace(plainFence(help.Function.Type) + "\n\n" + text)
 	}
 	info.Documentation = markdown(text)
 	for i, part := range label.Parts {
-		info.Parameters = append(info.Parameters, ParameterInformation{Label: part, Documentation: markdown(label.Docs[i])})
+		info.Parameters = append(info.Parameters, ParameterInformation{Label: part, Documentation: markdown(colorable(label.Docs[i]))})
 	}
 	return &SignatureHelp{Signatures: []SignatureInformation{info}, ActiveParameter: label.Active}, nil
 }
@@ -167,7 +167,7 @@ func (h *Handler) argumentHover(ctx context.Context, doc *document, file *scopes
 	}
 	parts := []string{nixFence(text), kind + " of `" + help.Function.Name + "`."}
 	if f.Doc != "" {
-		parts = append(parts, f.Doc)
+		parts = append(parts, colorable(f.Doc))
 	}
 	if value := valueHoverAt(file, pos); value != nil {
 		parts = append(parts, "---", value.Contents.Value)

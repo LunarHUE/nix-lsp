@@ -42,7 +42,7 @@ func libMarkdown(d dialect.Dialect, path []string) string {
 			return ""
 		}
 		if entry.Fallback {
-			return strings.TrimSpace(nixFence(strings.Join(append([]string{name}, b.Args...), " ")) + "\n\n" + b.Doc())
+			return strings.TrimSpace(nixFence(strings.Join(append([]string{name}, b.Args...), " ")) + "\n\n" + colorable(b.Doc()))
 		}
 		return builtinMarkdown(d, b, name)
 	}
@@ -55,10 +55,10 @@ func libMarkdown(d dialect.Dialect, path []string) string {
 	}
 	parts := []string{nixFence(name)}
 	if entry.Type != "" {
-		parts = append(parts, nixFence(entry.Type))
+		parts = append(parts, plainFence(entry.Type))
 	}
 	if entry.Doc != "" {
-		parts = append(parts, smallHeadings(entry.Doc))
+		parts = append(parts, smallHeadings(colorable(entry.Doc)))
 	}
 	return strings.Join(parts, "\n\n")
 }

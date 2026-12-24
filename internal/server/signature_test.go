@@ -209,7 +209,7 @@ func TestLibHover(t *testing.T) {
 				t.Errorf("%s: %q is not in %q", tc.src, want, got)
 			}
 		}
-		if strings.Contains(got, "\n# ") {
+		if strings.Contains(strings.ReplaceAll(got, "\n# =>", ""), "\n# ") {
 			t.Errorf("%s: %q has a large heading", tc.src, got)
 		}
 	}

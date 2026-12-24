@@ -364,7 +364,7 @@ func builtinMarkdown(d dialect.Dialect, b *dialect.Builtin, name string) string 
 		parts = append(parts, "Not available here: "+lacks.Reason+".")
 	}
 	if doc := b.Doc(); doc != "" {
-		parts = append(parts, doc)
+		parts = append(parts, colorable(doc))
 	}
 	return strings.Join(parts, "\n\n")
 }

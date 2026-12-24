@@ -10,6 +10,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **nixls no longer offers a `follows` line that you decided against.** An input whose
   comment talks about `follows` keeps its own copy, and so does one that would move to
   another branch while the flake has the right branch under another name.
+- **No more red text in the hover of library functions and builtins.** The types and the
+  results of examples were colored as broken Nix. Types are plain text now, and results
+  are comments, as in `# => [ "xa" "yb" ]`.
 
 ## 0.0.11 - 2026-12-24
 
