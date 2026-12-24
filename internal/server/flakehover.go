@@ -65,7 +65,7 @@ func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error
 	if hover := h.callHover(ctx, doc, file, pos); hover != nil {
 		return withSources(hover, doc, file, pos), nil
 	}
-	if hover := h.packageHover(doc, file, pos); hover != nil {
+	if hover := h.packageHover(ctx, doc, file, pos); hover != nil {
 		return withSources(hover, doc, file, pos), nil
 	}
 	if hover := h.optionHover(ctx, doc, file, pos); hover != nil {

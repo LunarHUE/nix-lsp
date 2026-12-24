@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -44,9 +45,25 @@ func NewPool[T Index](spec Spec[T], fetch Fetcher, dir string, linger time.Durat
 
 // Snapshot is Store.Snapshot for channel. The data may still be on its way.
 func (p *Pool[T]) Snapshot(channel string) *Snapshot[T] {
+	if store := p.store(channel); store != nil {
+		return store.Snapshot()
+	}
+	return nil
+}
+
+// Wait is Store.Wait for channel.
+func (p *Pool[T]) Wait(ctx context.Context, channel string) (*Snapshot[T], error) {
+	if store := p.store(channel); store != nil {
+		return store.Wait(ctx)
+	}
+	return nil, nil
+}
+
+// store returns the store of channel, or nil after Close.
+func (p *Pool[T]) store(channel string) *Store[T] {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.closed {
-		p.mu.Unlock()
 		return nil
 	}
 	have := p.stores[channel]
@@ -59,8 +76,7 @@ func (p *Pool[T]) Snapshot(channel string) *Snapshot[T] {
 	if p.timer == nil {
 		p.timer = time.AfterFunc(p.linger, p.trim)
 	}
-	p.mu.Unlock()
-	return have.store.Snapshot()
+	return have.store
 }
 
 // Loaded is Store.Loaded for channel.

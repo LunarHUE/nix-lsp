@@ -2,6 +2,7 @@ package scopes
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -147,4 +148,35 @@ func (f *File) packageSet(expr syntax.Node) ([]string, bool) {
 	}
 	expr = syntax.Unwrap(expr)
 	return nil, !isSet(o) && expr.Kind() == "variable_expression" && expr.Text() == "pkgs"
+}
+
+// OtherPackageNameAt returns the name at pos if it is selected from something that by
+// its name is a package set, such as `pkgsGo.go` or `rc.pkgs.jq`, and the file does not
+// say what that is. set is how the file spells it. It can be another nixpkgs than the
+// one of the project.
+func (f *File) OtherPackageNameAt(tree *syntax.Tree, pos syntax.Position) (name Name, set string, ok bool) {
+	name, ok = NameAt(tree, pos)
+	base := syntax.Unwrap(name.Base)
+	if !ok || len(name.Path) == 0 || base.Kind() != "variable_expression" {
+		return Name{}, "", false
+	}
+	if o := f.Origin(base); isSet(o) || o.Kind != OriginUnknown && o.Kind != OriginImport {
+		return Name{}, "", false
+	}
+	names := append([]string{base.Text()}, name.Path...)
+	for i := len(names) - 2; i >= 0; i-- {
+		if namesPackageSet(names[i]) {
+			name.Path = names[i+1:]
+			return name, strings.Join(names[:i+1], "."), true
+		}
+	}
+	return Name{}, "", false
+}
+
+// namesPackageSet accepts pkgs, pkgsGo, clusterPkgs and clusterPkgs2505.
+func namesPackageSet(name string) bool {
+	if rest, ok := strings.CutPrefix(name, "pkgs"); ok {
+		return rest == "" || rest[0] < 'a' || rest[0] > 'z'
+	}
+	return strings.HasSuffix(strings.TrimRight(name, "0123456789"), "Pkgs")
 }

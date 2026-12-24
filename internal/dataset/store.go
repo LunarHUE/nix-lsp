@@ -100,6 +100,7 @@ type Store[T Index] struct {
 	asked  bool               // Snapshot was called, so a want is worth loading
 	cancel context.CancelFunc // stops the current writer; nil before the first one
 	local  chan struct{}      // closed when the current writer has tried its local file
+	tried  chan struct{}      // closed when the current writer has data or has failed once
 	done   chan struct{}      // closed when the current writer has returned
 	closed bool
 }
@@ -130,6 +131,40 @@ func (s *Store[T]) Snapshot() *Snapshot[T] {
 		<-local
 	}
 	return s.snap.Load()
+}
+
+// ErrUnavailable is why Wait has no data: the load failed. The store tries again.
+var ErrUnavailable = errors.New("the data could not be loaded")
+
+// Wait is Snapshot, but it also waits for a download until ctx ends. It does not wait
+// for the next attempt after one that failed. Without anything to load it returns nil
+// and no error.
+func (s *Store[T]) Wait(ctx context.Context) (*Snapshot[T], error) {
+	for {
+		if snap := s.Snapshot(); snap != nil {
+			return snap, nil
+		}
+		s.mu.Lock()
+		tried, closed := s.tried, s.closed
+		s.mu.Unlock()
+		if tried == nil || closed {
+			return nil, nil
+		}
+		select {
+		case <-tried:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		s.mu.Lock()
+		same := s.tried == tried // else Want chose something else meanwhile
+		s.mu.Unlock()
+		if same {
+			if snap := s.snap.Load(); snap != nil {
+				return snap, nil
+			}
+			return nil, ErrUnavailable
+		}
+	}
 }
 
 // Loaded returns the published snapshot, or nil. It neither blocks nor starts a
@@ -197,27 +232,30 @@ func (s *Store[T]) startLocked() {
 		s.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	w, local, done := s.want, make(chan struct{}), make(chan struct{})
-	s.cancel, s.local, s.done = cancel, local, done
+	w, local, tried, done := s.want, make(chan struct{}), make(chan struct{}), make(chan struct{})
+	s.cancel, s.local, s.tried, s.done = cancel, local, tried, done
 	go func() {
 		defer close(done)
 		if previous != nil {
 			<-previous
 		}
-		s.serve(ctx, w, sync.OnceFunc(func() { close(local) }))
+		s.serve(ctx, w, sync.OnceFunc(func() { close(local) }), sync.OnceFunc(func() { close(tried) }))
 	}()
 }
 
 // serve keeps w loaded until ctx ends: cached copy first, then a load whenever
 // one is due, with growing pauses after failures. It calls local once it has tried
-// the file on this machine, or when it stops.
-func (s *Store[T]) serve(ctx context.Context, w want, local func()) {
+// the file on this machine, and tried once it has data or a load has failed. It also
+// calls both when it stops.
+func (s *Store[T]) serve(ctx context.Context, w want, local, tried func()) {
+	defer tried()
 	defer local()
 	due := time.Now()
 	if w.path == "" {
 		s.sweep()
 		if ix, fetched, err := s.readCache(w.id.Channel); err == nil {
 			s.publish(ctx, ix)
+			tried()
 			due = fetched.Add(s.spec.TTL)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			s.logf("ignoring cache for %s: %v", w.id.Channel, err)
@@ -235,6 +273,7 @@ func (s *Store[T]) serve(ctx context.Context, w want, local func()) {
 		}
 		err := s.load(ctx, w)
 		local()
+		tried()
 		switch {
 		case ctx.Err() != nil:
 			return

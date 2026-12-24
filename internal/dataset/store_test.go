@@ -587,3 +587,47 @@ func TestChannelsFetcher(t *testing.T) {
 		t.Error("status 404 is not an error")
 	}
 }
+
+// A new choice while Wait waits must not end it with the old one's fate.
+func TestWaitFollowsTheChoice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := &source{}
+		src.set(func(ctx context.Context, channel, _ string) (io.ReadCloser, error) {
+			if channel == "old" {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			time.Sleep(time.Second)
+			return io.NopCloser(strings.NewReader(goodBody)), nil
+		})
+		s := New(testSpec(), src.fetch, t.TempDir(), func() {})
+		defer s.Close()
+		if snap, err := s.Wait(t.Context()); snap != nil || err != nil {
+			t.Fatalf("Wait without a choice = %v, %v", snap, err)
+		}
+		s.Want(ID{Channel: "old"})
+		time.AfterFunc(time.Second, func() { s.Want(ID{Channel: "new"}) })
+		snap, err := s.Wait(t.Context())
+		if err != nil || snap == nil || snap.ID.Channel != "new" {
+			t.Fatalf("Wait = %+v, %v; want the new channel", snap, err)
+		}
+	})
+}
+
+func TestWaitEndsWithTheFirstFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := &source{}
+		src.fail()
+		s := New(testSpec(), src.fetch, t.TempDir(), func() {})
+		defer s.Close()
+		s.Want(ID{Channel: "c"})
+		if snap, err := s.Wait(t.Context()); snap != nil || !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("Wait = %v, %v; want ErrUnavailable", snap, err)
+		}
+		src.serve(goodBody)
+		time.Sleep(retryMin + time.Second)
+		if snap, err := s.Wait(t.Context()); snap == nil || err != nil {
+			t.Fatalf("Wait after a retry = %v, %v", snap, err)
+		}
+	})
+}

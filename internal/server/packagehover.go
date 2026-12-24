@@ -1,47 +1,103 @@
 package server
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
+// packageHoverWait is how long a hover waits for the package data to download. That
+// takes a few seconds and happens once per channel, and the editor shows that the
+// hover is loading.
+const packageHoverWait = 10 * time.Second
+
 // packageHover answers a package-version hover for a nixpkgs attribute named in
 // any workspace .nix file: after `pkgs.` or another name for it, in or from an
-// `inherit (pkgs)`, and under a `with pkgs;`. It resolves the
-// attribute under pos, looks it up in the loaded channel-packages index, and
-// renders the package's name, version, and description as markdown, plus a
-// provenance line when the dataset's channel is known. It returns nil when the
-// index is not loaded, the position names no nixpkgs attribute, or the attr is
-// not a known package, so the hover degrades to null.
-func (h *Handler) packageHover(doc *document, file *scopes.File, pos syntax.Position) *Hover {
+// `inherit (pkgs)`, and under a `with pkgs;`. It shows the package's name, version and
+// description, and the channel that the data is from. Below a package, such as on
+// `jq.dev`, it shows the package. Names that are no package, such as `runCommand`,
+// come from the well-known table, which needs no data. It returns nil when the data is
+// off or nothing knows the name.
+func (h *Handler) packageHover(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position) *Hover {
 	name, ok := file.PackageNameAt(doc.tree, pos)
+	other := ""
 	if !ok {
-		return nil
-	}
-	// Only now, so that a hover on something else does not load the packages.
-	data := h.packagesFor(doc.snap.flakeOf(doc.path))
-	if data == nil {
-		return nil
-	}
-	channel := data.ID.Channel
-	pkg, ok := data.Index.Lookup(name.Path)
-	if !ok {
-		// Not in the dataset: fall back to the curated well-known table of stable
-		// non-derivation attrs (runtimeShell, lib, callPackage, ...), which never
-		// appear in packages.json because they are not derivations. They are not
-		// channel data either.
-		channel = ""
-		if pkg, ok = packages.Wellknown(strings.Join(name.Path, ".")); !ok {
+		if name, other, ok = file.OtherPackageNameAt(doc.tree, pos); !ok {
 			return nil
 		}
 	}
-	return &Hover{
-		Contents: MarkupContent{Kind: "markdown", Value: packageHoverMarkdown(pkg, channel)},
-		Range:    toProtocolRange(name.Range),
+	hover := func(text string) *Hover { return wrapValueHover(text, name.Range) }
+	attr := strings.Join(name.Path, ".")
+	known, isKnown := packages.Wellknown(attr)
+	// Only now, so that a hover on something else does not load the packages.
+	f := doc.snap.flakeOf(doc.path)
+	data := h.packagesFor(f)
+	if data == nil {
+		if isKnown {
+			return hover(known.Markdown())
+		}
+		ctx, cancel := context.WithTimeout(ctx, packageHoverWait)
+		defer cancel()
+		var id dataset.ID
+		var err error
+		if data, id, err = h.packagesWait(ctx, doc.path, f); err != nil {
+			return hover(noPackagesMarkdown(attr, id.Channel, err))
+		}
+		if data == nil {
+			return nil
+		}
 	}
+	pkg, below := lookupPackage(data.Index, name.Path)
+	if pkg == nil || len(below) > 0 && isKnown {
+		// These are not derivations, so the data does not have them.
+		if isKnown {
+			return hover(known.Markdown())
+		}
+		return nil
+	}
+	text := ""
+	if len(below) > 0 {
+		text = codeSpan(packages.JoinAttr(below)) + " of "
+	}
+	if other != "" {
+		described := *pkg
+		described.Version = ""
+		text += described.Markdown() + "\n\n*" + codeSpan(other) + " can be another nixpkgs than the project's, so nixls does not know the version*"
+	} else {
+		text += packageHoverMarkdown(pkg, data.ID.Channel)
+	}
+	return hover(text)
+}
+
+// lookupPackage finds the package that path names or leads into, and the names below it.
+func lookupPackage(index *packages.Index, path []string) (pkg *packages.Doc, below []string) {
+	for n := len(path); n > 0; n-- {
+		if pkg, ok := index.Lookup(path[:n]); ok {
+			return pkg, slices.Clip(path[n:])
+		}
+	}
+	return nil, nil
+}
+
+// noPackagesMarkdown says why a package has no description. An empty hover would look
+// as if nixls did not work.
+func noPackagesMarkdown(attr, channel string, err error) string {
+	of := ""
+	if channel != "" {
+		of = " for " + channel
+	}
+	why := "nixls could not download the package data" + of + ". It will try again."
+	if !errors.Is(err, dataset.ErrUnavailable) {
+		why = "nixls is still downloading the package data" + of + ". Hover again in a moment."
+	}
+	return "**" + attr + "**\n\n*" + why + "*"
 }
 
 // packageHoverMarkdown renders a package Doc plus, when channel is not "", a

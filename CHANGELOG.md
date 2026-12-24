@@ -5,6 +5,19 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+### Fixed (2026-12-24)
+
+- **Hovering a package no longer shows nothing.** The first hover in a project was empty
+  until the package data had downloaded, which takes a few seconds. The hover now waits
+  for it, and says so if the data is slow or cannot be downloaded.
+
+### Added (2026-12-24)
+
+- **Hover on more names in `pkgs`:** helpers such as `runCommand`, `linkFarm` and
+  `formats.json` with their arguments, `stdenv.hostPlatform.system`, attributes of a
+  package such as `jq.dev`, and other package sets such as `clusterPkgs.restic`. nixls does
+  not know which nixpkgs another set is, so it leaves out the version there.
+
 ## 0.0.10 - 2026-12-24
 
 ### Fixed (2026-12-23)

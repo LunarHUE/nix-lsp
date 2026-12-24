@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"slices"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
@@ -64,6 +65,34 @@ func (h *Handler) optionsFor(f *flakeData) *dataset.Snapshot[*options.Index] {
 // packagesFor is optionsFor for the packages.
 func (h *Handler) packagesFor(f *flakeData) *dataset.Snapshot[*packages.Index] {
 	return ask(h.packages, h.nestedPackages, f, f.want.Packages, f.Packages)
+}
+
+// packagesWait is packagesFor for the file at path, but it also waits for a download
+// until ctx ends. The error says why there is no data. Both are nil when the user
+// turned the packages off. The ID names the data that is wanted.
+func (h *Handler) packagesWait(ctx context.Context, path string, f *flakeData) (*dataset.Snapshot[*packages.Index], dataset.ID, error) {
+	if f.nested && f.want.Packages.Channel == "" {
+		// Its lock is read when the files are listed.
+		if err := h.keeper.WaitIdle(ctx); err != nil {
+			return nil, dataset.ID{}, err
+		}
+		f = h.session.Snapshot().flakeOf(path)
+	}
+	if data := h.packagesFor(f); data != nil {
+		return data, data.ID, nil
+	}
+	id := h.packages.Wanted()
+	var err error
+	if f.nested && !servedBy(h.packages, f.want.Packages) {
+		id = f.want.Packages
+		_, err = h.nestedPackages.Wait(ctx, id.Channel)
+	} else {
+		_, err = h.packages.Wait(ctx)
+	}
+	if err != nil {
+		return nil, id, err
+	}
+	return h.packagesFor(f), id, nil
 }
 
 func ask[T dataset.Index](root *dataset.Store[T], pool *dataset.Pool[T], f *flakeData, id dataset.ID, loaded *dataset.Snapshot[T]) *dataset.Snapshot[T] {
