@@ -29,8 +29,16 @@ func duplicates(t *testing.T, src, child string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []string
-	for _, d := range Duplicates(analyze(t, src), lock) {
+	return duplicatesIn(t, src, lock)
+}
+
+func duplicatesIn(t *testing.T, src string, lock *Lock) (got []string) {
+	t.Helper()
+	tree, err := syntax.Parse([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range Duplicates(tree, analyze(t, src), lock) {
 		got = append(got, fmt.Sprintf("%s.%s -> %s", d.Input.Name, d.Child, d.Target))
 	}
 	return got
@@ -63,8 +71,68 @@ func TestDuplicates(t *testing.T) {
 			}
 		})
 	}
-	if got := Duplicates(analyze(t, "{ }"), nil); got != nil {
+	if got := Duplicates(nil, analyze(t, "{ }"), nil); got != nil {
 		t.Errorf("nil lock: got %+v", got)
+	}
+}
+
+// TestDuplicatesHeedComments has the ways authors say that an input keeps its own copy.
+func TestDuplicatesHeedComments(t *testing.T) {
+	for _, tc := range []struct {
+		name, inputs string
+		offered      bool
+	}{
+		{"above", "# No `inputs.nixpkgs.follows`: it needs its own.\nhm.url = \"a\";", false},
+		{"above, in several lines", "# No `inputs.nixpkgs.follows`:\n#\n# it needs its own.\nhm.url = \"a\";", false},
+		{"block comment", "/* no follows */\nhm.url = \"a\";", false},
+		{"at the end of the line", "hm.url = \"a\"; # no follows", false},
+		{"in the input", "hm = {\n# no follows here\nurl = \"a\"; };", false},
+		{"elsewhere, by name", "# x follows nixpkgs; hm brings its own\nx.url = \"b\";\nhm.url = \"a\";", false},
+		{"about something else", "# Pinned to a release.\nhm.url = \"a\";", true},
+		{"about another input", "# no follows\nx.url = \"b\";\nhm.url = \"a\";", true},
+		{"after another input", "x.url = \"b\"; # no follows\nhm.url = \"a\";", true},
+		{"part of a name", "# hm-extra follows nothing\nx.url = \"b\";\nhm.url = \"a\";", true},
+		{"in a string", "x.url = \"# hm follows\";\nhm.url = \"a\";", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := duplicates(t, "{ inputs = { nixpkgs.url = \"n\";\n"+tc.inputs+"\n}; outputs = _: { }; }", "nixpkgs")
+			if (len(got) == 1) != tc.offered {
+				t.Errorf("got %q, want offered = %v", got, tc.offered)
+			}
+		})
+	}
+}
+
+// TestDuplicatesKeepTheBranch has two inputs for two branches of one repository. An
+// input on the second branch must not be moved to the first because of its name.
+func TestDuplicatesKeepTheBranch(t *testing.T) {
+	const both = `{ inputs = { nixpkgs.url = "s"; unstable.url = "u"; hm.url = "h"; }; outputs = _: { }; }`
+	const one = `{ inputs = { nixpkgs.url = "s"; hm.url = "h"; }; outputs = _: { }; }`
+	for _, tc := range []struct {
+		name, src, branch string
+		want              []string
+	}{
+		{"same branch", both, "stable", []string{"hm.nixpkgs -> nixpkgs"}},
+		{"branch of the other input", both, "unstable", nil},
+		{"branch of neither", both, "older", []string{"hm.nixpkgs -> nixpkgs"}},
+		{"only one to follow", one, "unstable", []string{"hm.nixpkgs -> nixpkgs"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node := func(ref, rev string) string {
+				return `{"original":{"type":"github","owner":"NixOS","repo":"nixpkgs","ref":"` + ref +
+					`"},"locked":{"type":"github","owner":"NixOS","repo":"nixpkgs","rev":"` + rev + `"}}`
+			}
+			lock, err := ParseLock([]byte(`{"version":7,"root":"root","nodes":{
+  "root":{"inputs":{"nixpkgs":"nixpkgs","unstable":"unstable","hm":"hm"}},
+  "nixpkgs":` + node("stable", "a") + `,"unstable":` + node("unstable", "b") + `,"own":` + node(tc.branch, "c") + `,
+  "hm":{"inputs":{"nixpkgs":"own"},"locked":{"type":"github","owner":"x","repo":"hm"}}}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := duplicatesIn(t, tc.src, lock); !slices.Equal(got, tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

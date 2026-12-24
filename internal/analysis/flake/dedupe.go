@@ -1,9 +1,11 @@
 package flake
 
 import (
+	"bytes"
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -19,8 +21,10 @@ type Duplicate struct {
 
 // Duplicates compares the inputs of every declared input with the declared
 // inputs themselves. Both ends must have their own entry in the lock for the
-// same repository, so nothing that already follows is reported.
-func Duplicates(file *File, lock *Lock) []Duplicate {
+// same repository, so nothing that already follows is reported. An input whose author
+// wrote about follows in a comment is left out: the copy is there on purpose. So is one
+// that would move to another branch while the flake has the right one under another name.
+func Duplicates(tree *syntax.Tree, file *File, lock *Lock) []Duplicate {
 	if file == nil || lock == nil {
 		return nil
 	}
@@ -35,10 +39,11 @@ func Duplicates(file *File, lock *Lock) []Duplicate {
 		declared[input.Name] = source
 		bySource[source] = append(bySource[source], input.Name)
 	}
+	remarks := followsRemarks(tree)
 	var found []Duplicate
 	for _, input := range file.Inputs {
 		ref := roots[input.Name]
-		if ref.Key == "" || input.HasTopFollows {
+		if ref.Key == "" || input.HasTopFollows || slices.ContainsFunc(remarks, func(r remark) bool { return r.about(input) }) {
 			continue
 		}
 		children := lock.Nodes[ref.Key].Inputs
@@ -54,6 +59,12 @@ func Duplicates(file *File, lock *Lock) []Duplicate {
 				}
 				target = bySource[source][0]
 			}
+			branch := func(ref Ref) string { return branchOf(lock, ref) }
+			if want := branch(children[child]); want != branch(roots[target]) && slices.ContainsFunc(bySource[source], func(name string) bool {
+				return branch(roots[name]) == want
+			}) {
+				continue
+			}
 			if target == input.Name || roots[target].Key == children[child].Key || declaresChild(input, child) {
 				continue
 			}
@@ -65,6 +76,65 @@ func Duplicates(file *File, lock *Lock) []Duplicate {
 
 func declaresChild(input *Input, child string) bool {
 	return slices.ContainsFunc(input.Follows, func(e FollowsEdge) bool { return e.Child == child })
+}
+
+// remark is a comment that mentions follows. Comments on lines of their own that touch
+// are one.
+type remark struct {
+	src        []byte
+	start, end int
+	ownLine    bool
+}
+
+func followsRemarks(tree *syntax.Tree) (found []remark) {
+	src := tree.Content()
+	var all []remark
+	for _, token := range syntax.Lex(src) {
+		if token.Kind != syntax.TokenComment {
+			continue
+		}
+		line := bytes.LastIndexByte(src[:token.Start], '\n') + 1
+		r := remark{src, token.Start, token.End, len(bytes.TrimSpace(src[line:token.Start])) == 0}
+		if last := len(all) - 1; last >= 0 && r.ownLine && all[last].ownLine && adjacent(src, all[last].end, r.start) {
+			all[last].end = r.end
+			continue
+		}
+		all = append(all, r)
+	}
+	for _, r := range all {
+		if bytes.Contains(src[r.start:r.end], []byte("follows")) {
+			found = append(found, r)
+		}
+	}
+	return found
+}
+
+// adjacent reports whether there is no code and no empty line from one offset to another.
+func adjacent(src []byte, from, to int) bool {
+	return from <= to && len(bytes.TrimSpace(src[from:to])) == 0 && bytes.Count(src[from:to], []byte("\n")) <= 1
+}
+
+// about reports whether r is next to or in the declaration of input, or names it.
+func (r remark) about(input *Input) bool {
+	for _, target := range input.Targets {
+		switch {
+		case r.start >= target.Start() && r.end <= target.End(),
+			r.ownLine && adjacent(r.src, r.end, target.Start()),
+			!r.ownLine && adjacent(r.src, target.End(), r.start):
+			return true
+		}
+	}
+	return slices.Contains(strings.FieldsFunc(string(r.src[r.start:r.end]), func(c rune) bool {
+		return !unicode.IsLetter(c) && !unicode.IsDigit(c) && c != '_' && c != '-'
+	}), input.Name)
+}
+
+// branchOf returns the branch or tag that ref asks for, or "" for the default one.
+func branchOf(lock *Lock, ref Ref) string {
+	if original := lock.Nodes[ref.Key].Original; original != nil {
+		return original.Ref
+	}
+	return ""
 }
 
 // sourceOf names the repository ref is locked to, without its revision, or ""

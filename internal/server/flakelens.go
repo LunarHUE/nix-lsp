@@ -132,7 +132,7 @@ func (h *Handler) dedupeActions(ctx context.Context, doc *document, requested sy
 	}
 	tree := doc.tree
 	var actions []CodeAction
-	for _, d := range flake.Duplicates(model, lock) {
+	for _, d := range flake.Duplicates(tree, model, lock) {
 		if !touchesInput(tree, d.Input, requested) {
 			continue
 		}
