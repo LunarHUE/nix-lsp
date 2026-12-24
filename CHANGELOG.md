@@ -14,6 +14,13 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   results of examples were colored as broken Nix. Types are plain text now, and results
   are comments, as in `# => [ "xa" "yb" ]`.
 
+### Added (2026-12-24)
+
+- **A warning for a Go package that a build leaves out.** When the `lib.fileset` source of
+  a `buildGoModule` does not list a package that the build imports, `go build` works in
+  your checkout and fails in the sandbox. nixls says so (`source-missing-package`), with a
+  quick fix that adds the package.
+
 ## 0.0.11 - 2026-12-24
 
 ### Fixed (2026-12-24)

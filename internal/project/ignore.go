@@ -99,6 +99,24 @@ func (g *ignorer) ignored(dir string) bool {
 	return false
 }
 
+// Ignores reports whether git ignores dir. It asks git now, since dir can be one that
+// holds no Nix file and is younger than s.
+func (s *State) Ignores(ctx context.Context, dir string) bool {
+	rel, ok := s.Rel(dir)
+	if !ok || s.Root == "" {
+		return false
+	}
+	g := newIgnorer(ctx, s.repo, s.realRoot)
+	defer g.close()
+	at := s.realRoot
+	for name := range strings.SplitSeq(rel, "/") {
+		if at = filepath.Join(at, name); at != s.realRoot && g.ignored(at) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *ignorer) start() {
 	g.stamp(g.repo.exclude, true)
 	ctx, cancel := context.WithCancel(g.ctx)

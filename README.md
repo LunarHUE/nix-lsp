@@ -155,6 +155,10 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - A warning for a file in a flake that Nix code reads and git does not track
   (`untracked-file`): the argument of `readFile`, `src`, `source` and the elements of
   `patches`. It has the same quick fix.
+- A warning for a `lib.fileset.toSource` source that leaves out a Go package which the
+  build's `subPackages` import (`source-missing-package`), with a quick fix that adds it.
+  `go build` works in the checkout then, but not in the sandbox. A build with any part
+  that `nixls` cannot work out gets no warning.
 - Warnings for NixOS and Home Manager options that were renamed (`renamed-option`) or
   removed (`removed-option`) by the release that `flake.lock` names, with quick fixes
   that write the new name. An unknown or pinned release gets none.

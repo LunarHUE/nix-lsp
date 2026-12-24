@@ -118,8 +118,11 @@ export class Servers implements vscode.Disposable {
       // NOT exclude .git/index, so this watcher does fire; the server maps the event
       // to a git-state refresh rather than to a workspace .nix file.
       //
+      // Go files decide whether the source of a Go build is complete. The server drops
+      // events for the others that it has no use for.
+      //
       // The clients do not get the watchers, because each event is for one server only.
-      for (const glob of ["**/*.nix", "**/flake.lock", "**/.git/index"]) {
+      for (const glob of ["**/*.nix", "**/flake.lock", "**/.git/index", "**/*.go", "**/go.mod"]) {
         const watcher = vscode.workspace.createFileSystemWatcher(glob);
         watcher.onDidCreate((uri) => this.fileChanged(uri, FileChangeType.Created));
         watcher.onDidChange((uri) => this.fileChanged(uri, FileChangeType.Changed));

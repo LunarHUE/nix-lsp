@@ -4,6 +4,7 @@ package codes
 import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/gosource"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
@@ -31,6 +32,7 @@ func All() []string {
 		flake.CodeStaleLockEntry,
 		flake.CodeUnavailableSelfAttr,
 		flake.CodeUnusedInput,
+		gosource.CodeSourceMissingPackage,
 		mistakes.CodeImportsUsesConfig,
 		mistakes.CodeListCallNeedsParens,
 		mistakes.CodeMixedModule,

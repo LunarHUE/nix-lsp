@@ -332,3 +332,26 @@ func TestHalfMadeRepositoryIsReadAgain(t *testing.T) {
 	waitIdle(t, keeper)
 	checkTargets(t, keeper, filepath.Join(root, "flake.nix"), map[string]string{"./a.nix": "untracked"})
 }
+
+func TestIgnores(t *testing.T) {
+	root := repoFixture(t, "flake.nix", "{}", "sub/a.nix", "{}", ".gitignore", "/out/\ngen\n")
+	tree(t, root, "out/deep/a.go", "", "sub/gen/a.go", "", "sub/new/a.go", "")
+	for _, start := range []string{root, filepath.Join(root, "sub")} {
+		s := discoverForTest(t, start)
+		for dir, want := range map[string]bool{
+			".": false, "sub": false, "sub/new": false, "sub/gen": true, "sub/gen/deep": true, "out": true, "out/deep": true, "../other": false,
+		} {
+			if got := s.Ignores(t.Context(), filepath.Join(root, dir)); got != want {
+				t.Errorf("from %s, Ignores(%s) = %v", start, dir, got)
+			}
+		}
+	}
+	if s := (&State{}); s.Ignores(t.Context(), filepath.Join(root, "out")) {
+		t.Error("a session without a folder ignores a directory")
+	}
+	plain := t.TempDir()
+	tree(t, plain, "flake.nix", "{}", ".gitignore", "out\n", "out/a.go", "")
+	if discoverForTest(t, plain).Ignores(t.Context(), filepath.Join(plain, "out")) {
+		t.Error("a directory outside git is ignored")
+	}
+}

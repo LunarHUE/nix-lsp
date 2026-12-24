@@ -56,6 +56,7 @@ type Snapshot struct {
 	Releases renamed.Releases                   // of the flake.lock in Disk
 	Flakes   []*flakeData                       // those below the root with their own lock, in the order of Disk.Nested
 	Root     string                             // the workspace directory, as long as Disk is nil
+	GoFiles  int                                // goes up when Go files on disk change
 }
 
 // Session owns the current Snapshot and the diagnostics published from it.
@@ -109,6 +110,7 @@ type workItem struct {
 	notBefore time.Time
 	cancel    context.CancelFunc // non-nil while a goroutine owns the path
 	packages  bool               // the last completed compute asked for the packages
+	goFiles   bool               // the last completed compute looked at Go files
 	// cost is the longest compute of the current text. Later ones find a part of
 	// their answers ready.
 	cost     time.Duration
@@ -148,7 +150,7 @@ func (s *Session) Snapshot() *Snapshot {
 // Update changes the state. change edits next, a private copy of the current
 // snapshot, and must neither block nor keep next. Paths whose document changed
 // are found by comparison, new options and a new dialect affect every file, and
-// new packages the files that asked for them. change returns the other affected paths, which are
+// new packages and Go files the files that asked for them. change returns the other affected paths, which are
 // the Affected and Removed a Keeper reports.
 func (s *Session) Update(change func(next *Snapshot) []string) {
 	s.mu.Lock()
@@ -190,6 +192,13 @@ func (s *Session) Update(change func(next *Snapshot) []string) {
 		for path, item := range s.items {
 			// A running compute may be about to ask.
 			if item.packages || item.cancel != nil {
+				s.mark(path)
+			}
+		}
+	}
+	if next.GoFiles != prev.GoFiles {
+		for path, item := range s.items {
+			if item.goFiles || item.cancel != nil {
 				s.mark(path)
 			}
 		}
@@ -398,7 +407,7 @@ func (s *Session) start(path string, urgent bool) {
 			s.background--
 		}
 		if err == nil && !item.dirty {
-			item.packages = result.UsesPackages
+			item.packages, item.goFiles = result.UsesPackages, result.UsesGoFiles
 		}
 		if !item.dirty {
 			item.urgent = false
@@ -472,7 +481,7 @@ func (s *Session) show(result Result, item *workItem) {
 // forget drops an idle entry that holds nothing worth remembering. An open document
 // keeps its debounce.
 func (s *Session) forget(path string, item *workItem) {
-	if s.snap.Open[path] == nil && !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed && !item.packages {
+	if s.snap.Open[path] == nil && !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed && !item.packages && !item.goFiles {
 		delete(s.items, path)
 	}
 }

@@ -301,6 +301,7 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 	case lsp.MethodTextDocumentDidSave:
 		h.evalFilesChanged()
 		h.ownFileSaved(params)
+		h.goFilesChanged() // for clients that do not watch Go files
 		return nil, nil
 	default:
 		return nil, &lsp.ResponseError{Code: errMethodNotFound, Message: fmt.Sprintf("method not found: %s", method)}
@@ -514,6 +515,7 @@ func (h *Handler) didChangeWatchedFiles(params json.RawMessage) error {
 		return err
 	}
 	var paths []string
+	goChanged := false
 	for _, change := range decoded.Changes {
 		path, err := vfs.URIToPath(change.URI)
 		if err != nil {
@@ -523,10 +525,14 @@ func (h *Handler) didChangeWatchedFiles(params json.RawMessage) error {
 		if filepath.Ext(name) == ".nix" || name == "flake.lock" || name == "index" && filepath.Base(dir) == ".git" {
 			paths = append(paths, path)
 		}
+		goChanged = goChanged || isGoInput(name)
 	}
 	if len(paths) > 0 {
 		h.keeper.Touch(paths...)
 		h.evalFilesChanged()
+	}
+	if goChanged {
+		h.goFilesChanged()
 	}
 	return nil
 }

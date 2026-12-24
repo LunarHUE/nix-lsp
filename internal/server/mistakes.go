@@ -30,8 +30,13 @@ func (h *Handler) mistakeActions(ctx context.Context, doc *document, requested s
 	if err != nil {
 		return nil // ctx is done
 	}
+	return findingActions(ctx, doc, checks.mistakes, requested)
+}
+
+// findingActions returns the quick fixes of those of found in the requested range.
+func findingActions(ctx context.Context, doc *document, found []mistakes.Finding, requested syntax.Range) []CodeAction {
 	var actions []CodeAction
-	for _, f := range checks.mistakes {
+	for _, f := range found {
 		if len(f.Edits) > 0 && rangesOverlap(f.Range, requested) {
 			actions = appendEditAction(ctx, actions, f.Title, f.Diagnostic, doc.tree, doc.uri, f.Edits)
 		}

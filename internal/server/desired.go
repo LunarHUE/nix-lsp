@@ -11,6 +11,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/gosource"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
@@ -54,6 +55,8 @@ type Result struct {
 	Diagnostics []syntax.Diagnostic
 	// UsesPackages reports that the diagnostics depend on the packages dataset.
 	UsesPackages bool
+	// UsesGoFiles reports that they depend on Go files.
+	UsesGoFiles bool
 
 	// names is the signature of a closed file, and stamp the content it is for. A
 	// file without a signature has the stamp 0.
@@ -96,7 +99,9 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 
 	nixpkgs := snap.flakeOf(path)
 	var key string // of the entry in known, if this file can have one
-	if doc == nil && (snap.Eval == nil || snap.Eval.path != path) {
+	result.UsesGoFiles = gosource.Applies(file.Content())
+	// A saved result does not tell which Go files it is for.
+	if doc == nil && !result.UsesGoFiles && (snap.Eval == nil || snap.Eval.path != path) {
 		key = known.key(snap, nixpkgs, file.Content())
 	}
 	if saved, ok := known.find(key, nixpkgs); ok && noneAbroad(disk, path, saved) {
@@ -163,6 +168,13 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
 	for _, found := range checks.mistakes {
+		diagnostics = append(diagnostics, found.Diagnostic)
+	}
+	missing, err := missingPackages(ctx, state, file, path)
+	if err != nil {
+		return Result{}, err
+	}
+	for _, found := range missing {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
 	if p := snap.Eval; p != nil && p.path == path {
