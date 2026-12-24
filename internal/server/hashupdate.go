@@ -106,8 +106,9 @@ func (h *Handler) updateHashActions(ctx context.Context, doc *document, requeste
 	}
 	at := toProtocolPosition(requested.Start)
 	return []CodeAction{{
-		Title: update.title,
-		Kind:  "quickfix",
+		Diagnostics: h.outdatedAt(ctx, doc, update.field.Range),
+		Title:       update.title,
+		Kind:        "quickfix",
 		Command: &Command{
 			Title:     update.title,
 			Command:   commandUpdateHash,

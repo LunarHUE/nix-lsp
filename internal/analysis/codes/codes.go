@@ -3,6 +3,7 @@ package codes
 
 import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fetchers"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/gosource"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
@@ -27,6 +28,7 @@ func All() []string {
 		datadiag.CodeUnknownOption,
 		datadiag.CodeUnknownOptionRead,
 		datadiag.CodeUnknownPackage,
+		fetchers.CodeOutdatedHash,
 		flake.CodeDanglingFollows,
 		flake.CodeFlakesOff,
 		flake.CodeInputNotLocked,

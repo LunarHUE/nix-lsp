@@ -28,11 +28,12 @@ var repoEnv = []string{
 func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	// With GIT_FLUSH=0 git would keep an answer that a pipe is waiting for.
+	// With GIT_FLUSH=0 git would keep an answer that a pipe is waiting for. Without
+	// GIT_NO_LAZY_FETCH it may run what the config says to get a missing object.
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
 		return slices.Contains(repoEnv, name)
-	}), "GIT_OPTIONAL_LOCKS=0", "GIT_FLUSH=1", "LC_ALL=C")
+	}), "GIT_OPTIONAL_LOCKS=0", "GIT_FLUSH=1", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C")
 	return cmd
 }
 

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	goPackage = "{ buildGoModule }:\nbuildGoModule rec {\n  pname = \"app\";\n  version = \"1\";\n  vendorHash = \"" + oldHash + "\";\n}\n"
+	goPackage = "{ buildGoModule }:\nbuildGoModule rec {\n  pname = \"app\";\n  version = \"1\";\n  src = ./.;\n  vendorHash = \"" + oldHash + "\";\n}\n"
 	goTitle   = "Update vendorHash (downloads the dependencies)"
 	depsDrv   = "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-app-go-modules.drv"
 )

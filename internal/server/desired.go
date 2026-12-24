@@ -10,6 +10,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/codes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fetchers"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/gosource"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
@@ -45,6 +46,7 @@ import (
 type keeper interface {
 	SetOpen(source string, open bool)
 	Track(source string, refs []imports.Ref) []imports.Import
+	TrackLocks(source string, uses []project.LockUse) []project.LockChange
 	State() *project.State
 }
 
@@ -147,6 +149,13 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 	}
 	diagnostics = append(diagnostics, static.ImportDiagnostics(state, tree, found)...)
 	diagnostics = append(diagnostics, untrackedFileDiagnostics(state, tree, found, read)...)
+	if !tree.Root().HasError() {
+		hashes := fetchers.LockedHashes(tree, bindings)
+		if len(hashes) > 0 {
+			key = "" // the diagnostics follow from the lock files and the last commit too
+		}
+		diagnostics = append(diagnostics, outdatedHashDiagnostics(tree, hashes, disk.TrackLocks(path, lockUses(hashes)))...)
+	}
 	diagnostics = append(diagnostics, static.BindingDiagnostics(bindings, tree)...)
 	diagnostics = append(diagnostics, static.DialectDiagnostics(bindings, tree)...)
 	if state.OwnsLock(path) {

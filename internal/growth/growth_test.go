@@ -280,6 +280,7 @@ var stages = map[string]func(in *input){
 		fetchers.At(in.tree, in.scopes, in.tree.PositionAt(bytes.LastIndexByte(in.source, '=')))
 	},
 	"build hash":         func(in *input) { fetchers.BuildHashAt(in.tree, in.middle) },
+	"locked hashes":      func(in *input) { fetchers.LockedHashes(in.tree, in.scopes) },
 	"option diagnostics": func(in *input) { datadiag.OptionDiagnostics(in.tree, in.options) },
 	"option types":       func(in *input) { datadiag.OptionTypeDiagnostics(in.tree, in.options) },
 	"repair":             func(in *input) { syntax.Repair(context.Background(), in.tree) },

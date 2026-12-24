@@ -18,6 +18,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
+	"github.com/wesleybaldwin/nix-lsp/internal/lockfile"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/nixcmd"
 	"github.com/wesleybaldwin/nix-lsp/internal/project"
@@ -122,10 +123,20 @@ func (h *Handler) publishDiagnostics(ctx context.Context, params publishDiagnost
 // WaitIdle returns once the client has been sent the diagnostics for everything
 // the handler knows. For tests.
 func (h *Handler) WaitIdle(ctx context.Context) error {
-	if err := h.keeper.WaitIdle(ctx); err != nil {
-		return err
+	for runs := -1; ; {
+		if err := h.keeper.WaitIdle(ctx); err != nil {
+			return err
+		}
+		if err := h.session.WaitIdle(ctx); err != nil {
+			return err
+		}
+		// Diagnostics can ask for a look at the lock files, which can change them.
+		now, err := h.keeper.WaitLocks(ctx)
+		if err != nil || now == runs {
+			return err
+		}
+		runs = now
 	}
-	return h.session.WaitIdle(ctx)
 }
 
 // Close stops all background work. The question to the installed nix and the
@@ -516,6 +527,7 @@ func (h *Handler) didChangeWatchedFiles(params json.RawMessage) error {
 	}
 	var paths []string
 	goChanged := false
+	locks := false
 	for _, change := range decoded.Changes {
 		path, err := vfs.URIToPath(change.URI)
 		if err != nil {
@@ -526,6 +538,10 @@ func (h *Handler) didChangeWatchedFiles(params json.RawMessage) error {
 			paths = append(paths, path)
 		}
 		goChanged = goChanged || isGoInput(name)
+		locks = locks || lockfile.IsLock(name)
+	}
+	if locks {
+		h.keeper.CheckLocks()
 	}
 	if len(paths) > 0 {
 		h.keeper.Touch(paths...)

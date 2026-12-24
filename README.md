@@ -159,6 +159,10 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   build's `subPackages` import (`source-missing-package`), with a quick fix that adds it.
   `go build` works in the checkout then, but not in the sandbox. A build with any part
   that `nixls` cannot work out gets no warning.
+- A warning for a `vendorHash`, `npmDepsHash` or `cargoHash` that is still the one of the
+  last commit although the dependencies in its lock file are not (`outdated-hash`). The
+  lock files are `go.mod` and `go.sum`, `package-lock.json` or `npm-shrinkwrap.json`, and
+  `Cargo.lock`. A package that has no `src` of its own, or a fetched one, gets none.
 - Warnings for NixOS and Home Manager options that were renamed (`renamed-option`) or
   removed (`removed-option`) by the release that `flake.lock` names, with quick fixes
   that write the new name. An unknown or pinned release gets none.

@@ -23,6 +23,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **A warning for a misspelled option that `or` hides.** `config.flock.update.chanel or
   "stable"` never fails, it just always gives `"stable"`. nixls says so for options that
   your own modules declare (`unknown-option-read`), with a quick fix.
+- **A warning for an outdated `vendorHash`.** nixls says so when `go.mod`, `go.sum`,
+  `package-lock.json`, `npm-shrinkwrap.json` or `Cargo.lock` changed since the last commit
+  and `vendorHash`, `npmDepsHash` or `cargoHash` did not (`outdated-hash`).
 
 ## 0.0.11 - 2026-12-24
 

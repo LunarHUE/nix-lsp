@@ -68,6 +68,13 @@ type Keeper struct {
 	sweep   time.Duration
 	swept   time.Time // when the whole workspace was last read
 	partial bool      // a refresh since then read only what was touched
+
+	// See locks.go.
+	locks      map[string]*lockRecord // by source
+	locksDirty bool                   // another look is wanted
+	locksIdle  chan struct{}          // closed when runLocks ends, nil while it does not run
+	lockRuns   int                    // how often it ended
+	compared   map[string]bool        // only runLocks uses it
 }
 
 // record is what Track last found for a source. A workspace has one for every
@@ -141,6 +148,8 @@ func newKeeper(onChange func(Change), poll time.Duration) *Keeper {
 		open:     map[string]bool{},
 		records:  map[string]record{},
 		broken:   map[string]bool{},
+		locks:    map[string]*lockRecord{},
+		compared: map[string]bool{},
 		sweep:    sweepInterval,
 	}
 	close(k.idle)
@@ -283,9 +292,11 @@ func (k *Keeper) SetOpen(source string, open bool) {
 
 // Poll asks for a refresh if the root, the lock, the git index or an import of
 // an open file changed without a Touch, or if it is time to look for changes that
-// nobody reported. The Keeper also does this by itself every two seconds.
+// nobody reported. It also calls CheckLocks. The Keeper does all this by itself every two
+// seconds.
 func (k *Keeper) Poll() {
 	k.mu.Lock()
+	k.checkLocksLocked()
 	start, state := k.start, k.state
 	changed := k.failed || k.partial && time.Since(k.swept) >= k.sweep
 	watched := map[string]record{}
@@ -345,11 +356,17 @@ func (k *Keeper) WaitIdle(ctx context.Context) error {
 	}
 }
 
-// Close stops the Keeper and waits for its goroutine, including a running
+// Close stops the Keeper and waits for its goroutines, including a running
 // onChange. The last State stays readable.
 func (k *Keeper) Close() {
 	k.cancel()
 	<-k.done
+	k.mu.Lock()
+	idle := k.locksIdle
+	k.mu.Unlock()
+	if idle != nil {
+		<-idle
+	}
 }
 
 func (k *Keeper) run(poll time.Duration) {
@@ -432,6 +449,7 @@ func (k *Keeper) refresh() {
 	}
 
 	change := k.install(d, touched, before, after)
+	k.CheckLocks() // the index may have changed because of a commit
 	if k.onChange != nil && k.ctx.Err() == nil {
 		k.onChange(change)
 	}
