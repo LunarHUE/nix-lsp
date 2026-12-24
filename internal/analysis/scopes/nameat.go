@@ -17,6 +17,8 @@ type Name struct {
 	Base  syntax.Node
 	Path  []string
 	Range syntax.Range
+	// Input is the Origin.Input of the package set that PackageNameAt found the name in.
+	Input string
 }
 
 // NameAt returns the name read at pos. A computed name, or one after a computed name,
@@ -115,7 +117,15 @@ func (f *File) PackageNameAt(tree *syntax.Tree, pos syntax.Position) (Name, bool
 		return Name{}, false
 	}
 	if len(name.Path) > 0 {
-		set, ok := f.packageSet(name.Base)
+		set, input, ok := f.packageSet(name.Base)
+		if !ok {
+			// `ctx.pkgs.jq`, where ctx is a set.
+			w := newWalker(f)
+			o := w.finish(w.selectFrom(name.Base, w.origin(name.Base), name.Path))
+			name.Path, name.Input = o.Rest, o.Input
+			return name, o.Kind == OriginPackages && len(o.Rest) > 0
+		}
+		name.Input = input
 		name.Path = append(slices.Clip(set), name.Path...)
 		return name, ok
 	}
@@ -126,13 +136,14 @@ func (f *File) PackageNameAt(tree *syntax.Tree, pos syntax.Position) (Name, bool
 	if r.Target != nil {
 		// The value of any other binding says more than the package it is.
 		o := f.Origin(name.Base)
-		name.Path = o.Rest
+		name.Path, name.Input = o.Rest, o.Input
 		return name, r.Target.Kind == InheritEntry && o.Kind == OriginPackages && len(o.Rest) > 0
 	}
 	name.Path = []string{r.Name}
 	for s := r.Scope; s != nil; s = s.Parent {
 		if s.Kind == ScopeWith {
-			if set, ok := f.packageSet(s.Env); ok && len(set) == 0 {
+			if set, input, ok := f.packageSet(s.Env); ok && len(set) == 0 {
+				name.Input = input
 				return name, true
 			}
 		}
@@ -140,14 +151,14 @@ func (f *File) PackageNameAt(tree *syntax.Tree, pos syntax.Position) (Name, bool
 	return Name{}, false
 }
 
-// packageSet returns the path of expr below the package set.
-func (f *File) packageSet(expr syntax.Node) ([]string, bool) {
+// packageSet returns the path of expr below the package set, and the Origin.Input of that.
+func (f *File) packageSet(expr syntax.Node) (path []string, input string, ok bool) {
 	o := f.Origin(expr)
 	if o.Kind == OriginPackages {
-		return o.Rest, true
+		return o.Rest, o.Input, true
 	}
 	expr = syntax.Unwrap(expr)
-	return nil, !isSet(o) && expr.Kind() == "variable_expression" && expr.Text() == "pkgs"
+	return nil, "", !isSet(o) && expr.Kind() == "variable_expression" && expr.Text() == "pkgs"
 }
 
 // OtherPackageNameAt returns the name at pos if it is selected from something that by

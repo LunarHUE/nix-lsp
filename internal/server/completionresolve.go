@@ -58,7 +58,7 @@ func (h *Handler) resolveOptionDoc(item *CompletionItem) {
 // helper package hover uses. It leaves the item untouched when the index is
 // unloaded, the payload carries no attr, or the attr is not a known package.
 func (h *Handler) resolvePackageDoc(item *CompletionItem) {
-	data := h.packagesFor(h.session.Snapshot().flakeOf(item.Data.File))
+	data, sure := h.packagesOf(item.Data.File, item.Data.Input)
 	if data == nil || item.Data.Attr == "" {
 		return
 	}
@@ -66,7 +66,13 @@ func (h *Handler) resolvePackageDoc(item *CompletionItem) {
 	if !ok {
 		return
 	}
-	item.Documentation = &MarkupContent{Kind: "markdown", Value: packageHoverMarkdown(doc, data.ID.Channel)}
+	channel := data.ID.Channel
+	if !sure {
+		unversioned := *doc
+		unversioned.Version = ""
+		doc, channel = &unversioned, ""
+	}
+	item.Documentation = &MarkupContent{Kind: "markdown", Value: packageHoverMarkdown(doc, channel)}
 }
 
 // resolveWellknownDoc fills a well-known helper item's markdown from the curated

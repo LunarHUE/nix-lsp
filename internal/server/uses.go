@@ -129,8 +129,12 @@ func (h *Handler) searchesAt(ctx context.Context, doc *document, pos syntax.Posi
 	if argument, ok := argumentAt(doc, names, pos); ok {
 		searches = append(searches, argument)
 	}
-	if name, ok := optionAt(doc.tree, names, pos); ok {
-		searches = append(searches, &optionSearch{loc: name.loc, from: use{path: doc.path, r: name.r, declares: name.declares}})
+	with, err := h.scopesOf(ctx, doc)
+	if err != nil {
+		return nil, nil, err
+	}
+	if name, ok := optionAt(doc.tree, with, pos); ok {
+		searches = append(searches, &optionSearch{h: h, loc: name.loc, from: use{path: doc.path, r: name.r, declares: name.declares}})
 	}
 	if _, ok := names.SymbolAt(pos); len(searches) > 0 || ok {
 		return searches, declared, nil

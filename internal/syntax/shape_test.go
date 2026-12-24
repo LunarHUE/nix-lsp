@@ -70,3 +70,17 @@ func TestStaticPath(t *testing.T) {
 		t.Error("StaticPath of a zero node is ok")
 	}
 }
+
+func TestSelections(t *testing.T) {
+	tree, err := Parse([]byte("[ (a.override { }) p.${n}.override (b.override or c) override a.override.x a.overrideAttrs ]"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, n := range tree.Selections("override") {
+		got = append(got, n.Text())
+	}
+	if want := []string{"a.override", "p.${n}.override", "b.override or c"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Selections = %q, want %q", got, want)
+	}
+}

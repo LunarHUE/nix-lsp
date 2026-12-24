@@ -30,6 +30,8 @@ const (
 	OriginConfig
 	// OriginLib is nixpkgs' function library, reached without a package set.
 	OriginLib
+	// OriginPath is a path. Only ArgumentOrigin and the answers of Passed have it.
+	OriginPath
 )
 
 // Origin is where a value comes from. The zero value is unknown.
@@ -46,9 +48,20 @@ type Origin struct {
 	// Args counts the arguments the value of an OriginImport is applied to, before
 	// Rest is selected.
 	Args int
+	// Path is where an OriginPath leads, with slashes. It is relative to the folder of
+	// the file unless it is absolute.
+	Path string
+	// Input is the flake input that an OriginPackages is of, as a path in the lock with
+	// slashes. It is "" for the nixpkgs of the project, and OtherNixpkgs if the file does
+	// not say.
+	Input string
 
 	// set holds the entries of an OriginValue that is an attribute set.
 	set []setEntry
+	// config is where an OriginConfig names config, zero if a caller does.
+	config syntax.Node
+	// merged holds both sides of an originMerge.
+	merged []Origin
 }
 
 // setEntry is a binding, inherit or inherit_from node seen from inside its first
@@ -126,6 +139,10 @@ const originFuel = 200
 type originWalker struct {
 	file *File
 	fuel int
+	// merges makes the walker look into `a // b`.
+	merges bool
+	// paths makes it read paths.
+	paths bool
 }
 
 func newWalker(f *File) *originWalker {
@@ -134,7 +151,7 @@ func newWalker(f *File) *originWalker {
 
 // finish drops an answer that was cut short.
 func (w *originWalker) finish(o Origin) Origin {
-	if w.fuel <= 0 {
+	if o = w.settled(o); w.fuel <= 0 || o.Kind == originMerge {
 		return Origin{}
 	}
 	return o
@@ -159,6 +176,17 @@ func (w *originWalker) origin(expr syntax.Node) Origin {
 		return attrsetOrigin(expr)
 	case "let_attrset_expression":
 		return w.selectName(attrsetOrigin(expr), "body")
+	case "binary_expression":
+		switch operator := expr.ChildByFieldName("operator").Text(); {
+		case w.merges && operator == "//":
+			return w.merge(expr)
+		case w.paths && operator == "+":
+			return w.sum(expr)
+		}
+	case "path_expression":
+		if w.paths {
+			return w.literal(expr)
+		}
 	}
 	return Origin{}
 }
@@ -187,6 +215,7 @@ func (w *originWalker) referenceAt(node syntax.Node) Origin {
 		if r.Name == "lib" {
 			usual = w.libOfWith(r)
 		}
+		usual = usual.namedAt(node)
 		switch {
 		case env.Kind == OriginUnknown:
 			return usual
@@ -202,7 +231,12 @@ func (w *originWalker) referenceAt(node syntax.Node) Origin {
 		if r.Name == "lib" {
 			return w.libFormal(r.Target)
 		}
-		return conventionalOrigin(r.Name)
+		if usual := conventionalOrigin(r.Name); usual.Kind != OriginUnknown {
+			return usual.namedAt(node)
+		}
+		return w.parameter(r.Target)
+	case AtPattern:
+		return w.parameter(r.Target)
 	case LetBinding, RecAttr, InheritEntry:
 		scope := Origin{Kind: OriginValue}
 		for _, def := range r.Target.Var.Defs {
@@ -227,6 +261,13 @@ func conventionalOrigin(name string) Origin {
 	return Origin{}
 }
 
+func (o Origin) namedAt(node syntax.Node) Origin {
+	if o.Kind == OriginConfig {
+		o.config = node
+	}
+	return o
+}
+
 // selection returns the origin of `base.path`.
 func (w *originWalker) selection(expr syntax.Node) Origin {
 	if !expr.ChildByFieldName("default").IsZero() {
@@ -234,8 +275,8 @@ func (w *originWalker) selection(expr syntax.Node) Origin {
 	}
 	base := w.origin(expr.ChildByFieldName("expression"))
 	attrpath := expr.ChildByFieldName("attrpath")
-	if base.Kind == OriginUnknown {
-		if o := legacyPackages(attrpath.NamedChildren()); o.Kind != OriginUnknown {
+	if base.Kind == OriginUnknown || base.Kind == originParameter {
+		if o := w.legacyPackages(expr.ChildByFieldName("expression"), attrpath.NamedChildren()); o.Kind != OriginUnknown {
 			return o
 		}
 	}
@@ -249,8 +290,11 @@ func (w *originWalker) selection(expr syntax.Node) Origin {
 // selectFrom returns the origin of path selected from expr, whose origin is o. An
 // input of a flake has none, but its lib does.
 func (w *originWalker) selectFrom(expr syntax.Node, o Origin, path []string) Origin {
-	if o.Kind == OriginUnknown {
+	switch o.Kind {
+	case OriginUnknown:
 		return w.flakeLib(expr, path)
+	case originParameter:
+		return w.selectParameter(expr, o, path)
 	}
 	for _, name := range path {
 		o = w.selectName(o, name)
@@ -258,14 +302,16 @@ func (w *originWalker) selectFrom(expr syntax.Node, o Origin, path []string) Ori
 	return o
 }
 
-// legacyPackages reads `legacyPackages.<system>` in a path from an unknown value,
+// legacyPackages reads `legacyPackages.<system>` in a path from base, an unknown value,
 // which is how a flake input spells its package set. The system is often computed.
-func legacyPackages(segments []syntax.Node) Origin {
+func (w *originWalker) legacyPackages(base syntax.Node, segments []syntax.Node) Origin {
+	var before []string
 	for i, segment := range segments {
 		if name, _ := syntax.StaticName(segment); name != "legacyPackages" || i+1 == len(segments) {
+			before = append(before, name)
 			continue
 		}
-		o := Origin{Kind: OriginPackages}
+		o := Origin{Kind: OriginPackages, Input: w.inputOf(base, before)}
 		for _, segment := range segments[i+2:] {
 			name, ok := syntax.StaticName(segment)
 			if !ok {
@@ -284,6 +330,9 @@ func (w *originWalker) selectName(o Origin, name string) Origin {
 	case OriginValue:
 		_, value, _ := w.step(o.set, name)
 		return value
+	case originMerge:
+		value, _, _ := w.selectMerged(o, name)
+		return value
 	case OriginGlobal:
 		if o.Name == "builtins" {
 			return Origin{Kind: OriginGlobal, Name: name}
@@ -293,7 +342,7 @@ func (w *originWalker) selectName(o Origin, name string) Origin {
 			return o
 		}
 		fallthrough
-	case OriginImport, OriginConfig, OriginLib:
+	case OriginImport, OriginConfig, OriginLib, originParameter:
 		o.Rest = append(slices.Clip(o.Rest), name)
 		return o
 	}
@@ -351,7 +400,7 @@ func isSet(o Origin) bool {
 // apply returns the origin of o applied to argument.
 func (w *originWalker) apply(o Origin, argument syntax.Node) Origin {
 	argument = syntax.Unwrap(argument)
-	switch o.Kind {
+	switch o = w.settled(o); o.Kind {
 	case OriginGlobal:
 		if o.Name == "import" && argument.Kind() == "spath_expression" && argument.Text() == "<nixpkgs/lib>" {
 			return Origin{Kind: OriginLib}
@@ -369,8 +418,10 @@ func (w *originWalker) apply(o Origin, argument syntax.Node) Origin {
 		if len(o.Rest) > 0 {
 			return Origin{}
 		}
-		if o.Args == 0 && w.isNixpkgs(o.Expr) {
-			return Origin{Kind: OriginPackages}
+		if o.Args == 0 {
+			if packages := w.imported(o.Expr); packages.Kind != OriginUnknown {
+				return packages
+			}
 		}
 		o.Args++
 		return o

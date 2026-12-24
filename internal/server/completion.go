@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -69,7 +70,7 @@ func (h *Handler) contextCompletion(ctx context.Context, doc *document, file *sc
 	case scopes.SetName:
 		return setNameCompletion(cctx)
 	case scopes.PathEntry:
-		return pathCompletion(doc.path, cctx)
+		return pathCompletion(filepath.Join(filepath.Dir(doc.path), cctx.Prefix[0]), cctx.Partial, cctx.Replace)
 	case scopes.ValueString:
 		return valueStringCompletion(views, cctx)
 	case scopes.BuiltinAttr:
@@ -215,11 +216,11 @@ func setNameCompletion(cctx scopes.CompletionContext) *CompletionList {
 // pkgAttrCompletion offers nixpkgs attribute segments under a `pkgs.<path>`
 // select. It returns nil when the packages dataset is unloaded or nothing matches.
 func (h *Handler) pkgAttrCompletion(path string, cctx scopes.CompletionContext) *CompletionList {
-	data := h.packagesFor(h.session.Snapshot().flakeOf(path))
+	data, sure := h.packagesOf(path, cctx.Input)
 	if data == nil {
 		return nil
 	}
-	return pkgSegmentCompletion(data.Index, cctx.Prefix, cctx.Partial, cctx.Replace, syntax.QuoteAttr)
+	return pkgSegmentCompletion(data.Index, cctx, sure, syntax.QuoteAttr)
 }
 
 // withPkgsCompletion offers the names that an enclosing `with pkgs;` or `with
@@ -229,7 +230,7 @@ func (h *Handler) pkgAttrCompletion(path string, cctx scopes.CompletionContext) 
 // name carries the fragment. It returns nil when the dataset is unloaded, the
 // fragment is too short, or nothing matches.
 func (h *Handler) withPkgsCompletion(path string, cctx scopes.CompletionContext) *CompletionList {
-	data := h.packagesFor(h.session.Snapshot().flakeOf(path))
+	data, sure := h.packagesOf(path, cctx.Input)
 	if data == nil {
 		return nil
 	}
@@ -238,7 +239,7 @@ func (h *Handler) withPkgsCompletion(path string, cctx scopes.CompletionContext)
 	}
 
 	// A bare name cannot be quoted, so a name that needs quotes is left out.
-	list := pkgSegmentCompletion(data.Index, cctx.Prefix, cctx.Partial, cctx.Replace, func(name string) string {
+	list := pkgSegmentCompletion(data.Index, cctx, sure, func(name string) string {
 		if !syntax.IsPlainAttr(name) {
 			return ""
 		}
@@ -279,9 +280,10 @@ func (h *Handler) withPkgsCompletion(path string, cctx scopes.CompletionContext)
 // typed fragment. A package is a Field item with its version; a name that only
 // groups packages is a Module item. write gives the text to insert for a name, or
 // "" to leave it out. It returns nil when nothing matches.
-func pkgSegmentCompletion(index *packages.Index, ns []string, partial string, replace syntax.Range, write func(string) string) *CompletionList {
-	children, more := index.Children(ns, partial, completionItemCap)
-	edit := toProtocolRange(replace)
+func pkgSegmentCompletion(index *packages.Index, cctx scopes.CompletionContext, sure bool, write func(string) string) *CompletionList {
+	ns := cctx.Prefix
+	children, more := index.Children(ns, cctx.Partial, completionItemCap)
+	edit := toProtocolRange(cctx.Replace)
 	items := make([]CompletionItem, 0, len(children))
 	for _, child := range children {
 		text := write(child.Name)
@@ -296,8 +298,10 @@ func pkgSegmentCompletion(index *packages.Index, ns []string, partial string, re
 		if child.IsPackage {
 			// The markdown is filled on resolve, which looks the package up by Attr.
 			item.Kind = completionItemKindField
-			item.Detail = child.Version
-			item.Data = &CompletionData{Source: "package", Attr: packages.JoinAttr(append(slices.Clone(ns), child.Name))}
+			if sure {
+				item.Detail = child.Version
+			}
+			item.Data = &CompletionData{Source: "package", Attr: packages.JoinAttr(append(slices.Clone(ns), child.Name)), Input: cctx.Input}
 		}
 		items = append(items, item)
 	}

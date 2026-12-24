@@ -25,7 +25,7 @@ func (h *Handler) nixpkgsDefinition(ctx context.Context, doc *document, pos synt
 	if !doc.isNix() || len(lock) == 0 {
 		return nil, nil
 	}
-	file, err := doc.file.Scopes(ctx)
+	file, err := h.scopesOf(ctx, doc)
 	if err != nil {
 		return nil, err
 	}

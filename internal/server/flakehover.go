@@ -51,11 +51,11 @@ func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error
 			return hover, nil
 		}
 	}
-	file, err := doc.file.Scopes(ctx)
+	file, err := h.scopesOf(ctx, doc)
 	if err != nil {
 		return nil, err
 	}
-	if hover := h.pathHover(doc, pos); hover != nil {
+	if hover := h.pathHover(doc, file, pos); hover != nil {
 		return hover, nil
 	}
 	// First, as it says more about an argument than callHover. The arguments of a builder are never options.

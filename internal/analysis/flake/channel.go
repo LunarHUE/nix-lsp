@@ -38,6 +38,14 @@ func NixpkgsChannels(l *Lock) Channels {
 	return Channels{Options: id, Packages: id}
 }
 
+// InputPackages selects the packages dataset for the input at path, which names an input
+// of an input after a slash. It is not ok if the lock does not name a channel for it.
+func InputPackages(l *Lock, path string) (id dataset.ID, ok bool) {
+	node, _ := l.Resolve(strings.Split(path, "/")...)
+	channel, exact := channelOf(node.Original)
+	return dataset.ID{Channel: channel, Exact: exact}, channelPattern.MatchString(channel)
+}
+
 // Resolve returns the node that the input path leads to from the root, following
 // "follows" references. It fails on a missing input or a reference cycle.
 func (l *Lock) Resolve(path ...string) (Node, bool) {

@@ -29,6 +29,9 @@ func (f *File) OptionModuleAt(tree *syntax.Tree, pos syntax.Position) OptionModu
 			if config := f.configOf(node.ChildByFieldName("expression")); !config.IsZero() {
 				return moduleTaking(config)
 			}
+			if f.passed != nil && f.Origin(node.ChildByFieldName("expression")).Kind == OriginConfig {
+				return OptionModule{TakesConfig: true} // a caller passes a part of config
+			}
 			return OptionModule{}
 		case "attrset_expression", "rec_attrset_expression":
 			return moduleOf(node)
@@ -89,6 +92,14 @@ func (f *File) configOf(expr syntax.Node) syntax.Node {
 		expr = entry.ChildByFieldName("expression")
 	}
 	return syntax.Node{}
+}
+
+// Module returns the module that gets the config which an OriginConfig is a part of.
+func (o Origin) Module() OptionModule {
+	if o.config.IsZero() {
+		return OptionModule{TakesConfig: true}
+	}
+	return moduleTaking(o.config)
 }
 
 // moduleTaking returns the module whose parameter config is.

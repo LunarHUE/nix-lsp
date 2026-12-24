@@ -54,6 +54,8 @@ type CompletionData struct {
 	// File is the path of the file the item was offered in, if that is in a nested
 	// flake, which can have other data than the root's.
 	File string `json:"file,omitempty"`
+	// Input is the Origin.Input of the package set that a package is in.
+	Input string `json:"input,omitempty"`
 }
 
 // TextEditItem is an LSP TextEdit: the range to replace and the text to insert.
@@ -98,7 +100,7 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 			return items, nil
 		}
 	}
-	file, err := doc.file.Scopes(ctx)
+	file, err := h.scopesOf(ctx, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +113,9 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 	}
 	if builder {
 		return nil, nil
+	}
+	if list := builtPathCompletion(doc, file, pos); list != nil {
+		return list, nil
 	}
 	if list := h.contextCompletion(ctx, doc, file, pos); list != nil {
 		return itemsFor(doc, list), nil

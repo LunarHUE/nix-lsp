@@ -179,7 +179,12 @@ func (h *Handler) definitionsIn(ctx context.Context, doc *document, pos syntax.P
 	if local != nil && !isHere(*local) {
 		return []Location{*local}, nil
 	}
-	if found, err := ownOutputDefinitions(ctx, doc, pos); err != nil || len(found) > 0 {
+	if file, err := h.scopesOf(ctx, doc); err != nil {
+		return nil, err
+	} else if target, ok := h.pathAt(doc, file, pos); ok && target.Exists == imports.Present && !isDir(target.Path) {
+		return []Location{{URI: address(doc.snap, target.Path).URI}}, nil
+	}
+	if found, err := h.ownOutputDefinitions(ctx, doc, pos); err != nil || len(found) > 0 {
 		return found, err
 	}
 	if found, err := h.nixpkgsDefinition(ctx, doc, pos); err != nil {

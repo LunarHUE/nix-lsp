@@ -5,15 +5,16 @@ import (
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
-// pathHover answers a hover for a static path literal: where it leads, and
+// pathHover answers a hover for a static path: where it leads, and
 // whether the target is missing or invisible to the flake, by the same rules as
 // the diagnostics. It returns nil when pos is not on one.
-func (h *Handler) pathHover(doc *document, pos syntax.Position) *Hover {
-	target, ok := h.importAt(doc, pos)
+func (h *Handler) pathHover(doc *document, file *scopes.File, pos syntax.Position) *Hover {
+	target, ok := h.pathAt(doc, file, pos)
 	if !ok {
 		return nil
 	}

@@ -197,6 +197,7 @@ func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Res
 	}
 	if closed && inWorkspace(snap.Disk, path) {
 		h.symbols.names.Put(snap.Disk.Files, path, result.stamp, result.names)
+		h.passed.indexed.Add(1)
 	}
 	result.stamp, result.names = 0, symbols.Signature{} // the session keeps the result
 	// A closed file does not load data that only a nested flake uses.

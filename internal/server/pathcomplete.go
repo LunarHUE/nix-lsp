@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
 const (
@@ -20,16 +21,15 @@ const (
 	maxPathEntries = 20000
 )
 
-// pathCompletion offers the files and directories in the directory that a relative
-// path in file names so far. A name that a path literal cannot hold is
-// left out, and a hidden one shows only once a dot is typed.
-func pathCompletion(file string, cctx scopes.CompletionContext) *CompletionList {
-	dir := filepath.Join(filepath.Dir(file), cctx.Prefix[0])
+// pathCompletion offers the files and directories in dir, the directory that a path
+// names so far. A name that a path literal cannot hold is left out, and a hidden one
+// shows only once a dot is typed.
+func pathCompletion(dir, partial string, replace syntax.Range) *CompletionList {
 	entries, more := readDir(dir)
 	entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool {
 		name := e.Name()
-		hidden := strings.HasPrefix(name, ".") && !strings.HasPrefix(cctx.Partial, ".")
-		return hidden || !strings.HasPrefix(name, cctx.Partial) || !scopes.IsPathName(name)
+		hidden := strings.HasPrefix(name, ".") && !strings.HasPrefix(partial, ".")
+		return hidden || !strings.HasPrefix(name, partial) || !scopes.IsPathName(name)
 	})
 	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 
@@ -49,7 +49,7 @@ func pathCompletion(file string, cctx scopes.CompletionContext) *CompletionList 
 		}
 		item := CompletionItem{
 			Label:    entry.Name(),
-			TextEdit: &TextEditItem{Range: toProtocolRange(cctx.Replace), NewText: entry.Name()},
+			TextEdit: &TextEditItem{Range: toProtocolRange(replace), NewText: entry.Name()},
 		}
 		switch {
 		case mode.IsDir():

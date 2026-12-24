@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/symbols"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -210,6 +211,7 @@ func optionAt(tree *syntax.Tree, file *scopes.File, pos syntax.Position) (name o
 
 // optionSearch finds the declarations and the uses of an option.
 type optionSearch struct {
+	h    *Handler
 	loc  []string
 	from use // where the question comes from
 	// declarationsOnly leaves the uses out.
@@ -220,13 +222,63 @@ func (s *optionSearch) names() []string {
 	if s.declarationsOnly {
 		return append([]string{"options"}, s.loc...)
 	}
-	return s.loc
+	return s.loc[len(s.loc)-1:] // the rest can be in what a caller passes
 }
 
-func (s *optionSearch) mayUse(string, []byte) bool { return true }
+func (s *optionSearch) mayUse(_ string, content []byte) bool {
+	return s.declarationsOnly || hasNames(content, s.loc) || readsPassed(content, s.loc)
+}
+
+// readsPassed reports whether a file may read the option loc through an argument that is
+// not one of a module, as in `cfg.mode`.
+func readsPassed(content []byte, loc []string) bool {
+	tokens := slices.DeleteFunc(syntax.Lex(content), func(t syntax.Token) bool { return t.Kind == syntax.TokenComment })
+	text := func(i int) string {
+		if i < 0 || i >= len(tokens) {
+			return ""
+		}
+		return string(content[tokens[i].Start:tokens[i].End])
+	}
+	if !symbols.TakesMore(content) {
+		return false
+	}
+	inherits, last := false, loc[len(loc)-1]
+	for i := range tokens {
+		switch text(i) {
+		case "inherit":
+			inherits = text(i+1) == "("
+		case ";":
+			inherits = false
+		case last:
+			at := i
+			if tokens[i].Kind == syntax.TokenStringText {
+				at-- // a."b"
+			}
+			if inherits || text(at-1) == "." && endOfOption(text, at-2, loc[:len(loc)-1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// endOfOption reports whether the names that end at token i are the last ones of loc,
+// after something that may be a part of the option too.
+func endOfOption(text func(int) string, i int, loc []string) bool {
+	for ; text(i-1) == "."; i -= 2 {
+		if text(i) == "\"" || text(i) == "}" {
+			return true
+		}
+		if len(loc) == 0 || text(i) != loc[len(loc)-1] {
+			return false
+		}
+		loc = loc[:len(loc)-1]
+	}
+	return true
+}
 
 func (s *optionSearch) find(ctx context.Context, doc *document) ([]use, error) {
-	file, err := doc.file.Scopes(ctx)
+	file, err := s.h.scopesOf(ctx, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -281,8 +333,8 @@ func (s *optionSearch) settle(doc *document, found []use) (declarations, uses []
 }
 
 // optionDefinitions returns where the workspace declares the option at pos.
-func optionDefinitions(ctx context.Context, doc *document, pos syntax.Position) ([]Location, error) {
-	file, err := doc.file.Scopes(ctx)
+func (h *Handler) optionDefinitions(ctx context.Context, doc *document, pos syntax.Position) ([]Location, error) {
+	file, err := h.scopesOf(ctx, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +342,7 @@ func optionDefinitions(ctx context.Context, doc *document, pos syntax.Position) 
 	if !ok || name.declares {
 		return nil, nil
 	}
-	s := &optionSearch{loc: name.loc, from: use{path: doc.path, r: name.r}, declarationsOnly: true}
+	s := &optionSearch{h: h, loc: name.loc, from: use{path: doc.path, r: name.r}, declarationsOnly: true}
 	found, err := searchFiles(ctx, doc, []search{s})
 	if err != nil {
 		return nil, err

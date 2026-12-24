@@ -193,7 +193,9 @@ type File struct {
 	// References are in source order.
 	References []*Reference
 
-	body syntax.Node
+	body   syntax.Node
+	passed Passed // nil when nobody knows what the parameters stand for
+	inputs Inputs
 }
 
 // BindingAt returns the binding whose name spans pos, or nil.

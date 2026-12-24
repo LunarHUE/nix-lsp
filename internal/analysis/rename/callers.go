@@ -74,7 +74,7 @@ func (a *Argument) Callers(ctx context.Context, w Workspace, target string) ([]F
 			}
 			return err
 		}
-		if overrider == "" && bytes.Contains(src, []byte("override")) && bytes.Contains(src, []byte(a.Name)) && overrides(src, a.Name) {
+		if overrider == "" && bytes.Contains(src, []byte("override")) && bytes.Contains(src, []byte(a.Name)) && Overrides(src, a.Name) {
 			overrider = path
 		}
 		loads, err := a.loads(path, src, target)
@@ -283,9 +283,9 @@ func harmless(before, beforeThat, after string) bool {
 	return (before == "[" || isPath(before)) && (after == "]" || after == "(" || isPath(after))
 }
 
-// overrides reports whether src calls an `override` with something that has name
+// Overrides reports whether src calls an `override` with something that has name
 // in it, or that cannot be read.
-func overrides(src []byte, name string) bool {
+func Overrides(src []byte, name string) bool {
 	tokens := slices.DeleteFunc(syntax.Lex(src), func(t syntax.Token) bool { return t.Kind == syntax.TokenComment })
 	word := func(i int) string { return string(src[tokens[i].Start:tokens[i].End]) }
 	for i := 0; i+1 < len(tokens); i++ {

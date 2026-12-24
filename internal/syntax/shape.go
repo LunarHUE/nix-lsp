@@ -1,5 +1,7 @@
 package syntax
 
+import "strings"
+
 // shape.go reads the shapes every analysis needs: what a file or a wrapped
 // expression amounts to, and the names in an attribute path.
 
@@ -43,6 +45,20 @@ func StaticName(n Node) (name string, ok bool) {
 // when it has none or one of them is computed.
 func StaticPath(attrpath Node) (path []string, ok bool) {
 	return AttrPathOf(attrpath).Static()
+}
+
+// Selections returns the expressions that select an attribute called name, whatever they
+// select it from, as in `pkgs.${x}.name`.
+func (t *Tree) Selections(name string) (found []Node) {
+	t.Walk(func(n Node) bool {
+		if n.Kind() == "select_expression" {
+			if path := n.ChildByFieldName("attrpath").Text(); path == name || strings.HasSuffix(path, "."+name) {
+				found = append(found, n)
+			}
+		}
+		return true
+	})
+	return found
 }
 
 // Application returns the function and argument of a function application, which

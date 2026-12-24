@@ -91,7 +91,7 @@ func namesFlake(content []byte) bool {
 
 // ownOutputDefinitions returns where the flake defines the output at pos. Any other
 // name can be one that a module of the workspace declares as an option.
-func ownOutputDefinitions(ctx context.Context, doc *document, pos syntax.Position) ([]Location, error) {
+func (h *Handler) ownOutputDefinitions(ctx context.Context, doc *document, pos syntax.Position) ([]Location, error) {
 	flake, path, ok, err := ownOutputAt(ctx, doc, pos)
 	if err != nil {
 		return nil, err
@@ -100,7 +100,7 @@ func ownOutputDefinitions(ctx context.Context, doc *document, pos syntax.Positio
 		if !doc.isNix() {
 			return nil, nil
 		}
-		return optionDefinitions(ctx, doc, pos)
+		return h.optionDefinitions(ctx, doc, pos)
 	}
 	if len(path) == 0 {
 		return []Location{{URI: address(doc.snap, flake).URI}}, nil

@@ -1,13 +1,16 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/links"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/vfs"
 )
@@ -19,7 +22,7 @@ type DocumentLink struct {
 }
 
 // documentLink answers textDocument/documentLink with the paths that exist and
-// the URLs of a file.
+// the URLs of a file. A string can end a path.
 func (h *Handler) documentLink(ctx context.Context, params json.RawMessage) (any, error) {
 	decoded, err := decode[textDocumentParams](lsp.MethodTextDocumentDocumentLink, params)
 	if err != nil {
@@ -30,8 +33,21 @@ func (h *Handler) documentLink(ctx context.Context, params json.RawMessage) (any
 	if err != nil || doc == nil || !doc.isNix() {
 		return result, err
 	}
+	file, err := h.scopesOf(ctx, doc)
+	if err != nil {
+		return nil, err
+	}
+	all := links.Links(doc.tree)
+	for _, built := range file.BuiltPaths(doc.tree) {
+		if built.Path != built.Base {
+			all = append(all, links.Link{Range: built.Range, Path: scopes.AbsolutePath(filepath.Dir(doc.path), built.Path)})
+		}
+	}
+	slices.SortStableFunc(all, func(a, b links.Link) int {
+		return cmp.Or(cmp.Compare(a.Range.Start.Line, b.Range.Start.Line), cmp.Compare(a.Range.Start.Character, b.Range.Start.Character))
+	})
 	targets := map[string]string{}
-	for _, link := range links.Links(doc.tree) {
+	for _, link := range all {
 		target := link.URL
 		if link.Path != "" {
 			if ctx.Err() != nil {

@@ -80,6 +80,8 @@ type CompletionContext struct {
 	// ListElement stands for an element of a list; for PkgAttr it is the segments
 	// after `pkgs`.
 	Prefix []string
+	// Input is the Origin.Input of the package set of a PkgAttr.
+	Input string
 	// Partial is the partially typed segment under/before the cursor, "" right
 	// after a dot.
 	Partial string
@@ -113,6 +115,7 @@ type CompletionContext struct {
 type WithSet struct {
 	Kind   OriginKind
 	Path   []string
+	Input  string // see Origin.Input
 	Names  []string
 	Import Origin
 }
@@ -231,7 +234,7 @@ func inheritContext(file *File, tree *syntax.Tree, content []byte, start, end in
 			}
 		}
 		if best != tree {
-			file = AnalyzeIn(file.Dialect, best)
+			file = AnalyzeIn(file.Dialect, best).WithPassed(file.passed).WithInputs(file.inputs)
 			tree = best
 		}
 	}
@@ -302,7 +305,7 @@ func repaired(file *File, tree *syntax.Tree, content []byte, start, end int, f *
 		return nil, nil
 	}
 	if best != tree {
-		file = AnalyzeIn(file.Dialect, best)
+		file = AnalyzeIn(file.Dialect, best).WithPassed(file.passed).WithInputs(file.inputs)
 	}
 	return file, best
 }
@@ -319,7 +322,7 @@ func sourceContext(cctx CompletionContext, file *File, base syntax.Node, path ..
 	cctx.Prefix = o.Rest
 	switch {
 	case o.Kind == OriginPackages:
-		cctx.Kind = PkgAttr
+		cctx.Kind, cctx.Input = PkgAttr, o.Input
 	case o.Kind == OriginConfig:
 		cctx.Kind = OptionPath
 	case o.Kind == OriginGlobal && o.Name == "builtins":
@@ -576,8 +579,8 @@ func (f *File) withSet(env syntax.Node) (WithSet, bool) {
 	case o.Kind == OriginImport && env.Text() != "pkgs":
 		return WithSet{Kind: OriginImport, Import: o}, true
 	}
-	path, ok := f.packageSet(env)
-	return WithSet{Kind: OriginPackages, Path: path}, ok
+	path, input, ok := f.packageSet(env)
+	return WithSet{Kind: OriginPackages, Path: path, Input: input}, ok
 }
 
 // VisibleBindings returns the bindings lexically visible at pos, innermost scope

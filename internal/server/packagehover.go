@@ -32,13 +32,30 @@ func (h *Handler) packageHover(ctx context.Context, doc *document, file *scopes.
 		if name, other, ok = file.OtherPackageNameAt(doc.tree, pos); !ok {
 			return nil
 		}
+		other = codeSpan(other)
 	}
 	hover := func(text string) *Hover { return wrapValueHover(text, name.Range) }
 	attr := strings.Join(name.Path, ".")
 	known, isKnown := packages.Wellknown(attr)
 	// Only now, so that a hover on something else does not load the packages.
 	f := doc.snap.flakeOf(doc.path)
-	data := h.packagesFor(f)
+	var data *dataset.Snapshot[*packages.Index]
+	if name.Input != "" {
+		wait := packageHoverWait
+		if isKnown {
+			wait = 0 // the table is enough
+		}
+		waiting, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		if data = h.inputPackagesWait(waiting, f, name.Input); data == nil {
+			if other = codeSpan(name.Input); name.Input == scopes.OtherNixpkgs {
+				other = setText(name)
+			}
+		}
+	}
+	if data == nil {
+		data = h.packagesFor(f)
+	}
 	if data == nil {
 		if isKnown {
 			return hover(known.Markdown())
@@ -69,11 +86,19 @@ func (h *Handler) packageHover(ctx context.Context, doc *document, file *scopes.
 	if other != "" {
 		described := *pkg
 		described.Version = ""
-		text += described.Markdown() + "\n\n*" + codeSpan(other) + " can be another nixpkgs than the project's, so nixls does not know the version*"
+		text += described.Markdown() + "\n\n*" + other + " can be another nixpkgs than the project's, so nixls does not know the version*"
 	} else {
 		text += packageHoverMarkdown(pkg, data.ID.Channel)
 	}
 	return hover(text)
+}
+
+// setText is how the file spells the package set of name.
+func setText(name scopes.Name) string {
+	if base := syntax.Unwrap(name.Base); len(name.Path) > 0 && base.Kind() == "variable_expression" && base.Range() != name.Range {
+		return codeSpan(base.Text())
+	}
+	return "This set"
 }
 
 // lookupPackage finds the package that path names or leads into, and the names below it.

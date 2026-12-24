@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -70,6 +71,12 @@ var Dots = PathWord(".")
 // name self, or the name outputs without a value, unlike `outputs = [ "out" ];`.
 var Flake = wordOf(fnvBasis^':', []byte("self"))
 
+// Computed is the word of a file with a path that a value completes: `./hosts/${name}`.
+var Computed = wordOf(fnvBasis^'$', []byte("path"))
+
+// Arguments is the word of a file for which TakesMore is true.
+var Arguments = wordOf(fnvBasis^':', []byte("arguments"))
+
 var selfWord, outputsWord = NameWord("self"), NameWord("outputs")
 
 const fnvBasis = 2166136261
@@ -117,14 +124,41 @@ func WordsOf(src []byte) Words {
 			others = append(others, uint32(word), ^uint32(word))
 		}
 	}
+	if TakesMore(src) {
+		add(Arguments)
+	}
 	limit := maxBits
-	outputs := false // the last token is the name outputs
+	outputs := false        // the last token is the name outputs
+	pathEnd := -1           // of the last path
+	pathLast := false       // the last token outside of strings is a path
+	var before, last []byte // the token before the open string, and the last one outside of strings
 	for lexer := syntax.NewLexer(src); ; {
 		token, ok := lexer.Next()
 		if !ok {
 			break
 		}
 		text := src[token.Start:token.End]
+		switch token.Kind {
+		case syntax.TokenInterpOpen:
+			if token.Start == pathEnd || len(before) > 0 {
+				add(Computed)
+			}
+		case syntax.TokenStringOpen:
+			before = last
+			if !mayLoad(string(before)) {
+				before = nil
+			}
+		case syntax.TokenStringText:
+			if len(before) > 0 && text[0] == '/' || bytes.HasSuffix(text, []byte(".nix")) {
+				add(PathWord(string(text)))
+				add(PathWord(path.Dir(string(text))))
+			}
+		case syntax.TokenIdent, syntax.TokenPunct:
+			if last = text; pathEnd >= 0 && pathLast && string(text) == "+" {
+				add(Computed)
+			}
+			pathLast = false
+		}
 		if outputs && string(text) != "=" {
 			add(Flake)
 		}
@@ -139,6 +173,7 @@ func WordsOf(src []byte) Words {
 			}
 		case syntax.TokenPath:
 			add(PathWord(string(text)))
+			pathEnd, last, pathLast = token.End, text, true
 		}
 		if len(others) > limit { // a long file repeats its words
 			slices.Sort(others)
@@ -148,6 +183,12 @@ func WordsOf(src []byte) Words {
 	}
 	w.bits = newFilter(others, wordBits)
 	return w
+}
+
+// mayLoad reports whether a string after the token before may be the path of a file that
+// is loaded.
+func mayLoad(before string) bool {
+	return before == "+" || before == "[" || before == "(" || before == "import" || strings.HasSuffix(before, "callPackage")
 }
 
 // Has reports whether the file can have word.

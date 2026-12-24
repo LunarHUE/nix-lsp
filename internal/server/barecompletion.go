@@ -49,7 +49,7 @@ func (h *Handler) bareNameCompletion(d dialect.Dialect, path string, views []opt
 	held := false
 	for depth, set := range cctx.Withs {
 		inner := cctx
-		inner.Prefix, inner.Names = set.Path, set.Names
+		inner.Prefix, inner.Names, inner.Input = set.Path, set.Names, set.Input
 		// Nobody nests ten of them, and the order of the rest does not matter.
 		at := string(rune('0' + min(depth, 9)))
 		switch set.Kind {

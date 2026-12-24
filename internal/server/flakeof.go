@@ -222,3 +222,44 @@ func changedFor(prev, next []*flakeData, all, some func(dir string)) {
 		all(dir)
 	}
 }
+
+// inputPackagesWait returns the packages of an input of f, and waits for them until ctx
+// ends. They are nil if the lock names no channel or there is no data.
+func (h *Handler) inputPackagesWait(ctx context.Context, f *flakeData, input string) *dataset.Snapshot[*packages.Index] {
+	id, ok := inputPackages(f.Flake, input)
+	if !ok {
+		return nil
+	}
+	switch h.packages.Wanted().Channel {
+	case "":
+		return nil // off, or a file that the user chose for the project
+	case id.Channel:
+		data, _ := h.packages.Wait(ctx)
+		return as(id, data, nil)
+	}
+	data, _ := h.nestedPackages.Wait(ctx, id.Channel)
+	return as(id, data, nil)
+}
+
+// packagesOf returns the packages to offer for an input of the flake around path, without
+// waiting. If those of the input are not there, they are the project's, and then sure is
+// false, since the versions can differ.
+func (h *Handler) packagesOf(path, input string) (data *dataset.Snapshot[*packages.Index], sure bool) {
+	f := h.session.Snapshot().flakeOf(path)
+	if input == "" {
+		return h.packagesFor(f), true
+	}
+	if id, ok := inputPackages(f.Flake, input); ok {
+		switch h.packages.Wanted().Channel {
+		case "":
+		case id.Channel:
+			data = h.packages.Snapshot()
+		default:
+			data = h.nestedPackages.Snapshot(id.Channel)
+		}
+		if data != nil {
+			return data, true
+		}
+	}
+	return h.packagesFor(f), false
+}

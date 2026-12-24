@@ -83,7 +83,7 @@ func (w *originWalker) innermostWith(expr syntax.Node) (env Origin, name string,
 	}
 	for s := r.Scope; s != nil; s = s.Parent {
 		if s.Kind == ScopeWith {
-			return w.origin(s.Env), r.Name, true
+			return w.settled(w.origin(s.Env)), r.Name, true
 		}
 	}
 	return Origin{}, "", false
@@ -109,7 +109,7 @@ func (w *originWalker) flakeLib(base syntax.Node, path []string) Origin {
 func (w *originWalker) libOfWith(r *Reference) Origin {
 	for s := r.Scope; s != nil; s = s.Parent {
 		if s.Kind == ScopeWith {
-			if env := w.origin(s.Env); env.Kind == OriginPackages && len(env.Rest) == 0 {
+			if env := w.settled(w.origin(s.Env)); env.Kind == OriginPackages && len(env.Rest) == 0 {
 				return Origin{Kind: OriginLib}
 			}
 			break

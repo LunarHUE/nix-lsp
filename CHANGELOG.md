@@ -35,6 +35,15 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **ShellCheck in the scripts of a Nix file.** With `shellcheck` on `PATH`, nixls shows its
   errors and warnings in the shell scripts of open files, without those that Nix makes
   meaningless. `nixls.shellcheck.enable` turns it off.
+- **Values that one file passes to another.** In a file loaded with
+  `import ./host.nix { inherit cfg; }`, hover, go to definition, completion and find
+  references now work on `cfg.mode`. nixls reads every call of the file, and says nothing
+  if they pass different things or if it cannot read one of them.
+- **Paths that the code puts together.** `root + "/lib/a.nix"` and `"${root}/lib/a.nix"`
+  have hover, links, go to definition and completion, also when another file passes `root`.
+- **Versions from the right nixpkgs.** A package from another input, such as
+  `inputs.nixpkgs-stable.legacyPackages.${system}.restic`, shows the version of that
+  input's channel. If the lock names no channel, the hover shows no version.
 
 ## 0.0.11 - 2026-12-24
 

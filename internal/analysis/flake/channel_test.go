@@ -105,3 +105,25 @@ func TestChannelFollowsCycle(t *testing.T) {
 		checkChannels(t, got, want, want)
 	}
 }
+
+func TestInputPackages(t *testing.T) {
+	lock, err := ParseLock([]byte(`{"root":"root","version":7,"nodes":{
+		"root":{"inputs":{"nixpkgs":"n","stable":"s","pinned":"p","home":"h"}},
+		"h":{"inputs":{"nixpkgs":["stable"]}},
+		"n":{"original":` + github("nixos-unstable") + `},
+		"s":{"original":` + github("nixos-25.05") + `},
+		"p":{"original":` + github("0123456789012345678901234567890123456789") + `}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]dataset.ID{"nixpkgs": exact("nixos-unstable"), "stable": exact("nixos-25.05"), "home/nixpkgs": exact("nixos-25.05")} {
+		if got, ok := InputPackages(lock, path); !ok || got != want {
+			t.Errorf("%s = %+v %v, want %+v", path, got, ok, want)
+		}
+	}
+	for _, path := range []string{"pinned", "home", "missing", "home/missing"} {
+		if got, ok := InputPackages(lock, path); ok {
+			t.Errorf("%s = %+v, want nothing", path, got)
+		}
+	}
+}
