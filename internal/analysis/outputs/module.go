@@ -37,7 +37,8 @@ func (w *walker) stepModule(module value, name string) (hits []hit, known bool) 
 	if len(hits) > 0 {
 		return hits, true
 	}
-	return elsewhere, complete && len(files) == 0 && len(elsewhere) == 0
+	// Whoever goes on in other files also asks those of the module.
+	return elsewhere, complete && (len(files) == 0 || w.enter != nil) && len(elsewhere) == 0
 }
 
 // modules returns the option sets of a module and of the modules written inside
@@ -75,26 +76,6 @@ func (w *walker) modules(module value) (sets []value, files []File, complete boo
 		}
 	}
 	return sets, files, complete
-}
-
-// elements returns the elements of a list, or of several joined with `++`.
-func (w *walker) elements(list value) (elements []value, complete bool) {
-	complete = true
-	for rest := []value{list}; len(rest) > 0; {
-		v := w.force(rest[len(rest)-1])
-		rest = rest[:len(rest)-1]
-		switch {
-		case v.node.Kind() == "list_expression":
-			for _, node := range v.node.NamedChildren() {
-				elements = append(elements, lazy(node, v.env))
-			}
-		case v.node.Kind() == "binary_expression" && v.node.ChildByFieldName("operator").Text() == "++":
-			rest = append(rest, lazy(v.node.ChildByFieldName("right"), v.env), lazy(v.node.ChildByFieldName("left"), v.env))
-		default:
-			complete = false
-		}
-	}
-	return elements, complete
 }
 
 // written returns the expression that v is written as, after following local

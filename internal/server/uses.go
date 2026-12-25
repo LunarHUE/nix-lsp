@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"path/filepath"
 	"runtime"
@@ -60,11 +61,21 @@ func (h *Handler) usesElsewhere(ctx context.Context, doc *document, pos syntax.P
 	if len(searches) == 0 {
 		return locations, nil
 	}
+	var outputs []textSearch
+	for _, s := range searches {
+		if s, ok := s.(*outputSearch); ok {
+			outputs = append(outputs, s)
+		}
+	}
+	var uses []use // first those outside Nix code
+	var failed error
+	var text sync.WaitGroup
+	text.Go(func() { uses, failed = usesInText(ctx, doc, outputs) })
 	found, err := searchFiles(ctx, doc, searches)
-	if err != nil {
+	text.Wait()
+	if err = cmp.Or(err, failed); err != nil {
 		return nil, err
 	}
-	var uses []use
 	for i, s := range searches {
 		if option, ok := s.(*optionSearch); ok {
 			declarations, others := option.settle(doc, found[i])
@@ -102,7 +113,7 @@ func (h *Handler) searchesAt(ctx context.Context, doc *document, pos syntax.Posi
 		declared = append(declared, location)
 		searches = append(searches, &attrSearch{h: h, target: at.path, at: location, def: def})
 		if flake, ok := closestFlake(at, at.path); ok {
-			searches = append(searches, &outputSearch{from: at, flake: flake, target: at.path, def: def, open: openOutputs(ctx, at), reached: map[string]bool{}})
+			searches = append(searches, &outputSearch{from: at, flake: flake, target: at.path, def: def, outputs: newOutputsReader(ctx, at, flake)})
 		}
 	}
 	add(doc, names, pos)

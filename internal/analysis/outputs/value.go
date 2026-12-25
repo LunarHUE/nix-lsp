@@ -30,32 +30,62 @@ const (
 	tailValue
 	// functionValue is node, a function in this file.
 	functionValue
+	// textValue is a string: parts, with something unknown between each two.
+	textValue
+	// boolValue is true if name is "true".
+	boolValue
+	// listValue has args for elements, and others for more of them, see list.
+	listValue
 	// updateValue is `args[0] // args[1]`.
 	updateValue
 	// deepValue is `recursiveUpdate args[0] args[1]`.
 	deepValue
 	// namesValue has the value args[1] for every name in the list args[0].
 	namesValue
+	// mappedValue has the value args[1] name for every name in the list args[0].
+	mappedValue
 	// eachSystemValue is flake-utils' eachSystem args[0] args[1].
 	eachSystemValue
+	// ofSystemValue is the attribute name of an eachSystemValue, which has a system
+	// next.
+	ofSystemValue
+	// maybeValue is args[0] or an empty set.
+	maybeValue
+	// eitherValue is args[0] or args[1].
+	eitherValue
+	// neverValue is what `throw` gives.
+	neverValue
+	// mapAttrsValue, filterValue and removeValue are the functions with these names,
+	// for args[0] and args[1].
+	mapAttrsValue
+	filterValue
+	removeValue
+	// attrListValue is `listToAttrs args[0]`.
+	attrListValue
+	// pairValue is `{ name = args[0]; value = args[1]; }`.
+	pairValue
+	// folderValue is what readDir says about the directory name.
+	folderValue
 	// moduleValue is the outputs made by the flake-parts module args[0].
 	moduleValue
-	// pathValue is a path literal, and fileValue an import of one.
+	// pathValue is a path literal, and fileValue an import of one applied to args.
 	pathValue
 	fileValue
 )
 
 type value struct {
-	kind valueKind
-	node syntax.Node
-	env  *frame
-	args []value
-	name string        // outsideValue
-	set  *attrset.Set  // setValue
-	defs []attrset.Def // setValue made from dotted names
-	tail []syntax.Node // tailValue
-	file File          // pathValue, fileValue
-	rest []string      // names selected from a fileValue
+	kind   valueKind
+	node   syntax.Node
+	env    *frame
+	args   []value
+	name   string        // outsideValue, and what the kind says
+	parts  []string      // textValue
+	others []value       // listValue
+	set    *attrset.Set  // setValue
+	defs   []attrset.Def // setValue made from dotted names
+	tail   []syntax.Node // tailValue
+	file   File          // pathValue, fileValue
+	rest   []string      // names selected from a fileValue
 }
 
 // frame binds the parameters of one function while its body is looked at.
@@ -63,6 +93,21 @@ type frame struct {
 	scope  syntax.Range // of the function
 	arg    value
 	parent *frame
+	source *source
+}
+
+// source is a file that a walker reads. Its outermost frame binds nothing.
+type source struct {
+	path string // "" when it is the only file
+	file *scopes.File
+	body syntax.Node
+	top  *frame
+}
+
+func newSource(path string, body syntax.Node, file *scopes.File) *source {
+	s := &source{path: path, file: file, body: body}
+	s.top = &frame{source: s}
+	return s
 }
 
 // unknownArg is an argument that the caller of the file passes.
@@ -78,40 +123,87 @@ func call(function, arg value) value {
 // false when no name in this file spells it, as with genAttrs. Find then keeps the
 // name before it, and spelled tells the two apart.
 type hit struct {
+	in      *source
 	at      syntax.Range
 	named   bool
 	spelled bool
 	value   value
+	// maybe is set when the name can be missing, but is defined here if it exists.
+	maybe bool
 }
 
 // maxFuel bounds the expressions one question visits. `f = x: f x;` never ends.
-const maxFuel = 3000
+// maxFilesFuel is for a walker that goes on in other files.
+const (
+	maxFuel      = 3000
+	maxFilesFuel = 200_000
+)
 
 type walker struct {
-	file *scopes.File
 	fuel int
-	sets map[int]*attrset.Set // by start byte, for this one question
+	sets map[syntax.Node]*attrset.Set
+	seen map[expression]value
+
+	// enter returns the file at path. It is nil for a walker that stays in one file
+	// and leaves the names of others in value.rest.
+	enter   func(path string) *source
+	readDir ReadDir
 }
 
-func newWalker(file *scopes.File) *walker {
-	return &walker{file: file, fuel: maxFuel, sets: make(map[int]*attrset.Set)}
+// expression is a lazyValue somebody looked at.
+type expression struct {
+	node syntax.Node
+	env  *frame
+}
+
+func newWalker() *walker {
+	return &walker{fuel: maxFuel, sets: map[syntax.Node]*attrset.Set{}, seen: map[expression]value{}}
 }
 
 // force looks at a value until its kind is known.
 func (w *walker) force(v value) value {
-	for {
-		if v.kind != lazyValue && v.kind != callValue {
-			return v
-		}
+	var passed []expression
+	for v.kind == lazyValue || v.kind == callValue {
 		if w.fuel--; w.fuel <= 0 {
 			return value{}
 		}
 		if v.kind == callValue {
 			v = w.apply(v.args[0], v.args[1])
-		} else {
-			v = w.look(syntax.Unwrap(v.node), v.env)
+			continue
+		}
+		at := expression{v.node, v.env}
+		if known, ok := w.seen[at]; ok {
+			v = known
+			break
+		}
+		passed = append(passed, at)
+		v = w.look(syntax.Unwrap(v.node), v.env)
+	}
+	if w.fuel > 0 {
+		for _, at := range passed {
+			w.seen[at] = v
 		}
 	}
+	return v
+}
+
+// open is force, and goes on in the file that v is an import of.
+func (w *walker) open(v value) value {
+	for v = w.force(v); v.kind == fileValue && w.enter != nil; v = w.force(v) {
+		if w.fuel--; w.fuel <= 0 || v.file.path == "" {
+			return value{}
+		}
+		in := w.enter(v.file.path)
+		if in == nil {
+			return value{}
+		}
+		args := v.args
+		v = lazy(in.body, in.top)
+		for _, arg := range args {
+			v = call(v, arg)
+		}
+	}
+	return v
 }
 
 func (w *walker) look(node syntax.Node, env *frame) value {
@@ -129,12 +221,33 @@ func (w *walker) look(node syntax.Node, env *frame) value {
 		return value{kind: functionValue, node: node, env: env}
 	case "path_expression":
 		if ref, ok := relativePath(node); ok {
-			return value{kind: pathValue, file: File{Ref: ref}}
+			v := value{kind: pathValue, file: File{Ref: ref}}
+			if env.source.path != "" {
+				v.file.path = target(env.source.path, v.file)
+			}
+			return v
+		}
+	case "string_expression", "indented_string_expression":
+		return value{kind: textValue, node: node, env: env, parts: w.stringParts(node, env)}
+	case "if_expression":
+		return w.conditional(node, env)
+	case "unary_expression", "has_attr_expression":
+		if is, known := w.condition(node, env); known {
+			return truth(is)
 		}
 	case "binary_expression":
-		if node.ChildByFieldName("operator").Text() == "//" {
-			return value{kind: updateValue, args: []value{
-				lazy(node.ChildByFieldName("left"), env), lazy(node.ChildByFieldName("right"), env)}}
+		left, right := lazy(node.ChildByFieldName("left"), env), lazy(node.ChildByFieldName("right"), env)
+		switch node.ChildByFieldName("operator").Text() {
+		case "//":
+			return value{kind: updateValue, args: []value{left, right}}
+		case "+":
+			if v, ok := w.plus(left, right); ok {
+				return v
+			}
+		case "==", "!=", "&&", "||", "->":
+			if is, known := w.condition(node, env); known {
+				return truth(is)
+			}
 		}
 	}
 	return value{node: node, env: env}
@@ -150,19 +263,19 @@ func relativePath(node syntax.Node) (imports.Ref, bool) {
 
 // literal returns the merged names of a set or let node.
 func (w *walker) literal(node syntax.Node) *attrset.Set {
-	set, ok := w.sets[node.StartByte()]
+	set, ok := w.sets[node]
 	if !ok {
 		if set = attrset.Of(node); set == nil {
 			set = attrset.OfLet(node)
 		}
-		w.sets[node.StartByte()] = set
+		w.sets[node] = set
 	}
 	return set
 }
 
 // variable returns the value of the name used at pos.
 func (w *walker) variable(pos syntax.Position, env *frame) value {
-	r := w.file.ReferenceAt(pos)
+	r := env.source.file.ReferenceAt(pos)
 	if r == nil || r.Range.Start != pos {
 		return value{}
 	}
@@ -192,12 +305,12 @@ func (w *walker) fromWith(r *scopes.Reference, env *frame) value {
 		if w.fuel--; w.fuel <= 0 {
 			return value{}
 		}
-		from := w.force(lazy(s.Env, env))
+		from := w.open(lazy(s.Env, env))
 		if from.kind == outsideValue {
 			break
 		}
 		hits, known := w.step(from, r.Name)
-		if len(hits) == 1 && known {
+		if len(hits) == 1 && known && !hits[0].maybe {
 			return hits[0].value
 		}
 		if len(hits) > 0 || !known {
@@ -209,7 +322,7 @@ func (w *walker) fromWith(r *scopes.Reference, env *frame) value {
 
 func (w *walker) parameter(b *scopes.Binding, env *frame) value {
 	outside := value{kind: outsideValue, name: b.Name}
-	for ; env != nil && env.scope != b.DefScope.Range; env = env.parent {
+	for ; env != nil && (env.parent == nil || env.scope != b.DefScope.Range); env = env.parent {
 		if w.fuel--; w.fuel <= 0 {
 			return value{}
 		}
@@ -223,7 +336,7 @@ func (w *walker) parameter(b *scopes.Binding, env *frame) value {
 		}
 		return env.arg
 	}
-	arg := w.force(env.arg)
+	arg := w.open(env.arg)
 	if arg.kind == outsideValue {
 		return outside
 	}
@@ -253,13 +366,20 @@ func (w *walker) attribute(attr *attrset.Attr, env *frame) value {
 }
 
 func (w *walker) selection(node syntax.Node, env *frame) value {
-	if !node.ChildByFieldName("default").IsZero() {
+	if other := node.ChildByFieldName("default"); !other.IsZero() {
+		hits, known := w.selected(node, env)
+		switch {
+		case len(hits) == 1 && known && !hits[0].maybe:
+			return hits[0].value
+		case len(hits) == 0 && known:
+			return lazy(other, env)
+		}
 		return value{node: node, env: env}
 	}
 	v := lazy(node.ChildByFieldName("expression"), env)
-	for _, segment := range syntax.AttrPathOf(node.ChildByFieldName("attrpath")) {
-		name, ok := segment.Static()
-		if v = w.force(v); v.kind == outsideValue {
+	for _, segment := range node.ChildByFieldName("attrpath").NamedChildren() {
+		name, ok := w.segment(segment, env)
+		if v = w.open(v); v.kind == outsideValue {
 			v = value{kind: outsideValue, name: name}
 		} else if ok {
 			v = w.selectName(v, name)
@@ -272,7 +392,7 @@ func (w *walker) selection(node syntax.Node, env *frame) value {
 
 // selectName returns the value of `v.name`, which the file claims to exist.
 func (w *walker) selectName(v value, name string) value {
-	if v = w.force(v); v.kind == outsideValue {
+	if v = w.open(v); v.kind == outsideValue {
 		return value{kind: outsideValue, name: name}
 	}
 	if hits, _ := w.step(v, name); len(hits) == 1 {
@@ -284,10 +404,11 @@ func (w *walker) selectName(v value, name string) value {
 func (w *walker) apply(function, arg value) value {
 	switch f := w.force(function); f.kind {
 	case functionValue:
-		return lazy(f.node.ChildByFieldName("body"), &frame{scope: f.node.Range(), arg: arg, parent: f.env})
+		return lazy(f.node.ChildByFieldName("body"), &frame{scope: f.node.Range(), arg: arg, parent: f.env, source: f.env.source})
 	case fileValue:
 		if len(f.rest) == 0 {
 			f.file.Args++
+			f.args = append(slices.Clip(f.args), arg)
 			return f
 		}
 	case outsideValue:
@@ -297,48 +418,11 @@ func (w *walker) apply(function, arg value) value {
 	return value{}
 }
 
-// library returns the result of a known library function. The name is enough to
-// recognize one, because nothing in this file defines it.
-func (w *walker) library(f value) value {
-	args := f.args
-	switch f.name {
-	case "import":
-		if path := w.force(args[0]); path.kind == pathValue {
-			path.kind = fileValue
-			return path
-		}
-	case "eachDefaultSystem", "eachDefaultSystemMap":
-		kind := eachSystemValue
-		if f.name == "eachDefaultSystemMap" {
-			kind = namesValue
-		}
-		return value{kind: kind, args: []value{{}, call(args[0], unknownArg)}}
-	case "genAttrs", "eachSystem", "eachSystemMap", "recursiveUpdate", "mkFlake":
-		if len(args) == 1 {
-			return f
-		}
-		switch f.name {
-		case "recursiveUpdate":
-			return value{kind: deepValue, args: args}
-		case "eachSystem":
-			return value{kind: eachSystemValue, args: []value{args[0], call(args[1], unknownArg)}}
-		case "mkFlake":
-			// Only flake-parts takes the inputs first and then a module.
-			if hits, _ := w.step(args[0], "inputs"); len(hits) == 1 {
-				return value{kind: moduleValue, args: args[1:]}
-			}
-			return value{}
-		}
-		return value{kind: namesValue, args: []value{args[0], call(args[1], unknownArg)}}
-	}
-	return value{kind: outsideValue}
-}
-
 // step finds name in v. With known, the hits are all there is, so no hits mean
 // that v has no such name. Without it v may have the name: any hits are where it
 // must be if so, which is in another file.
 func (w *walker) step(v value, name string) (hits []hit, known bool) {
-	if v = w.force(v); w.fuel <= 0 {
+	if v = w.open(v); w.fuel <= 0 {
 		return nil, false
 	}
 	w.fuel--
@@ -349,29 +433,101 @@ func (w *walker) step(v value, name string) (hits []hit, known bool) {
 		if h, ok := w.stepTail(v.tail, v.node, v.env, name); ok {
 			return []hit{h}, true
 		}
-		_, static := syntax.StaticName(v.tail[0])
-		return nil, static
+		return nil, !mayBe(w.nameParts(v.tail[0], v.env), name)
 	case updateValue:
-		if hits, known = w.step(v.args[1], name); len(hits) > 0 && known {
+		hits, known = w.step(v.args[1], name)
+		if !known {
+			return nil, false
+		} else if len(hits) > 0 && !maybes(hits) {
 			return hits, true
+		}
+		under, known := w.step(v.args[0], name)
+		switch {
+		case len(hits) == 0:
+			return under, known
+		case known && len(under) == 0:
+			return hits, true
+		}
+		return nil, false // either of the two
+	case deepValue:
+		return w.stepDeep(v.args[0], v.args[1], name)
+	case maybeValue:
+		hits, known = w.step(v.args[0], name)
+		return maybe(hits), known
+	case eitherValue:
+		one, known := w.step(v.args[0], name)
+		other, both := w.step(v.args[1], name)
+		if !known || !both || len(one) > 0 && len(other) > 0 {
+			return nil, false
+		}
+		return maybe(append(one, other...)), true
+	case mapAttrsValue:
+		hits, known = w.step(v.args[1], name)
+		hits = slices.Clone(hits)
+		for i := range hits {
+			hits[i].value = call(call(v.args[0], text(name)), hits[i].value)
+		}
+		return hits, known
+	case filterValue:
+		return w.stepFilter(v.args[0], v.args[1], name)
+	case removeValue:
+		if found, known := w.holds(v.args[1], name); found && known {
+			return nil, true
 		} else if !known {
 			return nil, false
 		}
 		return w.step(v.args[0], name)
-	case deepValue:
-		return w.stepDeep(v.args[0], v.args[1], name)
+	case attrListValue:
+		return w.stepList(v.args[0], name)
+	case pairValue:
+		switch name {
+		case "name":
+			return []hit{{value: v.args[0]}}, true
+		case "value":
+			return []hit{{value: v.args[1]}}, true
+		}
+		return nil, true
+	case folderValue:
+		entries, ok := w.readDir(v.name)
+		if kind, found := entries[name]; found {
+			return []hit{{value: text(kind)}}, true
+		}
+		return nil, ok
 	case namesValue:
 		found, known := w.lists(v.args[0], name)
 		if found {
 			return []hit{{value: v.args[1]}}, true
 		}
 		return nil, known
+	case mappedValue:
+		found, known := w.lists(v.args[0], name)
+		if found {
+			return []hit{{value: call(v.args[1], nameText(name))}}, true
+		}
+		return nil, known
 	case eachSystemValue:
 		if name == "hydraJobs" {
 			return nil, false // flake-utils puts the system last here
 		}
-		hits, known := w.step(v.args[1], name)
-		return bySystem(v.args[0], hits), known
+		hits, known := w.step(call(v.args[1], unknownArg), name)
+		hits = slices.Clone(hits)
+		for i := range hits {
+			hits[i].value = value{kind: ofSystemValue, name: name, args: v.args}
+		}
+		if len(hits) > 1 {
+			hits = hits[:1]
+		}
+		return hits, known
+	case ofSystemValue:
+		if found, known := w.lists(v.args[0], name); !found {
+			return nil, known
+		}
+		hits, known := w.step(call(v.args[1], nameText(name)), v.name)
+		hits = slices.Clone(hits)
+		for i := range hits {
+			hits[i] = hit{value: hits[i].value, maybe: hits[i].maybe}
+		}
+		return hits, known
 	case moduleValue:
 		return w.stepModule(v.args[0], name)
 	case fileValue:
@@ -393,42 +549,52 @@ func bySystem(systems value, hits []hit) []hit {
 // lists reports whether a list of names holds name. An unreadable list holds
 // systems, because that is what flakes make them for.
 func (w *walker) lists(names value, name string) (found, known bool) {
-	list := w.force(names)
-	if list.node.Kind() != "list_expression" {
-		return isSystem(name), isSystem(name)
-	}
-	known = true
-	for _, element := range list.node.NamedChildren() {
-		got, ok := w.text(lazy(element, list.env))
-		if !ok {
-			known = false
-		} else if sameName(got, name) {
-			return true, true
-		}
-	}
-	if !known && isSystem(name) {
+	if found, known = w.holds(names, name); !known && isSystem(name) {
 		return true, true
+	}
+	return found, known
+}
+
+// holds reports whether a list of names has name in it.
+func (w *walker) holds(names value, name string) (found, known bool) {
+	elements, known := w.elements(names)
+	for _, element := range elements {
+		parts, ok := w.parts(element)
+		switch {
+		case ok && len(parts) == 1 && sameName(parts[0], name):
+			return true, true
+		case !ok || len(parts) > 1 && mayBe(parts, name):
+			known = false
+		}
 	}
 	return false, known
 }
 
-// text returns the value of a string without interpolation.
+// text returns the value of a string of which everything is known.
 func (w *walker) text(v value) (string, bool) {
-	node := w.force(v).node
-	if node.Kind() != "string_expression" {
+	parts, ok := w.parts(v)
+	if !ok || len(parts) != 1 {
 		return "", false
 	}
-	return syntax.StaticName(node)
+	return parts[0], true
+}
+
+// segment returns the name that a part of a path like `a.${b}` has.
+func (w *walker) segment(node syntax.Node, env *frame) (string, bool) {
+	if name, ok := syntax.StaticName(node); ok {
+		return name, true
+	}
+	return w.text(value{kind: textValue, parts: w.nameParts(node, env)})
 }
 
 func (w *walker) stepSet(v value, name string) (hits []hit, known bool) {
 	if attr, rest := v.set.Lookup([]string{name}); attr != nil && len(rest) == 0 {
-		return []hit{{at: attr.Defs[0].Name.Range(), named: true, value: w.attribute(attr, v.env)}}, true
+		return []hit{{in: v.env.source, at: attr.Defs[0].Name.Range(), named: true, value: w.attribute(attr, v.env)}}, true
 	}
 	if name == AnySystem {
 		for _, attr := range v.set.Attrs {
 			if isSystem(attr.Name) {
-				hits = append(hits, hit{at: attr.Defs[0].Name.Range(), named: true, value: w.attribute(attr, v.env)})
+				hits = append(hits, hit{in: v.env.source, at: attr.Defs[0].Name.Range(), named: true, value: w.attribute(attr, v.env)})
 			}
 		}
 	}
@@ -436,7 +602,23 @@ func (w *walker) stepSet(v value, name string) (hits []hit, known bool) {
 		return hits, true
 	}
 	// The set has computed names, which attrset leaves out.
-	computed := func(names []syntax.Node, expr syntax.Node) {
+	known = !v.set.Broken()
+	w.computed(v, func(names []syntax.Node, expr syntax.Node) {
+		if h, ok := w.stepTail(names, expr, v.env, name); ok {
+			hits = append(hits, h)
+		} else if parts := w.nameParts(names[0], v.env); len(parts) > 1 && mayBe(parts, name) {
+			known = false
+		}
+	})
+	return hits, known || len(hits) > 0
+}
+
+// computed calls found for each path in the set v that starts with a computed name.
+func (w *walker) computed(v value, found func(names []syntax.Node, expr syntax.Node)) {
+	if !v.set.Incomplete {
+		return
+	}
+	check := func(names []syntax.Node, expr syntax.Node) {
 		if len(names) == 0 || w.fuel <= 0 {
 			return
 		}
@@ -444,14 +626,12 @@ func (w *walker) stepSet(v value, name string) (hits []hit, known bool) {
 			return
 		}
 		w.fuel--
-		if h, ok := w.stepTail(names, expr, v.env, name); ok {
-			hits = append(hits, h)
-		}
+		found(names, expr)
 	}
 	inside := func(set syntax.Node) {
 		for _, entry := range set.Entries() {
-			if entry.Kind() == "binding" {
-				computed(entry.ChildByFieldName("attrpath").NamedChildren(), entry.ChildByFieldName("expression"))
+			if binding, ok := syntax.AsBinding(entry); ok {
+				check(binding.AttrPath().NamedChildren(), binding.Expression())
 			}
 		}
 	}
@@ -465,26 +645,22 @@ func (w *walker) stepSet(v value, name string) (hits []hit, known bool) {
 		}
 		path := def.Entry.ChildByFieldName("attrpath")
 		at := slices.Index(syntax.AttrPathOf(path), def.Name)
-		computed(path.NamedChildren()[at+1:], def.Entry.ChildByFieldName("expression"))
+		check(path.NamedChildren()[at+1:], def.Entry.ChildByFieldName("expression"))
 	}
-	return hits, len(hits) > 0
 }
 
 // stepTail matches name with the first of names. A computed one matches when its
 // text is known, or when a system is wanted.
 func (w *walker) stepTail(names []syntax.Node, expr syntax.Node, env *frame, name string) (hit, bool) {
-	got, ok := syntax.StaticName(names[0])
-	if !ok {
-		got, ok = w.text(lazy(names[0].ChildByFieldName("expression"), env))
-	}
-	if ok && !sameName(got, name) || !ok && !isSystem(name) {
+	got, ok := w.segment(names[0], env)
+	if ok && !sameName(got, name) || !ok && (!isSystem(name) || !mayBe(w.nameParts(names[0], env), name)) {
 		return hit{}, false
 	}
 	v := lazy(expr, env)
 	if len(names) > 1 {
 		v = value{kind: tailValue, node: expr, env: env, tail: names[1:]}
 	}
-	return hit{at: names[0].Range(), named: true, value: v}, true
+	return hit{in: env.source, at: names[0].Range(), named: true, value: v}, true
 }
 
 // stepDeep is step for recursiveUpdate, which joins the sets both sides have.
@@ -494,6 +670,9 @@ func (w *walker) stepDeep(left, right value, name string) ([]hit, bool) {
 		return nil, false
 	}
 	l, known := w.step(left, name)
+	if name == AnySystem && len(r) > 0 && len(l) > 0 {
+		return append(slices.Clip(l), r...), known // each for its own systems
+	}
 	switch {
 	case len(r) == 0:
 		return l, known

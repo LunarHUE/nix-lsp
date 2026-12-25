@@ -27,6 +27,9 @@ type Set struct {
 	broken bool // has a syntax error, so a repeated name may be misread
 }
 
+// Broken reports that the set has a syntax error, so that its names are not certain.
+func (s *Set) Broken() bool { return s.broken }
+
 // Attr is one attribute with every place that defines it.
 type Attr struct {
 	Name string

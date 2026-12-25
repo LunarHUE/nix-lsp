@@ -123,7 +123,7 @@ type finder struct {
 func newFinder(tree *syntax.Tree, file *scopes.File) *finder {
 	return &finder{
 		file:      file,
-		outputs:   syntax.Unwrap(outputsExpr(tree)),
+		outputs:   syntax.Unwrap(outputsExpr(tree.Body())),
 		body:      syntax.Unwrap(tree.Body()),
 		functions: make(map[syntax.Range]function),
 	}

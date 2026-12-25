@@ -40,6 +40,27 @@ func (a AttrName) Static() (string, bool) {
 
 // stringValue decodes a double-quoted string without interpolation.
 func stringValue(n Node) (string, bool) {
+	texts, _, ok := StringParts(n)
+	if !ok || len(texts) > 1 {
+		return "", false
+	}
+	return texts[0], true
+}
+
+// StringParts decodes a string into its text and the interpolations between: holes[i]
+// is between texts[i] and texts[i+1]. An indented string must have none. It reports
+// false for any other node and for a string that is too broken or unusual to be sure.
+func StringParts(n Node) (texts []string, holes []Node, ok bool) {
+	if n.HasError() || strings.Contains(n.Text(), "\r") {
+		return nil, nil, false
+	}
+	if n.Kind() == "indented_string_expression" {
+		text, ok := indentedValue(n)
+		return []string{text}, nil, ok
+	}
+	if n.Kind() != "string_expression" {
+		return nil, nil, false
+	}
 	var value strings.Builder
 	for _, part := range n.NamedChildrenWithComments() {
 		text := part.Text()
@@ -49,7 +70,7 @@ func stringValue(n Node) (string, bool) {
 		case "escape_sequence", "dollar_escape":
 			escaped, ok := strings.CutPrefix(text, `\`)
 			if !ok {
-				return "", false
+				return nil, nil, false
 			}
 			switch escaped {
 			case "n":
@@ -60,11 +81,14 @@ func stringValue(n Node) (string, bool) {
 				escaped = "\t"
 			}
 			value.WriteString(escaped)
+		case "interpolation":
+			texts, holes = append(texts, value.String()), append(holes, part)
+			value.Reset()
 		default:
-			return "", false
+			return nil, nil, false
 		}
 	}
-	return value.String(), true
+	return append(texts, value.String()), holes, true
 }
 
 // indentedValue decodes a one-line indented string without escapes, where

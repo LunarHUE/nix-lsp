@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -27,6 +29,34 @@ func closestFlake(doc *document, path string) (string, bool) {
 			return "", false
 		}
 	}
+}
+
+// newOutputsReader answers questions about the outputs of flake, from the files of the
+// workspace.
+func newOutputsReader(ctx context.Context, doc *document, flake string) *outputs.Reader {
+	return outputs.NewReader(flake, openOutputs(ctx, doc), func(path string) (map[string]string, bool) {
+		if _, ok := doc.state.Rel(path); !ok {
+			return nil, false
+		}
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return nil, false
+		}
+		kinds := make(map[string]string, len(entries))
+		for _, entry := range entries {
+			switch mode := entry.Type(); {
+			case mode.IsRegular():
+				kinds[entry.Name()] = "regular"
+			case mode.IsDir():
+				kinds[entry.Name()] = "directory"
+			case mode&fs.ModeSymlink != 0:
+				kinds[entry.Name()] = "symlink"
+			default:
+				kinds[entry.Name()] = "unknown"
+			}
+		}
+		return kinds, true
+	})
 }
 
 // openOutputs reads the workspace files that a question about outputs leads to.
@@ -110,7 +140,8 @@ func (h *Handler) ownOutputDefinitions(ctx context.Context, doc *document, pos s
 
 func locateOutput(ctx context.Context, doc *document, flake string, path []string) ([]Location, error) {
 	var locations []Location
-	for _, at := range outputs.Locate(flake, path, openOutputs(ctx, doc)) {
+	found, _ := newOutputsReader(ctx, doc, flake).Locate(path)
+	for _, at := range found {
 		location := Location{URI: address(doc.snap, at.Path).URI, Range: toProtocolRange(at.Range)}
 		if !slices.Contains(locations, location) {
 			locations = append(locations, location)
@@ -120,8 +151,8 @@ func locateOutput(ctx context.Context, doc *document, flake string, path []strin
 }
 
 // ownOutputReferences returns every use of the output at pos in the files of the
-// same flake. It keeps nothing of the files it reads, and parses only those whose
-// text has the names.
+// same flake, and in scripts and the like. It keeps nothing of the files it reads, and
+// parses only those whose text has the names.
 func ownOutputReferences(ctx context.Context, doc *document, pos syntax.Position, includeDeclaration bool) ([]Location, error) {
 	flake, path, ok, err := ownOutputAt(ctx, doc, pos)
 	if err != nil || !ok || len(path) == 0 {
@@ -168,7 +199,12 @@ func ownOutputReferences(ctx context.Context, doc *document, pos syntax.Position
 			}
 		}
 	}
-	return locations, nil
+	uses, err := usesInText(ctx, doc, []textSearch{&pathSearch{flake, path, newOutputsReader(ctx, doc, flake)}})
+	if err != nil {
+		return nil, err
+	}
+	sortUses(uses)
+	return append(locations, located(doc.snap, uses)...), nil
 }
 
 // namesOutput reports whether a file with content can name the output at path. A

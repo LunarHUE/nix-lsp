@@ -37,7 +37,7 @@ var knownWalks = map[string]string{
 
 	// These evaluate, so they carry the environment of a call or read plain values,
 	// which Origin does not have.
-	"internal/analysis/outputs/value.go":      "attribute look stepSet",
+	"internal/analysis/outputs/value.go":      "attribute look",
 	"internal/analysis/outputs/references.go": "chain visit",
 	"internal/analysis/fetchers/eval.go":      "member resolve",
 	"internal/analysis/fetchers/fetchers.go":  "BuildHashAt fetch fetcher hashField lastName",

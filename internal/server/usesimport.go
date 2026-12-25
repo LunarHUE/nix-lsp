@@ -359,8 +359,7 @@ type outputSearch struct {
 	def           attrDefinition
 
 	mu      sync.Mutex // guards what is below, which every file shares
-	open    outputs.Open
-	reached map[string]bool // by the path of an output
+	outputs *outputs.Reader
 }
 
 func (s *outputSearch) names() []string { return []string{s.def.name} }
@@ -392,13 +391,8 @@ func (s *outputSearch) find(ctx context.Context, doc *document) ([]use, error) {
 func (s *outputSearch) reaches(path []string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := strings.Join(path, "\x00")
-	reached, known := s.reached[key]
-	if !known {
-		reached = slices.ContainsFunc(outputs.Locate(s.flake, path, s.open), func(l outputs.Location) bool {
-			return l.Path == s.target && l.Range.End == s.def.r.End
-		})
-		s.reached[key] = reached
-	}
-	return reached
+	found, _ := s.outputs.Locate(path)
+	return slices.ContainsFunc(found, func(l outputs.Location) bool {
+		return l.Path == s.target && l.Range.End == s.def.r.End
+	})
 }

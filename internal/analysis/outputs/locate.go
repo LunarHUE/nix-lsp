@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -24,84 +25,153 @@ type Location struct {
 // maxFiles bounds the files one Locate reads.
 const maxFiles = 1000
 
-// question asks one file about the names of a path.
+// question asks one module file about the names of a path.
 type question struct {
-	path   string
-	args   int
-	module bool
-	names  []string
+	path  string
+	args  int
+	names []string
+}
+
+// ReadDir returns what builtins.readDir gives for a directory.
+type ReadDir func(path string) (entries map[string]string, ok bool)
+
+// Reader answers questions about the outputs of one flake. It keeps the files that it
+// reads. It is not safe for concurrent use.
+type Reader struct {
+	flake   string
+	open    Open
+	readDir ReadDir
+
+	sources map[string]*source // nil for a file that cannot be read
+	common  *walker
+	located map[string]answer
+}
+
+type answer struct {
+	locations []Location
+	known     bool
+}
+
+// NewReader returns a reader for the flake.nix at flake. readDir may be nil.
+func NewReader(flake string, open Open, readDir ReadDir) *Reader {
+	return &Reader{flake: flake, open: open, readDir: readDir, sources: map[string]*source{}, located: map[string]answer{}}
+}
+
+// walker returns the walker of r with the fuel for one question.
+func (r *Reader) walker() *walker {
+	if r.common == nil {
+		r.common = newWalker()
+		r.common.enter, r.common.readDir = r.source, r.readDir
+	}
+	r.common.fuel = maxFilesFuel
+	return r.common
+}
+
+func (r *Reader) source(path string) *source {
+	if s, ok := r.sources[path]; ok {
+		return s
+	}
+	var s *source
+	if len(r.sources) < maxFiles {
+		if resolved, tree, file := r.open(path); tree != nil && file != nil {
+			if s = r.sources[resolved]; s == nil {
+				s = newSource(resolved, tree.Body(), file)
+				r.sources[resolved] = s
+			}
+		}
+	}
+	r.sources[path] = s
+	return s
 }
 
 // Locate returns every definition of an output, starting from flake.nix and going
 // on in the files that it imports.
 func Locate(flakePath string, path []string, open Open) []Location {
-	var found []Location
-	ask(flakePath, path, open, func(o *Outputs, at string, names []string) (more []question) {
-		for _, d := range o.Find(names) {
+	found, _ := NewReader(flakePath, open, nil).Locate(path)
+	return found
+}
+
+// Locate returns every definition of an output. If there is none, known says that the
+// flake has no such output. Otherwise it may have one that cannot be read.
+func (r *Reader) Locate(path []string) (found []Location, known bool) {
+	key := strings.Join(path, "\x00")
+	if a, ok := r.located[key]; ok {
+		return a.locations, a.known
+	}
+	known = r.ask(path, func(o *Outputs, at string, names []string) (all bool) {
+		defs, all := o.find(names)
+		for _, d := range defs {
 			l := Location{Path: at, Definition: d}
-			if d.File != nil {
-				l.Target = target(at, *d.File)
+			if d.in != nil {
+				l.Path = d.in.path
 			}
-			if len(d.Rest) > 0 {
-				more = append(more, question{path: l.Target, args: d.File.Args, names: d.Rest})
-			} else {
+			if d.File != nil {
+				l.Target = target(l.Path, *d.File)
+			}
+			if len(d.Rest) == 0 {
 				found = append(found, l)
 			}
 		}
-		return more
+		return all
 	})
-	return found
+	r.located[key] = answer{found, known}
+	return found, known
 }
 
 // Names returns the sorted names directly below path that the flake spells out,
 // in flake.nix or in the files that it imports. An empty path asks for the outputs.
 func Names(flakePath string, path []string, open Open) []string {
+	return NewReader(flakePath, open, nil).Names(path)
+}
+
+// Names returns the sorted names directly below path that the flake spells out.
+func (r *Reader) Names(path []string) []string {
 	var found []string
-	ask(flakePath, path, open, func(o *Outputs, at string, names []string) (more []question) {
-		below, files := o.names(names)
-		found = append(found, below...)
-		for _, f := range files {
-			more = append(more, question{path: target(at, f.file), args: f.file.Args, names: f.rest})
-		}
-		return more
+	r.ask(path, func(o *Outputs, _ string, names []string) bool {
+		found = append(found, o.names(names)...)
+		return true
 	})
 	slices.Sort(found)
 	return slices.Compact(found)
 }
 
-// ask puts the question about path to flake.nix, to the modules it reads and to
-// every file that an answer leads to.
-func ask(flakePath string, path []string, open Open, answer func(o *Outputs, at string, names []string) []question) {
-	queue := []question{{path: flakePath, names: path}}
+// ask puts the question about path to flake.nix and to the modules it reads. known is
+// false if one of them did not know, or could not be read.
+func (r *Reader) ask(path []string, answer func(o *Outputs, at string, names []string) (known bool)) (known bool) {
+	queue := []question{{path: r.flake, names: path}}
 	seen := map[string]bool{}
+	known = true
 	for n := 0; n < len(queue) && n <= maxFiles; n++ {
 		q := queue[n]
-		resolved, tree, file := open(q.path)
-		if tree == nil {
+		from := r.source(q.path)
+		if from == nil {
+			known = false
 			continue
 		}
-		key := fmt.Sprintf("%q %d %v %q", resolved, q.args, q.module, q.names)
+		key := fmt.Sprintf("%q %d", from.path, q.args)
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		var o *Outputs
-		switch {
-		case n == 0:
-			o = Of(tree, file)
-		case q.module:
-			o = OfModule(tree, file, q.args)
-		default:
-			o = OfImport(tree, file, q.args)
+		o := &Outputs{reader: r}
+		if n == 0 {
+			o.root = flakeRoot(from)
+		} else {
+			o.root = value{kind: moduleValue, args: []value{importRoot(from, q.args)}}
 		}
-		queue = append(queue, answer(o, resolved, q.names)...)
+		all := answer(o, from.path, q.names)
+		known = known && all
 		for _, m := range o.Modules() {
-			queue = append(queue, question{path: target(resolved, m), args: m.Args, module: true, names: q.names})
+			queue = append(queue, question{path: target(from.path, m), args: m.Args, names: q.names})
 		}
 	}
+	return known && len(queue) <= maxFiles
 }
 
 // target returns the path that f names in the file at path.
 func target(path string, f File) string {
+	if f.path != "" {
+		return f.path
+	}
 	return filepath.Join(filepath.Dir(path), filepath.FromSlash(f.Literal))
 }

@@ -21,6 +21,18 @@ var perSystem = []string{
 	"devShell", "devShells", "formatter", "legacyPackages", "packages",
 }
 
+// PerSystem reports whether a flake output with this name has a system as the next name.
+func PerSystem(name string) bool { return isPerSystem(name) }
+
+// Standard reports whether name is one of the outputs that Nix and its tools know.
+func Standard(name string) bool {
+	switch name {
+	case "darwinConfigurations", "homeConfigurations", "hydraJobs", "nixosConfigurations", "nixosModules", "overlays", "templates":
+		return true
+	}
+	return isPerSystem(name)
+}
+
 func isPerSystem(name string) bool { return slices.Contains(perSystem, name) }
 
 var (
@@ -38,3 +50,6 @@ func isSystem(name string) bool {
 func sameName(a, b string) bool {
 	return a == b || (a == AnySystem || b == AnySystem) && isSystem(a) && isSystem(b)
 }
+
+// SamePath compares two output paths. AnySystem in one equals every system in the other.
+func SamePath(a, b []string) bool { return slices.EqualFunc(a, b, sameName) }

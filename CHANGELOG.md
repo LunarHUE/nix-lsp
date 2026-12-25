@@ -22,6 +22,13 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **A warning for a key that is not in the file.** `pin.hsah` gets `missing-data-key`,
   with a quick fix when another key is one typing mistake away. Code that tests for the
   key or has a fallback gets no warning.
+- **Find references on a flake output also lists its uses outside Nix code.** nixls finds
+  `nix build .#name` and the like in shell scripts, GitHub workflows, Makefiles, justfiles
+  and Markdown files. It leaves out a use when it cannot tell which flake or output is
+  meant.
+- **nixls follows more ways to put flake outputs together.** Go to definition and find
+  references now work for outputs that come from `//`, `mapAttrs`, imported files or a
+  merge function of your own.
 
 ## 0.0.12 - 2026-12-25
 

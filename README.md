@@ -225,6 +225,9 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - Go-to-definition, find-all-references and completion for the flake's own
   outputs, such as `self.packages.x86_64-linux.foo`. The closest `flake.nix`
   above the file is the one that counts.
+  Find-all-references also lists uses such as `nix build .#foo` in shell scripts, GitHub
+  workflows, Makefiles, justfiles and the code in Markdown files. It leaves out a use
+  when it cannot tell which flake or output is meant.
 - Several flakes in one repository. The closest directory at or above a file that has a
   `flake.nix` with a `flake.lock` decides which nixpkgs release its options, packages,
   warnings and jumps come from. Evaluation always uses the root flake.

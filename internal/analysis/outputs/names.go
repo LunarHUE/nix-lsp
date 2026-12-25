@@ -4,16 +4,15 @@ import "github.com/wesleybaldwin/nix-lsp/internal/syntax"
 
 // names.go lists what is directly below a path, for completion.
 
-// names returns the names below path that this file spells, and the values that
-// other files hold the rest of.
-func (o *Outputs) names(path []string) (names []string, files []value) {
-	if o == nil || o.file == nil {
-		return nil, nil
+// names returns the names below path that the files spell.
+func (o *Outputs) names(path []string) (names []string) {
+	if o == nil || o.root.kind == unknownValue {
+		return nil
 	}
-	w := newWalker(o.file)
-	queue := w.follow(o.root, path)
+	w := o.walker()
+	queue, _ := w.follow(o.root, path)
 	for n := 0; n < len(queue) && w.fuel > 0; n++ {
-		v := w.force(queue[n].value)
+		v := w.open(queue[n].value)
 		w.fuel--
 		switch v.kind {
 		case setValue:
@@ -27,17 +26,22 @@ func (o *Outputs) names(path []string) (names []string, files []value) {
 		case updateValue, deepValue:
 			queue = append(queue, hit{value: v.args[0]}, hit{value: v.args[1]})
 		case eachSystemValue:
-			queue = append(queue, hit{value: v.args[1]})
-		case namesValue:
+			queue = append(queue, hit{value: call(v.args[1], unknownArg)})
+		case maybeValue:
+			queue = append(queue, hit{value: v.args[0]})
+		case eitherValue:
+			queue = append(queue, hit{value: v.args[0]}, hit{value: v.args[1]})
+		case namesValue, mappedValue, ofSystemValue:
 			names = append(names, w.listed(v.args[0])...)
 		case moduleValue:
 			spelled, more := w.moduleNames(v.args[0])
 			names, queue = append(names, spelled...), append(queue, more...)
-		case fileValue:
-			files = append(files, v)
+		default:
+			spelled, _ := w.entries(v)
+			names = append(names, spelled...)
 		}
 	}
-	return names, files
+	return names
 }
 
 // listed returns the names in a list of strings, without those it computes.

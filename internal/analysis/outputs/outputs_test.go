@@ -90,7 +90,7 @@ func TestFind(t *testing.T) {
 		{"recursiveUpdate", flakeOf("nixpkgs.lib.recursiveUpdate {\na.x = 1; } { a.y = 2; }"), "a.x", "2:x"},
 		{"recursiveUpdate right", flakeOf("nixpkgs.lib.recursiveUpdate { a.x = 1; } {\na.x = 2; }"), "a.x", "2:x"},
 		{"conditional", flakeOf("if nixpkgs ? a then { a = 1; } else { a = 2; }"), "a", ""},
-		{"computed set", flakeOf("builtins.mapAttrs (n: v: v) { a = 1; }"), "a", ""},
+		{"computed set", flakeOf("builtins.mapAttrs (n: v: v) {\na = 1; }"), "a", "2:a"},
 		{"computed name beside", flakeOf("{ ${nixpkgs.x} = 1;\na = 1; }"), "a", "2:a"},
 		{"computed name hides", flakeOf("{ a = 1; } // { ${nixpkgs.x} = 1; }"), "a", ""},
 		{"computed name", flakeOf("{ m.${nixpkgs.x} = 1; }"), "m.a", ""},
