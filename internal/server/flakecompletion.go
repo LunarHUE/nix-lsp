@@ -45,7 +45,7 @@ type CompletionItem struct {
 // completionItem/resolve can fill in its Documentation on demand rather than
 // rendering full markdown for every item in the list. LSP round-trips the data
 // field verbatim, so it stays minimal and versionless: Source selects the
-// dataset ("option", "package", "wellknown", "builtin", "lib" or "derivation") and Path/Attr
+// dataset ("option", "package", "wellknown", "builtin", "lib", "derivation" or "systemd") and Path/Attr
 // identify the entry to look up. Items with nothing to resolve (groups, locals) carry no Data.
 type CompletionData struct {
 	Source string   `json:"source"`
@@ -117,7 +117,8 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 	if list := builtPathCompletion(doc, file, pos); list != nil {
 		return list, nil
 	}
-	if list := h.contextCompletion(ctx, doc, file, pos); list != nil {
+	place := scopes.CompletionPlaceAt(doc.tree, pos)
+	if list := withSettings(h.contextCompletion(ctx, doc, file, pos, place), doc, place); list != nil {
 		return itemsFor(doc, list), nil
 	}
 	if list, err := ownOutputCompletion(ctx, doc, pos); err != nil || list != nil {

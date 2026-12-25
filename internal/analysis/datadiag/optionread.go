@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/diag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/editdist"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/renamed"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
@@ -162,7 +163,7 @@ func (own *OwnOptions) misspelling(nixpkgs *options.Index, path []string, groups
 		for name := range children {
 			names = append(names, name)
 		}
-		near := nearest(wrong, names)
+		near := editdist.Nearest(wrong, names)
 		if len(near) != 1 || withoutDigits(near[0]) == withoutDigits(wrong) ||
 			at == 1 && len(near[0]) < minServiceName && (path[0] == "services" || path[0] == "programs") {
 			return at, ""

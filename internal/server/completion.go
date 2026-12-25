@@ -25,9 +25,9 @@ const (
 // contextCompletion serves the dataset- and scope-aware completions for any .nix
 // file: NixOS option paths, nixpkgs attributes, bare names, and what else
 // scopes.CompletionKind lists. It returns nil (LSP null) for an unclassifiable
-// position or a missing dataset.
-func (h *Handler) contextCompletion(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position) *CompletionList {
-	cctx, ok := scopes.CompletionContextAt(file, doc.tree, pos)
+// position or a missing dataset. place is that of pos.
+func (h *Handler) contextCompletion(ctx context.Context, doc *document, file *scopes.File, pos syntax.Position, place *scopes.CompletionPlace) *CompletionList {
+	cctx, ok := place.Context(file)
 	if !ok {
 		return nil
 	}

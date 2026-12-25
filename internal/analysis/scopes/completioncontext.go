@@ -1,6 +1,7 @@
 package scopes
 
 import (
+	"bytes"
 	"slices"
 	"sort"
 	"strings"
@@ -125,25 +126,55 @@ type WithSet struct {
 // interpolations), on dynamic attribute paths, and anywhere no completion
 // applies.
 func CompletionContextAt(file *File, tree *syntax.Tree, pos syntax.Position) (CompletionContext, bool) {
+	return CompletionPlaceAt(tree, pos).Context(file)
+}
+
+// CompletionPlace is a cursor in a possibly mid-edit file, with what encloses it.
+type CompletionPlace struct {
+	tree    *syntax.Tree
+	content []byte
+	// off is the cursor, and start and end are the word around it.
+	off, start, end int
+	// c is at start, or at off in a string or comment.
+	c cursor
+}
+
+// CompletionPlaceAt reads the file up to pos.
+func CompletionPlaceAt(tree *syntax.Tree, pos syntax.Position) *CompletionPlace {
 	if tree == nil {
+		return &CompletionPlace{}
+	}
+	p := &CompletionPlace{tree: tree, content: tree.Content(), off: tree.OffsetAt(pos)}
+	p.start, p.end = wordAt(p.content, p.off)
+	// A word without a quote cannot open or close a string or comment, so the text
+	// before it tells whether it is in one.
+	if bytes.IndexByte(p.content[p.start:p.off], '\'') >= 0 {
+		if p.c = scanCursor(p.content[:p.off]); p.c.inComment || p.c.inString() {
+			return p
+		}
+	}
+	p.c = scanCursor(p.content[:p.start])
+	return p
+}
+
+// Context is CompletionContextAt for the place.
+func (p *CompletionPlace) Context(file *File) (CompletionContext, bool) {
+	tree, content, off := p.tree, p.content, p.off
+	if tree == nil || p.c.inComment {
 		return CompletionContext{}, false
 	}
-	content := tree.Content()
-	off := tree.OffsetAt(pos)
-	if c := scanCursor(content[:off]); c.inComment {
-		return CompletionContext{}, false
-	} else if c.inString() {
-		return valueStringContext(tree, content, off, c.frame)
+	if p.c.inString() {
+		return valueStringContext(tree, content, off, p.c.frame)
 	}
 
 	if start, ok := pathStart(content[:off]); ok {
 		return pathContext(tree, content, start, off)
 	}
 
-	start, end := wordAt(content, off)
+	start, end := p.start, p.end
 	partial := string(content[start:off])
 	replace := syntax.Range{Start: tree.PositionAt(start), End: tree.PositionAt(end)}
-	c := scanCursor(content[:start])
+	c := p.c
 	switch {
 	case c.frame.inherit:
 		return inheritContext(file, tree, content, start, end, partial, replace, &c)
@@ -475,9 +506,7 @@ func wordAt(content []byte, off int) (start, end int) {
 
 // valueStringContext classifies a cursor inside a string that is a binding's
 // whole value, so the server can offer that option's legal values. Prefix is the
-// binding's path and Partial the text typed so far. Replace reaches the closing
-// quote only across characters a plain value may hold. With the quote still
-// open, it ends at the cursor.
+// binding's path and Partial the text typed so far.
 func valueStringContext(tree *syntax.Tree, content []byte, off int, f *frame) (CompletionContext, bool) {
 	path, ok := f.path, f.direct && f.pathOK
 	if f.module.value {
@@ -487,6 +516,16 @@ func valueStringContext(tree *syntax.Tree, content []byte, off int, f *frame) (C
 	if !ok || !f.literal || len(cctx.Prefix) == 0 {
 		return CompletionContext{}, false
 	}
+	cctx.Kind = ValueString
+	cctx.Submodule = f.module.host == hostSubmodule
+	cctx.Replace = stringRange(tree, content, f.text, off)
+	return cctx, true
+}
+
+// stringRange is what a value replaces in a string whose content begins at start, for
+// a cursor at off. It reaches the closing quote only across characters a plain value may
+// hold. With the quote still open, it ends at the cursor.
+func stringRange(tree *syntax.Tree, content []byte, start, off int) syntax.Range {
 	end := off
 	for end < len(content) && (isIdentContinue(content[end]) || strings.IndexByte(" .:/+@,%", content[end]) >= 0) {
 		end++
@@ -494,10 +533,7 @@ func valueStringContext(tree *syntax.Tree, content []byte, off int, f *frame) (C
 	if end == len(content) || content[end] != '"' {
 		end = off
 	}
-	cctx.Kind = ValueString
-	cctx.Submodule = f.module.host == hostSubmodule
-	cctx.Replace = syntax.Range{Start: tree.PositionAt(f.text), End: tree.PositionAt(end)}
-	return cctx, true
+	return syntax.Range{Start: tree.PositionAt(start), End: tree.PositionAt(end)}
 }
 
 // classifyBase turns a select/variable base name plus its completed segments into

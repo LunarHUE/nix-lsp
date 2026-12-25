@@ -5,7 +5,17 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
-## 0.0.12 - 2026-12-24
+### Added (2026-12-25)
+
+- **Hover and completion for systemd settings.** In `serviceConfig`, `unitConfig`,
+  `timerConfig` and the like, hover says what a setting does, which values it takes and
+  its default, with a link to the manual. Completion offers the names that are not set
+  yet, and the values of settings with a fixed list, such as `Restart`.
+- **A warning for a misspelled systemd setting.** systemd ignores a line such as
+  `ProtectKernelTunable = true`, so the service runs without the protection. nixls says
+  so (`unknown-systemd-setting`), with a quick fix.
+
+## 0.0.12 - 2026-12-25
 
 ### Fixed (2026-12-24)
 

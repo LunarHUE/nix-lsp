@@ -19,6 +19,9 @@ func TestMistakes(t *testing.T) {
 			mistakes.CodeOverlaySelfReference, "Use", "{ nixpkgs.overlays = [ (final: prev: { hello = prev.hello.override { }; }) ]; }", false},
 		{"systemd", "{ systemd.services.a.serviceConfig.ConditionUser = \"a\"; }",
 			mistakes.CodeSystemdWrongSection, "Move", "{ systemd.services.a.unitConfig.ConditionUser = \"a\"; }", false},
+		{"systemd name", "{ systemd.services.a.serviceConfig.ProtectKernelTunable = true; }",
+			mistakes.CodeUnknownSystemdSetting, "Change to 'ProtectKernelTunables'",
+			"{ systemd.services.a.serviceConfig.ProtectKernelTunables = true; }", false},
 		{"mixed module", "{ config, lib, ... }: { networking.firewall.enable = true; config = { }; }",
 			mistakes.CodeMixedModule, "Move", "{ config, lib, ... }: { config.networking.firewall.enable = true; config = { }; }", true},
 	} {

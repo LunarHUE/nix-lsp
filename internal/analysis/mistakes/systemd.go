@@ -2,33 +2,14 @@ package mistakes
 
 import (
 	"bytes"
-	_ "embed"
 	"slices"
 	"strings"
-	"sync"
 
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/attrset"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/systemd"
 	"github.com/wesleybaldwin/nix-lsp/internal/edit"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
-
-//go:embed systemd.txt
-var systemdText string
-
-// systemdKeys maps each documented key to the sections systemd reads it from.
-var systemdKeys = sync.OnceValue(func() map[string][]string {
-	keys := map[string][]string{}
-	for line := range strings.Lines(systemdText) {
-		sections, names, ok := strings.Cut(line, ": ")
-		if !ok || strings.HasPrefix(line, "#") {
-			continue
-		}
-		set := strings.Fields(sections)
-		for _, name := range strings.Fields(names) {
-			keys[name] = set
-		}
-	}
-	return keys
-})
 
 // sectionOptions maps the option for a section of a service to the section.
 var sectionOptions = map[string]string{"serviceConfig": "Service", "unitConfig": "Unit"}
@@ -40,19 +21,9 @@ var otherUnits = map[string]string{
 	"Automount": "`automountConfig` in `systemd.automounts`", "Slice": "`sliceConfig` under `systemd.slices`",
 }
 
-// serviceOptions maps keys that NixOS writes itself to the option that sets
-// them. Writing such a key to unitConfig as well can conflict with NixOS's own.
-var serviceOptions = map[string]string{
-	"After": "after", "Before": "before", "BindsTo": "bindsTo", "Conflicts": "conflicts",
-	"Description": "description", "Documentation": "documentation", "OnFailure": "onFailure",
-	"OnSuccess": "onSuccess", "PartOf": "partOf", "Requires": "requires", "Requisite": "requisite",
-	"Upholds": "upholds", "Wants": "wants",
-	"Alias": "aliases", "RequiredBy": "requiredBy", "UpheldBy": "upheldBy", "WantedBy": "wantedBy",
-}
-
-// systemdSection reports a key of a systemd service in a section systemd does
-// not read it from. systemd logs a warning at boot and ignores the setting.
-func (c *checker) systemdSection(binding syntax.Node) {
+// systemdSetting reports a key of a systemd unit that systemd does not know, or does
+// not read from that section. systemd logs a warning and ignores the setting.
+func (c *checker) systemdSetting(binding syntax.Node) {
 	attrpath := binding.ChildByFieldName("attrpath")
 	// Every key starts with a capital and most names do not, so look at the text
 	// before spending an allocation.
@@ -69,8 +40,12 @@ func (c *checker) systemdSection(binding syntax.Node) {
 	if !ok {
 		return
 	}
-	sections := systemdKeys()[key]
-	if sections == nil || slices.Contains(sections, "Service") && slices.Contains(sections, "Unit") || binding.HasError() {
+	sections := systemd.Sections(key)
+	if sections == nil {
+		c.unknownSetting(binding, names[len(names)-1], key)
+		return
+	}
+	if slices.Contains(sections, "Service") && slices.Contains(sections, "Unit") || binding.HasError() {
 		return
 	}
 	path, ok := c.path(binding.ChildByFieldName("expression"))
@@ -87,8 +62,8 @@ func (c *checker) systemdSection(binding syntax.Node) {
 	message := "systemd ignores `" + key + "` in `" + option + "`. "
 	target := ""
 	switch {
-	case serviceOptions[key] != "":
-		message += "Set `" + serviceOptions[key] + "` on the service instead."
+	case systemd.NixOSOption(key) != "":
+		message += "Set `" + systemd.NixOSOption(key) + "` on the service instead."
 	case slices.Contains(sections, "Unit"):
 		target = "unitConfig"
 	case slices.Contains(sections, "Service"):
@@ -107,6 +82,98 @@ func (c *checker) systemdSection(binding syntax.Node) {
 	}
 	c.report(names[len(names)-1].Range(), CodeSystemdWrongSection, message,
 		syntax.SeverityWarning, "Move `"+key+"` to `"+target+"`", edits)
+}
+
+// unknownSetting reports a key that is one typing mistake away from a real one.
+func (c *checker) unknownSetting(binding syntax.Node, name syntax.AttrName, key string) {
+	if strings.HasPrefix(key, "X-") || binding.HasError() {
+		return
+	}
+	path, stop, ok := c.pathTo(binding.ChildByFieldName("expression"))
+	if !ok || len(path) < 2 {
+		return
+	}
+	option := path[len(path)-2]
+	section := systemd.Section(option)
+	if section == "" || !c.inUnit(path[:len(path)-2], option, stop) {
+		return
+	}
+	right := systemd.Misspelled(section, key)
+	if right == "" {
+		return
+	}
+	var edits []edit.Edit
+	if segments := binding.ChildByFieldName("attrpath").NamedChildren(); c.canRename(binding, right) {
+		at := segments[len(segments)-1]
+		edits = []edit.Edit{{Start: at.StartByte(), End: at.EndByte(), Text: right}}
+	}
+	c.report(name.Range(), CodeUnknownSystemdSetting,
+		"systemd has no setting "+key+", so it ignores this; did you mean "+right+"?",
+		syntax.SeverityWarning, "Change to '"+right+"'", edits)
+}
+
+// unitGroups maps the options under `systemd` that hold units by name to the option
+// for the section of their own. Every unit has unitConfig too.
+var unitGroups = map[string]string{
+	"services": "serviceConfig", "timers": "timerConfig", "sockets": "socketConfig",
+	"paths": "pathConfig", "slices": "sliceConfig", "targets": "",
+}
+
+// unitLists maps the options under `systemd` that hold a list of units likewise.
+var unitLists = map[string]string{"mounts": "mountConfig", "automounts": "automountConfig"}
+
+// inUnit reports whether path, where option is set, is certainly a systemd unit of a
+// NixOS configuration. Other modules have options of the same names that take other
+// settings. The path begins at stop.
+func (c *checker) inUnit(path []string, option string, stop syntax.Node) bool {
+	groups, inSystemd := unitGroups, 2
+	if len(path) == 0 {
+		if stop.Kind() != "list_expression" {
+			return false
+		}
+		if path, _, _ = c.pathTo(stop); len(path) == 0 {
+			return false
+		}
+		groups, inSystemd = unitLists, 1
+	}
+	if len(path) <= inSystemd {
+		return false
+	}
+	own, ok := groups[path[len(path)-inSystemd]]
+	owner := path[:len(path)-inSystemd]
+	if !ok || option != "unitConfig" && option != own {
+		return false
+	}
+	switch {
+	case endsWith(owner, "systemd"):
+		owner = owner[:len(owner)-1]
+	case endsWith(owner, "systemd", "user"):
+		owner = owner[:len(owner)-2]
+	default:
+		return false
+	}
+	return len(owner) == 0 || slices.Equal(owner, []string{"boot", "initrd"}) ||
+		endsWith(owner, "config") || endsWith(owner, "configuration") ||
+		len(owner) == 2 && owner[0] == "nodes" ||
+		endsWith(owner, "config", "boot", "initrd")
+}
+
+// canRename reports whether the last name of binding can become key.
+func (c *checker) canRename(binding syntax.Node, key string) bool {
+	set, path, ok := c.outermost(binding)
+	if !ok {
+		return false
+	}
+	path[len(path)-1] = key
+	attr, rest := set.Lookup(path[:len(path)-1])
+	if attr != nil {
+		set = attr.Set
+	}
+	if len(rest) > 0 || set == nil || set.Incomplete {
+		return false
+	}
+	taken, _ := set.Lookup([]string{key})
+	return taken == nil
 }
 
 func endsWith(path []string, suffix ...string) bool {
@@ -158,26 +225,8 @@ func (c *checker) moveKey(binding syntax.Node, names syntax.AttrPath, option, ta
 
 // isFree reports whether the service that holds binding can take target.key.
 func (c *checker) isFree(binding syntax.Node, target, key string) bool {
-	// Climb to the outermost literal set, which holds every definition that Nix
-	// merges with this one.
-	var path []string
-	var root syntax.Node
-	for n := binding; n.Kind() == "binding" && len(path) < maxHops; {
-		c.steps++
-		names, ok := syntax.StaticPath(n.ChildByFieldName("attrpath"))
-		set := n.Parent().Parent()
-		if !ok || set.Kind() != "attrset_expression" {
-			return false // in a rec set the name may be in use elsewhere
-		}
-		path = append(names, path...)
-		root = set
-		n = set.Parent()
-		for n.Kind() == "parenthesized_expression" {
-			n = n.Parent()
-		}
-	}
-	set := c.setOf(root)
-	if set == nil || set.Incomplete {
+	set, path, ok := c.outermost(binding)
+	if !ok {
 		return false
 	}
 	if len(path) < 2 {
@@ -204,4 +253,29 @@ func (c *checker) isFree(binding syntax.Node, target, key string) bool {
 	}
 	taken, _ := attr.Set.Lookup([]string{key})
 	return taken == nil
+}
+
+// outermost returns the outermost literal set around binding, which holds every
+// definition that Nix merges with this one, and the path of binding in it.
+func (c *checker) outermost(binding syntax.Node) (set *attrset.Set, path []string, ok bool) {
+	var root syntax.Node
+	for n := binding; n.Kind() == "binding" && len(path) < maxHops; {
+		c.steps++
+		names, ok := syntax.StaticPath(n.ChildByFieldName("attrpath"))
+		set := n.Parent().Parent()
+		if !ok || set.Kind() != "attrset_expression" {
+			return nil, nil, false // in a rec set the name may be in use elsewhere
+		}
+		path = append(names, path...)
+		root = set
+		n = set.Parent()
+		for n.Kind() == "parenthesized_expression" {
+			n = n.Parent()
+		}
+	}
+	set = c.setOf(root)
+	if set == nil || set.Incomplete {
+		return nil, nil, false
+	}
+	return set, path, len(path) > 0
 }

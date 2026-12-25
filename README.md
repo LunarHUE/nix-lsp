@@ -169,6 +169,10 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - A warning for a misspelled option in a read with a fallback (`unknown-option-read`), as
   in `config.my.optoin or 1`, with a quick fix. It covers only namespaces in which your own
   modules declare options, and a name that nothing else in the workspace uses.
+- A warning for a misspelled setting of a systemd unit (`unknown-systemd-setting`), as in
+  `serviceConfig.ProtectKernelTunable = true`, with a quick fix. systemd ignores such a
+  line. The name has to be one typing mistake away from a single real setting, in a set
+  that is certainly part of a NixOS unit. Names that systemd used to have get none.
 - Comments that silence diagnostics. `# nixls: ignore` covers its own line, or the next
   line of code when it stands alone. `# nixls: ignore-file` covers the file and goes
   above the first line of code. Both take a list of codes, as in
@@ -230,6 +234,10 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   submodules such as `peers = [ { } ]`. After `=`, a boolean or enum option offers
   its values. Options that your own modules declare are included, read from the source
   without evaluation.
+- Hover and completion for systemd settings in `serviceConfig`, `unitConfig`,
+  `timerConfig` and the like: what a setting does, its default, the values it takes, and
+  a link to the manual of systemd. The descriptions come from the manual of v262, so the
+  systemd of an older nixpkgs can lack some settings.
 - Package version hover and completion: `pkgs.<attr>` selects and bare names
   under `with pkgs;` show name, version, description, and a linked homepage
   from the channel `packages.json` (145k+ packages; `nixls.packagesPath`

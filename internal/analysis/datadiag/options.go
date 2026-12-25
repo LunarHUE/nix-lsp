@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/diag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/editdist"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -121,7 +122,7 @@ func fits(cur options.Cursor, segs []string, value syntax.Node) bool {
 			next, ok = cur.Child(seg)
 		}
 		if !ok {
-			return len(nearest(seg, cur.ChildNames())) > 0
+			return len(editdist.Nearest(seg, cur.ChildNames())) > 0
 		}
 		cur = next
 	}
@@ -279,7 +280,7 @@ func misspelling(root options.Cursor, segs []string) (group options.Cursor, at i
 		}
 		if !ok {
 			if i > 0 {
-				names = nearest(seg, cur.ChildNames())
+				names = editdist.Nearest(seg, cur.ChildNames())
 			}
 			return cur, i, names
 		}

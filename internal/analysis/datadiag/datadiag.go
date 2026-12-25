@@ -49,38 +49,6 @@ const (
 	maxUnwrap = 64
 )
 
-// nearest returns the candidates one typing mistake away from target, in order.
-func nearest(target string, candidates []string) []string {
-	var out []string
-	for _, name := range candidates {
-		if oneMistake(target, name) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-// oneMistake reports whether adding, dropping or changing one character, or
-// swapping two neighbours, turns a into b. Names two mistakes apart are mostly two
-// different names.
-func oneMistake(a, b string) bool {
-	if len(a) > len(b) {
-		a, b = b, a
-	}
-	if a == b || len(b)-len(a) > 1 {
-		return false
-	}
-	i := 0
-	for i < len(a) && a[i] == b[i] {
-		i++
-	}
-	if len(a) < len(b) {
-		return a[i:] == b[i+1:]
-	}
-	return a[i+1:] == b[i+1:] ||
-		i+1 < len(a) && a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:]
-}
-
 // publish passes findings through the publish gate.
 func publish(tree *syntax.Tree, findings []diag.Finding) []Diagnostic {
 	var out []Diagnostic

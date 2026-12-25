@@ -58,6 +58,8 @@ type frame struct {
 	from bool
 	// rec is set for `rec { ... }`, whose names are visible inside it.
 	rec bool
+	// names are the last two static names that lead to this frame. See settingname.go.
+	names lastNames
 	// callee is set for the argument of a function that takes modules.
 	callee moduleHost
 }
@@ -117,9 +119,14 @@ func (c *cursor) text(i int) string {
 func scanCursor(prefix []byte) cursor {
 	c := cursor{src: prefix}
 	stack := []*frame{{kind: frameRoot, pathOK: true, module: moduleState{ok: true}}}
+	// push opens a frame at the last token.
 	push := func(kind frameKind) *frame {
 		path, ok := stack[len(stack)-1].valuePath()
-		f := &frame{kind: kind, path: path, pathOK: ok, attrOK: true, direct: true}
+		names := c.valueNames(stack[len(stack)-1], len(c.tokens)-2)
+		if kind == frameList && !stack[len(stack)-1].module.merge {
+			names = lastNames{} // a list of its own, not that of mkMerge
+		}
+		f := &frame{kind: kind, path: path, pathOK: ok, attrOK: true, direct: true, names: names}
 		f.module = stack[len(stack)-1].openModule(kind)
 		stack = append(stack, f)
 		return f
@@ -157,6 +164,9 @@ func scanCursor(prefix []byte) cursor {
 		c.tokens = append(c.tokens, tok)
 		top := stack[len(stack)-1]
 		name := func(segment string, ok bool) {
+			if !ok {
+				segment = ""
+			}
 			if !afterDot {
 				top.attr, top.attrOK = nil, true
 			}
@@ -296,7 +306,7 @@ func scanCursor(prefix []byte) cursor {
 					top.attr, top.attrOK = c.chain(len(c.tokens) - 2)
 				}
 				top.inValue, top.direct = true, true
-				top.module.bind(top.kind == frameSet)
+				top.module.bind()
 				if top.attrOK {
 					top.taken = append(top.taken, top.attr)
 				}

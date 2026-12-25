@@ -15,12 +15,13 @@ import (
 
 // The codes are stable: clients and quick fixes key on them.
 const (
-	CodeImportsUsesConfig    = "imports-uses-config"
-	CodeMixedModule          = "mixed-module"
-	CodeListCallNeedsParens  = "list-call-needs-parens"
-	CodeOverlaySelfReference = "overlay-self-reference"
-	CodeSystemdWrongSection  = "systemd-wrong-section"
-	CodeUntrackedFile        = "untracked-file" // for the caller of FileRefs
+	CodeImportsUsesConfig     = "imports-uses-config"
+	CodeMixedModule           = "mixed-module"
+	CodeListCallNeedsParens   = "list-call-needs-parens"
+	CodeOverlaySelfReference  = "overlay-self-reference"
+	CodeSystemdWrongSection   = "systemd-wrong-section"
+	CodeUnknownSystemdSetting = "unknown-systemd-setting"
+	CodeUntrackedFile         = "untracked-file" // for the caller of FileRefs
 )
 
 // maxHops bounds every climb and descent from one node, so that the work grows
@@ -83,7 +84,7 @@ func (c *checker) run(tree *syntax.Tree) []Finding {
 		switch n.Kind() {
 		case "binding":
 			c.importsUsesConfig(n)
-			c.systemdSection(n)
+			c.systemdSetting(n)
 		case "list_expression":
 			c.listCall(n)
 		case "function_expression":
@@ -189,6 +190,12 @@ func wrapped(n syntax.Node) (call syntax.Node, name string, ok bool) {
 // nearest place this file cannot see past, such as a function body. It reports
 // false when a name is computed, or n is no attribute value at all.
 func (c *checker) path(n syntax.Node) (path []string, ok bool) {
+	path, _, ok = c.pathTo(n)
+	return path, ok
+}
+
+// pathTo is path, and also returns the node that the path stops at.
+func (c *checker) pathTo(n syntax.Node) (path []string, stop syntax.Node, ok bool) {
 	for range maxHops {
 		c.steps++
 		parent := n.Parent()
@@ -196,11 +203,11 @@ func (c *checker) path(n syntax.Node) (path []string, ok bool) {
 		case "parenthesized_expression":
 		case "let_expression", "with_expression", "assert_expression":
 			if parent.ChildByFieldName("body") != n {
-				return nil, false
+				return nil, syntax.Node{}, false
 			}
 		case "if_expression":
 			if parent.ChildByFieldName("condition") == n {
-				return nil, false
+				return nil, syntax.Node{}, false
 			}
 		case "apply_expression", "binary_expression":
 			if _, _, ok := wrapped(n); ok {
@@ -210,10 +217,10 @@ func (c *checker) path(n syntax.Node) (path []string, ok bool) {
 			case "++":
 			case "//":
 				if parent.ChildByFieldName("right") != n {
-					return reversed(path) // the other side may replace it
+					return reversed(path), parent, len(path) > 0 // the other side may replace it
 				}
 			default:
-				return reversed(path)
+				return reversed(path), parent, len(path) > 0
 			}
 		case "list_expression":
 			outer := parent
@@ -221,28 +228,28 @@ func (c *checker) path(n syntax.Node) (path []string, ok bool) {
 				outer = outer.Parent()
 			}
 			if _, name, ok := wrapped(outer); !ok || name != "mkMerge" {
-				return reversed(path)
+				return reversed(path), parent, len(path) > 0
 			}
 		case "binding":
 			names, ok := syntax.StaticPath(parent.ChildByFieldName("attrpath"))
 			set := parent.Parent().Parent()
 			if !ok || !isAttrset(set) {
-				return nil, false
+				return nil, syntax.Node{}, false
 			}
 			slices.Reverse(names)
 			path = append(path, names...)
 			parent = set
 		default:
-			return reversed(path)
+			return reversed(path), parent, len(path) > 0
 		}
 		n = parent
 	}
-	return nil, false
+	return nil, syntax.Node{}, false
 }
 
-func reversed(path []string) ([]string, bool) {
+func reversed(path []string) []string {
 	slices.Reverse(path)
-	return path, len(path) > 0
+	return path
 }
 
 func isAttrset(n syntax.Node) bool {

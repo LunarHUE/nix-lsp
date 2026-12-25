@@ -35,6 +35,8 @@ func (h *Handler) completionResolve(ctx context.Context, params json.RawMessage)
 		if text := markdown(libMarkdown(h.snapshot(ctx).Dialect, item.Data.Path)); text != nil {
 			item.Documentation = text
 		}
+	case "systemd":
+		resolveSetting(&item)
 	case "derivation":
 		if text, ok := drvattrs.Hover(item.Data.Attr, item.Data.Path); ok {
 			item.Documentation = &MarkupContent{Kind: "markdown", Value: text}

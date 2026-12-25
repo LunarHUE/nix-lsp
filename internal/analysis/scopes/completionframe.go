@@ -171,12 +171,9 @@ func (m *moduleState) headDone(pending int) {
 	}
 }
 
-// bind starts the value of a binding. A let binding is not part of the module.
-func (m *moduleState) bind(inSet bool) {
-	m.lib, m.resume, m.merge, m.skip = false, false, false, -1
-	if inSet {
-		m.skip = 0
-	}
+// bind starts the value of a binding.
+func (m *moduleState) bind() {
+	m.lib, m.resume, m.merge, m.skip = false, false, false, 0
 }
 
 // namesAfter reads the rest of the set or let that a cursor is in. src starts
@@ -185,12 +182,11 @@ func (m *moduleState) bind(inSet bool) {
 // turn out to be a function's formals. A name counts once its '=' follows, so
 // half-typed code between two bindings does no harm.
 func namesAfter(src []byte, inherit bool) (names [][]string, formals bool) {
-	c := cursor{src: src}
-	for _, tok := range syntax.Lex(src) {
-		if tok.Kind != syntax.TokenComment {
-			c.tokens = append(c.tokens, tok)
-		}
-	}
+	c := tokensOf(src)
+	return c.namesAfter(inherit)
+}
+
+func (c *cursor) namesAfter(inherit bool) (names [][]string, formals bool) {
 	depth := 0
 	for i, tok := range c.tokens {
 		switch tok.Kind {
@@ -235,6 +231,45 @@ func namesAfter(src []byte, inherit bool) (names [][]string, formals bool) {
 		}
 	}
 	return names, false
+}
+
+// namesOutside is namesAfter for the set that is some closing brackets further out.
+func (c *cursor) namesOutside(brackets int) (names [][]string) {
+	depth := brackets
+	for i, tok := range c.tokens {
+		switch tok.Kind {
+		case syntax.TokenStringOpen, syntax.TokenInterpOpen:
+			depth++
+		case syntax.TokenStringClose, syntax.TokenInterpClose:
+			depth--
+		case syntax.TokenIdent, syntax.TokenPunct:
+			switch c.text(i) {
+			case "{", "(", "[", "let":
+				depth++
+			case "}", ")", "]", "in":
+				depth--
+			case "=":
+				if path, ok := c.chain(i - 1); ok && depth == 0 {
+					names = append(names, path)
+				}
+			}
+		}
+		if depth < 0 {
+			break
+		}
+	}
+	return names
+}
+
+// tokensOf returns src with its tokens except comments.
+func tokensOf(src []byte) cursor {
+	c := cursor{src: src}
+	for _, tok := range syntax.Lex(src) {
+		if tok.Kind != syntax.TokenComment {
+			c.tokens = append(c.tokens, tok)
+		}
+	}
+	return c
 }
 
 // takenBelow returns the names that the paths define directly below attr.

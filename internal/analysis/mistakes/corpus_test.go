@@ -159,7 +159,7 @@ func runCorpus(t *testing.T, root string, opts Options, nixpkgs bool) {
 	if files == 0 {
 		t.Fatal("no files")
 	}
-	codes := []string{CodeImportsUsesConfig, CodeMixedModule, CodeListCallNeedsParens, CodeOverlaySelfReference, CodeSystemdWrongSection}
+	codes := []string{CodeImportsUsesConfig, CodeMixedModule, CodeListCallNeedsParens, CodeOverlaySelfReference, CodeSystemdWrongSection, CodeUnknownSystemdSetting}
 	for _, code := range codes {
 		t.Logf("%-24s %d", code, counts[code])
 	}

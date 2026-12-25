@@ -8,6 +8,8 @@
     {"path": "NixOS__nixos-hardware/lenovo/thinkpad/z/gen2/default.nix", "code": "systemd-wrong-section", "reason": "systemd really ignores this key here, so the finding is right"},
     {"path": "NixOS__nixpkgs/nixos/modules/services/games/pumpkin.nix", "code": "systemd-wrong-section", "reason": "systemd really ignores this key here, so the finding is right"},
     {"path": "NotAShelf__nyx/modules/core/roles/server/system/services/databases/garage.nix", "code": "systemd-wrong-section", "reason": "systemd really ignores this key here, so the finding is right"},
+    {"path": "NotAShelf__nyx/hosts/erebus/system/login.nix", "code": "unknown-systemd-setting", "reason": "systemd has only StandardInput, so the finding is right"},
+    {"path": "NotAShelf__nyx/modules/core/roles/graphical/system/services/login/greetd.nix", "code": "unknown-systemd-setting", "reason": "systemd has only StandardInput, so the finding is right"},
     {"path": "NixOS__nixfmt/test/diff/apply/in.nix", "code": "missing-import", "reason": "formatter test copied from nixpkgs without the files it imports"},
     {"path": "NixOS__nixfmt/test/diff/apply/out-pure.nix", "code": "missing-import", "reason": "formatter test copied from nixpkgs without the files it imports"},
     {"path": "NixOS__nixfmt/test/diff/apply/out.nix", "code": "missing-import", "reason": "formatter test copied from nixpkgs without the files it imports"},

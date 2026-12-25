@@ -44,6 +44,7 @@ func All() []string {
 		mistakes.CodeMixedModule,
 		mistakes.CodeOverlaySelfReference,
 		mistakes.CodeSystemdWrongSection,
+		mistakes.CodeUnknownSystemdSetting,
 		mistakes.CodeUntrackedFile,
 		static.CodeBadInherit,
 		static.CodeDuplicateBinding,

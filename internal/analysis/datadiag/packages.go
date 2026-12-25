@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/diag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/editdist"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/packages"
 	"github.com/wesleybaldwin/nix-lsp/internal/dataset"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
@@ -104,7 +105,7 @@ func packageSuggestions(index *packages.Index, name string) []string {
 	for i, c := range children {
 		names[i] = c.Name
 	}
-	names = slices.DeleteFunc(nearest(name, names), func(near string) bool {
+	names = slices.DeleteFunc(editdist.Nearest(name, names), func(near string) bool {
 		return len(near) < minPackageAttrLen ||
 			len(near) != len(name) && strings.TrimRight(near, digits) == strings.TrimRight(name, digits)
 	})

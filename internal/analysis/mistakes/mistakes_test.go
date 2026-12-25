@@ -334,27 +334,80 @@ func TestSystemdWrongSection(t *testing.T) {
 	)
 }
 
-func TestSystemdTable(t *testing.T) {
-	if len(systemdText) > 100<<10 {
-		t.Errorf("the table is %d bytes", len(systemdText))
+func TestUnknownSystemdSetting(t *testing.T) {
+	const code = CodeUnknownSystemdSetting
+	f := one(t, "{\n  systemd.services.a = {\n    serviceConfig = {\n      ProtectKernelTunable = true;\n    };\n  };\n}",
+		code, "ProtectKernelTunable",
+		"{\n  systemd.services.a = {\n    serviceConfig = {\n      ProtectKernelTunables = true;\n    };\n  };\n}")
+	if want := "systemd has no setting ProtectKernelTunable, so it ignores this; did you mean ProtectKernelTunables?"; f.Message != want {
+		t.Errorf("message = %q, want %q", f.Message, want)
 	}
-	if !strings.HasPrefix(systemdText, "#") || !strings.Contains(strings.SplitN(systemdText, "\n", 2)[0], "systemd") {
-		t.Error("the table does not name its source")
+	if f.Severity != syntax.SeverityWarning || f.Title != "Change to 'ProtectKernelTunables'" {
+		t.Errorf("got %+v", f)
 	}
-	keys := systemdKeys()
-	for key, want := range map[string]string{
-		"StartLimitIntervalSec": "Unit", "ConditionPathExists": "Unit", "Description": "Unit", "BusName": "Service",
-		"WantedBy": "Install", "OnCalendar": "Timer", "ListenStream": "Socket", "PathExists": "Path",
+	for _, c := range []struct{ before, wrong, after, right string }{
+		{"{ systemd.services.a.serviceConfig.", "Restrat", ` = "always"; }`, "Restart"},
+		{"{ systemd.services.a.serviceConfig = { \"", "Restrat", `" = "always"; }; }`, "Restart"},
+		{"{ systemd.user.services.a.unitConfig.", "ConditionUsr", " = 1; }", "ConditionUser"},
+		{"{ systemd.timers.a.timerConfig = { ", "OnCalender", ` = "daily"; }; }`, "OnCalendar"},
+		{"{ systemd.sockets.a.socketConfig.", "ListenStreams", " = 1; }", "ListenStream"},
+		{"{ systemd.paths.a.pathConfig.", "PathExist", ` = "/a"; }`, "PathExists"},
+		{"{ systemd.slices.a.sliceConfig.", "MemoryMx", " = 1; }", "MemoryMax"},
+		{"{ systemd.targets.a.unitConfig.", "StopWhenUneeded", " = true; }", "StopWhenUnneeded"},
+		{"{ systemd.mounts = [ { mountConfig.", "LazyUnmout", " = true; } ]; }", "LazyUnmount"},
+		{"{ systemd.automounts = lib.mkIf x [ { automountConfig = { ", "TimeoutIdleSecs", " = 1; }; } ]; }", "TimeoutIdleSec"},
+		{"{ boot.initrd.systemd.services.a.serviceConfig.", "ExecStrat", ` = "/a"; }`, "ExecStart"},
+		{"{ config.systemd.services.a.serviceConfig.", "ExecStrat", ` = "/a"; }`, "ExecStart"},
+		{"{ containers.a.config = { systemd.services.a.serviceConfig.", "ExecStrat", ` = "/a"; }; }`, "ExecStart"},
+		{"{ nodes.machine.systemd.services.a.serviceConfig.", "ExecStrat", ` = "/a"; }`, "ExecStart"},
+		{"{ config, lib, ... }: { config = lib.mkIf config.a { systemd.services.a.serviceConfig = b // { ", "ExecStrat", ` = "/a"; }; }; }`, "ExecStart"},
+		{"{ systemd.services.a.serviceConfig = lib.mkMerge [ { ", "ExecStrat", ` = "/a"; } ]; }`, "ExecStart"},
 	} {
-		if got := strings.Join(keys[key], " "); got != want {
-			t.Errorf("%s is in %q, want %q", key, got, want)
+		at := c.wrong
+		if strings.HasSuffix(c.before, `"`) {
+			at = `"` + at + `"`
+			one(t, c.before+c.wrong+c.after, code, at, c.before[:len(c.before)-1]+c.right+c.after[1:])
+			continue
 		}
+		one(t, c.before+c.wrong+c.after, code, at, c.before+c.right+c.after)
 	}
-	for _, key := range []string{"ExecStart", "Restart", "User", "MemoryMax", "KillMode", "StartLimitBurst"} {
-		if !slices.Contains(keys[key], "Service") {
-			t.Errorf("%s is not in Service: %v", key, keys[key])
-		}
-	}
+	// The right name is there already, or something else may use the wrong one.
+	one(t, `{ systemd.services.a.serviceConfig = { Restrat = 1; Restart = 2; }; }`, code, "Restrat", "")
+	one(t, `{ systemd.services.a = { serviceConfig.Restrat = 1; serviceConfig.Restart = 2; }; }`, code, "Restrat", "")
+	one(t, `{ systemd.services.a.serviceConfig = { Restrat = 1; }; systemd.services.a.serviceConfig.Restart = 2; }`, code, "Restrat", "")
+	one(t, `{ systemd.services.a.serviceConfig = rec { Restrat = 1; }; }`, code, "Restrat", "")
+	none(t,
+		`{ systemd.services.a.serviceConfig = { X-Restrat = 1; X-ExecStart = 1; "X-Restar" = 1; }; }`,
+		`{ systemd.services.a.serviceConfig = { MemoryLimit = "1G"; CPUShares = 1; StartLimitInterval = 1; BlockIOWeight = 1; PermissionsStartOnly = true; }; }`,
+		`{ systemd.services.a.unitConfig = { BindTo = 1; RequiresOverridable = 1; }; }`,
+		`{ systemd.services.a.serviceConfig = { Unheard = 1; MemoryLimits = 1; }; }`,
+		// A value is never the subject.
+		`{ systemd.services.a.serviceConfig = { Restart = "on-failur"; ProtectSystem = "stric"; Type = 5; }; }`,
+		// Not certainly the config of a unit.
+		`{ services.a.serviceConfig.Restrat = 1; }`,
+		`{ my.systemd.services.a.serviceConfig.Restrat = 1; }`,
+		`{ launchd.daemons.a.serviceConfig.Restrat = 1; }`,
+		`{ virtualisation.quadlet.containers.a.serviceConfig.Restrat = 1; }`,
+		`{ virtualisation.quadlet.containers.a = { serviceConfig = { Restrat = 1; }; unitConfig.Descriptio = 1; }; }`,
+		`{ systemd.user.services.a.Service.Restrat = 1; }`,
+		`{ serviceConfig.Restrat = 1; }`,
+		`{ x, ... }: { serviceConfig = { Restrat = 1; }; }`,
+		`{ systemd.services = lib.mapAttrs (n: v: { serviceConfig.Restrat = 1; }) x; }`,
+		`{ systemd.services = [ { serviceConfig.Restrat = 1; } ]; }`,
+		`{ my.mounts = [ { mountConfig.LazyUnmout = 1; } ]; }`,
+		`{ systemd.mounts = f [ { mountConfig.LazyUnmout = 1; } ]; }`,
+		`{ systemd.timers.a.serviceConfig.Restrat = 1; }`,
+		`{ systemd.services.a.serviceConfig.Environment.Restrat = 1; }`,
+		`{ systemd.services.a.environment.Restrat = 1; }`,
+		`{ systemd.services.serviceConfig.Restrat = 1; }`,
+		// Computed names and values.
+		`{ x, ... }: { systemd.services.a.serviceConfig.${x} = 1; }`,
+		`{ x, ... }: { systemd.services.a.serviceConfig."Restra${x}" = 1; }`,
+		`{ x, ... }: { systemd.services.a.${x}.Restrat = 1; }`,
+		`{ f, ... }: { systemd.services.a.serviceConfig = f { Restrat = 1; }; }`,
+		`{ f, ... }: { systemd.services.a.serviceConfig = builtins.removeAttrs { Restrat = 1; } [ "Restrat" ]; }`,
+		`let systemd.services.a.serviceConfig.Restrat = 1; in systemd`,
+	)
 }
 
 func TestFileRefs(t *testing.T) {
