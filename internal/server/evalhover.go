@@ -19,6 +19,9 @@ import (
 // maxShownPlaces is how many definitions a hover lists.
 const maxShownPlaces = 20
 
+// evaluatedValue starts the part of a hover that has the value.
+const evaluatedValue = "Value in "
+
 // evalHover adds to text, the description of the option at path, its value and the
 // places that set it. text is "" when no list has the option. The result is then
 // only not "" when the evaluation knows the option.
@@ -75,7 +78,7 @@ func (s *Snapshot) valueMarkdown(host eval.Host, option *eval.Option, file strin
 	case option.ValueError != "":
 		b.WriteString("The value in " + name + " does not evaluate: " + plainLine(option.ValueError))
 	case option.Value != "":
-		b.WriteString("Value in " + name + ":\n" + fence("nix", option.Value))
+		b.WriteString(evaluatedValue + name + ":\n" + fence("nix", option.Value))
 	default:
 		b.WriteString("It has no value in " + name + ".")
 	}

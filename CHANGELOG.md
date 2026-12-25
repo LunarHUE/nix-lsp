@@ -37,6 +37,10 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **A warning for a Go test that does not exist.** A list of tests that names one nobody
   wrote gets `unknown-go-test`, with a quick fix when one test is a typing mistake away.
   Patterns that can match several tests get no warning.
+- **Hover shows who else sets an option.** On an option in a NixOS, Home Manager or
+  nix-darwin module, hover lists the other places in the same configuration that set it,
+  with their value and priority. It says which one wins when that is certain. Find
+  references lists the same places for options that the workspace does not declare.
 
 ## 0.0.12 - 2026-12-25
 

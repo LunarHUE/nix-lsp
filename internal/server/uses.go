@@ -82,6 +82,9 @@ func (h *Handler) usesElsewhere(ctx context.Context, doc *document, pos syntax.P
 			if includeDeclaration {
 				locations = append(locations, located(doc.snap, declarations)...)
 			}
+			if len(declarations) == 0 {
+				others = h.usesBeside(ctx, doc, pos) // nothing tells what else the name may mean
+			}
 			found[i] = others
 		}
 		uses = append(uses, found[i]...)

@@ -29,7 +29,7 @@ func optionNames(file *scopes.File, node syntax.Node, wanted func(syntax.AttrNam
 	}
 	// set adds a name that an entry of a set has. value is zero in an inherit.
 	set := func(path []string, at syntax.AttrName, last bool, value syntax.Node) {
-		outer, ok := modulePath(node.Parent().Parent())
+		outer, ok := file.ModulePath(node.Parent().Parent(), path[0])
 		if !ok {
 			return
 		}
@@ -88,101 +88,6 @@ func optionNames(file *scopes.File, node syntax.Node, wanted func(syntax.AttrNam
 		}
 	}
 	return found
-}
-
-// maxOptionNames is more names than any option has. It keeps the walk out of a set
-// short, since that walk starts again for every name inside.
-const maxOptionNames = 32
-
-// modulePath returns the names around set from the top of the module that it is in.
-// It fails for a set that is not a plain part of a module, such as the argument of a
-// function.
-func modulePath(set syntax.Node) (path []string, ok bool) {
-	if k := set.Kind(); k != "attrset_expression" && k != "rec_attrset_expression" {
-		return nil, false
-	}
-	module := false // a function is around the set, so only a module can be
-	for n := set; ; {
-		parent := n.Parent()
-		if parent.Parent().IsZero() {
-			return path, true
-		}
-		switch parent.Kind() {
-		case "parenthesized_expression":
-		case "let_expression", "with_expression", "assert_expression", "function_expression":
-			if parent.ChildByFieldName("body") != n {
-				return nil, false
-			}
-			module = module || parent.Kind() == "function_expression"
-		case "apply_expression":
-			if !scopes.WrapsDefinition(parent, n) {
-				return nil, false
-			}
-		case "list_expression":
-			outer := parent.Parent()
-			for outer.Kind() == "parenthesized_expression" {
-				outer = outer.Parent()
-			}
-			if outer.Kind() == "binding" {
-				return path, isModuleList(outer)
-			}
-			if outer.Kind() != "apply_expression" || module {
-				return nil, false
-			}
-		case "binding":
-			if isModuleBinding(parent) {
-				return path, true
-			}
-			names, static := syntax.StaticPath(parent.ChildByFieldName("attrpath"))
-			outer := parent.Parent().Parent()
-			if k := outer.Kind(); module || !static || k != "attrset_expression" && k != "rec_attrset_expression" {
-				return nil, false
-			}
-			path = slices.Concat(names, path)
-			if len(path) > maxOptionNames {
-				return nil, false
-			}
-			parent = outer
-		default:
-			return nil, false
-		}
-		n = parent
-	}
-}
-
-func isModuleList(binding syntax.Node) bool {
-	names := syntax.AttrPathOf(binding.ChildByFieldName("attrpath"))
-	if len(names) == 0 {
-		return false
-	}
-	switch name, _ := names[len(names)-1].Static(); name {
-	case "imports", "modules", "sharedModules", "extraModules":
-		return true
-	}
-	return false
-}
-
-// isModuleBinding reports whether the binding holds a module: `nixosModules.a = `, or
-// a machine of a NixOS test.
-func isModuleBinding(binding syntax.Node) bool {
-	names := syntax.AttrPathOf(binding.ChildByFieldName("attrpath"))
-	if len(names) == 1 {
-		outer := binding.Parent().Parent().Parent()
-		for outer.Kind() == "parenthesized_expression" {
-			outer = outer.Parent()
-		}
-		if outer.Kind() == "binding" {
-			names = slices.Concat(syntax.AttrPathOf(outer.ChildByFieldName("attrpath")), names)
-		}
-	}
-	if len(names) < 2 {
-		return false
-	}
-	switch group, _ := names[len(names)-2].Static(); group {
-	case "nixosModules", "darwinModules", "homeModules", "homeManagerModules", "flakeModules", "nodes":
-		return true
-	}
-	return false
 }
 
 // optionAt returns the option that the name at pos stands for.

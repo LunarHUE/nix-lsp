@@ -59,6 +59,11 @@ func (p *pathPattern) leadsTo(target string, texts []string) bool {
 	})
 }
 
+// valueIn returns the text of target that the pattern leaves open.
+func (p *pathPattern) valueIn(target string) string {
+	return strings.Trim(strings.TrimSuffix(strings.TrimPrefix(target, p.start), p.end), "/")
+}
+
 // folderReaders are functions that list the files of a folder, and those that list
 // everything below it, for code that then loads what is there.
 var folderReaders, treeReaders = []string{"readDir"}, []string{"listFilesRecursive", "import-tree", "haumea"}
@@ -259,6 +264,22 @@ func (m *pathMentions) of(target string) (count int, listed listing, at []int) {
 		}
 	}
 	return count, listed, at
+}
+
+// valueAt returns the value with which the path that is put together at an offset leads
+// to target.
+func (m *pathMentions) valueAt(at int, target string) string {
+	target = filepath.ToSlash(target)
+	for _, p := range m.built {
+		if p.at != at {
+			continue
+		}
+		if path.Base(target) == "default.nix" && !p.leadsTo(target, nil) {
+			target = path.Dir(target)
+		}
+		return p.valueIn(target)
+	}
+	return target
 }
 
 // listedIn returns the folder whose list has the file target, or the folder that it

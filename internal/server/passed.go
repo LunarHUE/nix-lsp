@@ -424,22 +424,36 @@ func (s *passedSearch) callsIn(path string, in *callerFile, target string) ([]ca
 // filesWith returns the Nix files of the workspace whose words may turn out to be
 // enough, and the open ones. It is not ok if there are too many to read.
 func (s *passedSearch) filesWith(may func(symbols.Words) bool) (paths []string, ok bool) {
+	paths = slices.DeleteFunc(s.savedWith(may), func(path string) bool { return s.doc.snap.Open[path] != nil })
+	if len(paths) > maxMentions {
+		return nil, false
+	}
+	paths = append(paths, s.openPaths()...)
+	slices.Sort(paths)
+	return paths, true
+}
+
+// savedWith returns the Nix files of the workspace whose words on disk may be enough.
+func (s *passedSearch) savedWith(may func(symbols.Words) bool) (paths []string) {
 	files := s.doc.state.Files
 	stamps := s.h.symbols.names.Reject(files, func(_ string, words symbols.Words) bool { return may(words) })
 	for i, path := range files {
-		if stamps[i] == 0 && s.doc.snap.Open[path] == nil && filepath.Ext(path) == ".nix" {
-			if paths = append(paths, path); len(paths) > maxMentions {
-				return nil, false
-			}
+		if stamps[i] == 0 && filepath.Ext(path) == ".nix" {
+			paths = append(paths, path)
 		}
 	}
+	return paths
+}
+
+// openPaths returns the open Nix files that belong to the workspace, and the one with the
+// question.
+func (s *passedSearch) openPaths() (paths []string) {
 	for path := range s.doc.snap.Open {
 		if _, inside := s.doc.state.Rel(path); (inside || path == s.doc.path) && filepath.Ext(path) == ".nix" {
 			paths = append(paths, path)
 		}
 	}
-	slices.Sort(paths)
-	return paths, true
+	return paths
 }
 
 // overridden reports whether some code may override the argument name of a package.

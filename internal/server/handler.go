@@ -68,6 +68,7 @@ type Handler struct {
 	symbols     symbolSearch
 	own         ownOptions
 	passed      passedArguments
+	modules     keptModules
 	files       fileCache
 	nix         nixState // runs the Nix commands the user clicks (see nixrun.go)
 	shell       shellState

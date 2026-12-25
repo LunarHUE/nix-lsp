@@ -22,6 +22,8 @@ type File struct {
 	scopes Cell[*scopes.File]
 	flake  Cell[*flake.File]
 	refs   Cell[[]imports.Ref]
+
+	modules Cell[*scopes.Modules]
 }
 
 // NewFile returns the File for content in the dialect that allows everything. It
@@ -68,6 +70,17 @@ func (f *File) FlakeModel(ctx context.Context) (*flake.File, error) {
 func (f *File) Refs(ctx context.Context) ([]imports.Ref, error) {
 	return fromTree(ctx, f, &f.refs, func(tree *syntax.Tree) ([]imports.Ref, error) {
 		return imports.Refs(tree), nil
+	})
+}
+
+// Modules returns what the file sets and loads as modules.
+func (f *File) Modules(ctx context.Context) (*scopes.Modules, error) {
+	names, err := f.Scopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return fromTree(ctx, f, &f.modules, func(tree *syntax.Tree) (*scopes.Modules, error) {
+		return names.ModulesOf(tree), nil
 	})
 }
 

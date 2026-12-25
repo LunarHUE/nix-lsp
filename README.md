@@ -262,6 +262,9 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   submodules such as `peers = [ { } ]`. After `=`, a boolean or enum option offers
   its values. Options that your own modules declare are included, read from the source
   without evaluation.
+- Who else sets an option. Hover on an option that a module sets lists the other places in
+  the same configuration that set it, their priority (`mkForce`, `mkDefault` and so on),
+  and which one wins when that is certain.
 - Hover and completion for systemd settings in `serviceConfig`, `unitConfig`,
   `timerConfig` and the like: what a setting does, its default, the values it takes, and
   a link to the manual of systemd. The descriptions come from the manual of v262, so the

@@ -24,7 +24,7 @@ var knownWalks = map[string]string{
 	// The search for uses starts from the name that a set defines, not from one that
 	// is read.
 	"internal/server/usesimport.go": "attrDefinitionAt find passed pathFromTop",
-	"internal/server/usesoption.go": "isModuleBinding modulePath optionNames",
+	"internal/server/usesoption.go": "optionNames",
 
 	// Options are found by the path of the bindings around a name, not by its value.
 	"internal/server/nixpkgsjump.go":        "otherModule setsHome",
