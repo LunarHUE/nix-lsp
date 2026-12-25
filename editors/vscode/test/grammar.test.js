@@ -185,9 +185,10 @@ test("the embedded shell grammars add little time to plain Nix", async () => {
   const source = `{
 ${'  "@scope/some-package@1.2.3" = fetchurl { url = "https://example.org/some-package-1.2.3.tgz"; };\n'.repeat(300)}}`;
   const [plain, all] = [await timer(false), await timer(true)];
-  // The quickest of a few runs, so a busy machine does not count.
+  // The quickest runs count, not those that waited for a busy machine. More runs
+  // follow only while the times look bad, as a slow grammar is slow in all of them.
   let [least, most] = [Infinity, Infinity];
-  for (let run = 0; run < 7; run++) {
+  for (let run = 0; run < 7 || (run < 100 && most >= 4 * least); run++) {
     least = Math.min(least, plain(source));
     most = Math.min(most, all(source));
   }
