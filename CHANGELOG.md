@@ -64,6 +64,12 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   ignores the name. nixls says so (`unknown-unit`), with a quick fix, if the name is one
   typing mistake away from a unit of yours.
 
+### Fixed (2026-12-25)
+
+- **Freeing memory can no longer start thousands of threads.** nixls ends spare threads
+  when it goes idle. If that happened several times at once, their number could double
+  each time until nixls stopped.
+
 ## 0.0.12 - 2026-12-25
 
 ### Fixed (2026-12-24)
