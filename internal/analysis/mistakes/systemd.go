@@ -279,3 +279,16 @@ func (c *checker) outermost(binding syntax.Node) (set *attrset.Set, path []strin
 	}
 	return set, path, len(path) > 0
 }
+
+// ServiceOption returns the name of the systemd service that binding sets an option of, as
+// in `systemd.services.name.script = "";`. It reports false unless that is certainly a
+// service of a NixOS configuration. Those of the initrd do not count, as they run in
+// another system.
+func ServiceOption(tree *syntax.Tree, binding syntax.Node) (service string, ok bool) {
+	c := &checker{content: tree.Content()}
+	path, stop, ok := c.pathTo(binding.ChildByFieldName("expression"))
+	if !ok || len(path) < 4 || !c.inUnit(path[:len(path)-1], "serviceConfig", stop) || slices.Contains(path, "initrd") {
+		return "", false
+	}
+	return path[len(path)-2], true
+}

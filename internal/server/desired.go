@@ -234,6 +234,12 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 		}
 	}
 	rules := ignore.Parse(tree)
+	commands := missingCommands(tree, bindings, path, snap.Own, rules)
+	diagnostics = append(diagnostics, commands.found...)
+	if len(commands.asks) > 0 {
+		result.UsesOwn, result.askOwn = true, append(slices.Clip(result.askOwn), commands.asks...)
+		key = "" // other files can add packages
+	}
 	if doc != nil && snap.Shell != nil {
 		scripts := shellcode.Find(tree)
 		for _, s := range scripts {

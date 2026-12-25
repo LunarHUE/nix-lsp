@@ -62,6 +62,7 @@ type ownOptions struct {
 	built  *options.Index             // the last index of everything
 	since  map[string]bool            // the options that changed since, by options.Key
 	names  map[string]map[string]bool // the files that use each name somebody asked about
+	paths  *pathAnswers               // see answers
 }
 
 // declaringFile is what stays of a file that declares options or helps to.
@@ -162,14 +163,15 @@ func (h *Handler) keepOwnOptions(ctx context.Context) {
 			finished = true
 			return
 		}
-		pass := &ownPass{ctx: ctx, snap: h.session.Snapshot(), files: own.files, makers: own.makers}
+		pass := &ownPass{ctx: ctx, snap: h.session.Snapshot(), files: own.files, makers: own.makers, paths: own.paths}
 		if full {
 			pass.readAll()
 		} else {
 			pass.readChanged(stale)
 		}
 		if own.names == nil {
-			own.names = map[string]map[string]bool{}
+			own.names, own.paths = map[string]map[string]bool{}, &pathAnswers{}
+			pass.paths = own.paths
 		}
 		named := pass.lookForNames(own.names, asking, stale, full)
 		if ctx.Err() != nil {
@@ -298,6 +300,7 @@ type ownPass struct {
 	snap   *Snapshot
 	files  map[string]*declaringFile
 	makers map[string]bool
+	paths  *pathAnswers
 
 	// helpers has the files that define each helper.
 	helpers map[string][]string

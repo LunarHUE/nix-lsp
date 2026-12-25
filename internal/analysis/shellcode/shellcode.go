@@ -120,32 +120,45 @@ func Find(tree *syntax.Tree) []*Script {
 		return nil
 	}
 	var found []*Script
-	add := func(owner, literal syntax.Node, k kind, excluded []string) {
-		if literal.Kind() != "indented_string_expression" {
-			return
-		}
-		s := &Script{kind: k, excluded: excluded, tree: tree, owner: owner, literal: literal}
-		if s.read() && !otherLanguage(literal) {
-			found = append(found, s)
-		}
-	}
 	tree.Walk(func(n syntax.Node) bool {
-		if b, ok := syntax.AsBinding(n); ok {
-			name := lastName(b.AttrPath())
-			if k, ok := attributes[name]; ok && !forOtherShell(n) {
-				add(n, b.Expression(), k, nil)
-			} else if set := n.Parent().Parent(); name == "text" && len(syntax.AttrPathOf(b.AttrPath())) == 1 && isApplication(tree, set) {
-				add(n, b.Expression(), strict, excludedIn(n.Parent()))
-			}
-		} else if a, ok := syntax.AsApply(n); ok && a.Argument().Kind() == "indented_string_expression" {
-			name, arguments := callee(tree, a)
-			if c, ok := calls[name]; ok && c.arguments == arguments {
-				add(n, a.Argument(), c.kind, nil)
-			}
+		if s := scriptIn(tree, n); s != nil {
+			found = append(found, s)
 		}
 		return true
 	})
 	return found
+}
+
+// scriptIn returns the script that a binding or a call has, or nil.
+func scriptIn(tree *syntax.Tree, n syntax.Node) *Script {
+	s := &Script{tree: tree, owner: n}
+	if b, ok := syntax.AsBinding(n); ok {
+		s.literal = b.Expression()
+		if s.literal.Kind() != "indented_string_expression" {
+			return nil
+		}
+		name := lastName(b.AttrPath())
+		if k, ok := attributes[name]; ok && !forOtherShell(n) {
+			s.kind = k
+		} else if set := n.Parent().Parent(); name == "text" && len(syntax.AttrPathOf(b.AttrPath())) == 1 && isApplication(tree, set) {
+			s.kind, s.excluded = strict, excludedIn(n.Parent())
+		} else {
+			return nil
+		}
+	} else if a, ok := syntax.AsApply(n); ok && a.Argument().Kind() == "indented_string_expression" {
+		name, arguments := callee(tree, a)
+		c, ok := calls[name]
+		if !ok || c.arguments != arguments {
+			return nil
+		}
+		s.literal, s.kind = a.Argument(), c.kind
+	} else {
+		return nil
+	}
+	if !s.read() || otherLanguage(s.literal) {
+		return nil
+	}
+	return s
 }
 
 // Lines returns the lines where an ignore comment covers the whole script, as a
@@ -242,7 +255,25 @@ var python = regexp.MustCompile(`(?m)^[ \t]*((def|with|class) .*:|\w+\.\w+\([^)]
 func otherLanguage(literal syntax.Node) bool {
 	text := strings.TrimSpace(strings.TrimPrefix(literal.View(), "''"))
 	line, _, _ := strings.Cut(text, "\n")
-	return strings.HasPrefix(line, "#!") && !shell.MatchString(line) || python.MatchString(text)
+	return strings.HasPrefix(line, "#!") && !shell.MatchString(line) || mayBePython(text) && python.MatchString(text)
+}
+
+// mayBePython reports whether text has a part that python always finds. The expression is
+// slow, and most scripts have none.
+func mayBePython(text string) bool {
+	for _, word := range []string{"def ", "with ", "class "} {
+		if strings.Contains(text, word) {
+			return true
+		}
+	}
+	for i := 1; i+1 < len(text); i++ {
+		if text[i] == '(' && text[i+1] != ')' {
+			if c := text[i-1]; c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // placeholder stands for a ${...}. It is one plain word, since that is what most of
@@ -400,4 +431,32 @@ func indentation(src []byte, tokens []token) int {
 		}
 	}
 	return max(least, 0)
+}
+
+// Owner returns the binding or call that the script belongs to.
+func (s *Script) Owner() syntax.Node { return s.owner }
+
+// At returns the script around pos, or nil. It looks at nothing else in the tree unless pos
+// is in an indented string.
+func At(tree *syntax.Tree, pos syntax.Position) *Script {
+	offset := tree.OffsetAt(pos)
+	var literal syntax.Node // the innermost string
+	for n := tree.Root(); !n.IsZero(); {
+		if n.Kind() == "indented_string_expression" {
+			literal = n
+		} else if n.Kind() == "interpolation" && n.StartByte() < offset && offset < n.EndByte() {
+			literal = syntax.Node{}
+		}
+		children := n.ChildrenTouching(offset)
+		n = syntax.Node{}
+		for _, child := range children {
+			if child.StartByte() < offset || n.IsZero() {
+				n = child
+			}
+		}
+	}
+	if literal.IsZero() || tree.Root().HasError() {
+		return nil
+	}
+	return scriptIn(tree, literal.Parent())
 }

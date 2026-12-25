@@ -22,6 +22,13 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **A warning for a key that is not in the file.** `pin.hsah` gets `missing-data-key`,
   with a quick fix when another key is one typing mistake away. Code that tests for the
   key or has a fallback gets no warning.
+- **Hover on a command in a shell script says which package it is from.** On `arping`, it
+  says that the command is from `iputils`, with a link to the line in `runtimeInputs` or
+  `path` that lists it. It works in `writeShellApplication` and in the scripts of systemd
+  services.
+- **A warning for a command that the `path` of a service does not have.** A service whose
+  script runs `curl` without `pkgs.curl` in its `path` gets `missing-command`. nixls only
+  warns when it knows every program of every listed package.
 - **Find references on a flake output also lists its uses outside Nix code.** nixls finds
   `nix build .#name` and the like in shell scripts, GitHub workflows, Makefiles, justfiles
   and Markdown files. It leaves out a use when it cannot tell which flake or output is

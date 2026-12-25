@@ -188,6 +188,13 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   `-run '^TestX$'` or `-skip '^(TestX|TestY)$'`, if the code around it names the package.
   Patterns that can match more, subtests and strings with interpolation get none. Neither
   does code that fetches a source, takes `src` from its caller or generates tests.
+- A warning for a command that no package on the `path` of a systemd service has
+  (`missing-command`), in `script`, `preStart`, `postStart`, `preStop`, `postStop` and
+  `reload`. A script of `writeShellApplication` gets it only with `inheritPath = false`,
+  as it can otherwise use the commands of whoever starts it. nixls has a list of the
+  programs of about 400 common packages. It says nothing when a package is not in that
+  list, when an overlay replaces one, when another file can add to the `path`, or when
+  the script changes `PATH`, tests for the command or has parts that nixls cannot read.
 - Comments that silence diagnostics. `# nixls: ignore` covers its own line, or the next
   line of code when it stands alone. `# nixls: ignore-file` covers the file and goes
   above the first line of code. Both take a list of codes, as in
@@ -269,6 +276,8 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   `timerConfig` and the like: what a setting does, its default, the values it takes, and
   a link to the manual of systemd. The descriptions come from the manual of v262, so the
   systemd of an older nixpkgs can lack some settings.
+- Hover on a command in the script of `writeShellApplication` or of a systemd service
+  says which package it is from, with a link to where `runtimeInputs` or `path` lists it.
 - Package version hover and completion: `pkgs.<attr>` selects and bare names
   under `with pkgs;` show name, version, description, and a linked homepage
   from the channel `packages.json` (145k+ packages; `nixls.packagesPath`

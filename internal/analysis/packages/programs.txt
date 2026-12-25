@@ -1,0 +1,417 @@
+# The programs of common nixpkgs packages, from these revisions:
+#   ac62194c3917d5f474c1a844b6fd6da2db95077d nixos-25.05
+#   b6018f87da91d19d0ab4cf979885689b469cdd41 nixos-25.11
+#   d2459b10f99a84d4807eb2be29a0bb2ff2330323 nixos-26.05
+#   a70507a5bf7d2cf17e49402ec3da4471a4d2867d nixos-26.11
+#   23bf3288d87fd6d46b0f2ef6e7050b770839f5d6 nixos-unstable
+# A ~ marks a program that some of them lack, or have in sbin only.
+# Regenerate with internal/analysis/packages/programs.py
+acl chacl getfacl setfacl
+age age age-keygen ~age-inspect ~age-plugin-batchpass ~age-plugin-pq ~age-plugin-tag ~age-plugin-tagpq ~age-plugin-tagtest
+alsa-utils aconnect alsa-info alsabat alsabat-test.sh alsaconf alsactl alsaloop alsamixer alsatplg alsaucm amidi amixer aplay aplaymidi aplaymidi2 arecord arecordmidi arecordmidi2 aseqdump aseqnet aseqsend axfer iecset nhlt-dmic-info speaker-test
+ansible ansible ansible-config ansible-console ansible-doc ansible-galaxy ansible-inventory ansible-playbook ansible-pull ansible-test ansible-vault
+apacheHttpd ab apachectl checkgid dbmmanage envvars envvars-std fcgistarter htcacheclean htdbm htdigest htpasswd httpd httxt2dbm logresolve rotatelogs
+aria2 aria2c
+attr attr getfattr setfattr
+audit audisp-af_unix audisp-filter audisp-remote audisp-syslog auditctl auditd aulast aulastlog aureport ausearch ausyscall ~augenrules
+autoconf autoconf autoheader autom4te autoreconf autoscan autoupdate ifnames
+automake aclocal automake ~aclocal-1.16 ~aclocal-1.18 ~aclocal-1.19 ~automake-1.16 ~automake-1.18 ~automake-1.19
+awscli2 aws aws_bash_completer aws_completer aws_zsh_completer.sh
+b3sum b3sum
+babashka bb
+bash bash bashbug sh
+bashInteractive bash bashbug sh
+bat bat
+bc bc dc
+bcache-tools bcache-super-show make-bcache ~bcache
+bind arpaname ddns-confgen dnssec-cds dnssec-dsfromkey dnssec-importkey dnssec-keyfromlabel dnssec-keygen dnssec-ksr dnssec-revoke dnssec-settime dnssec-signzone dnssec-verify mdig named named-checkconf named-checkzone named-compilezone named-journalprint named-rrchecker nsec3hash rndc rndc-confgen tsig-keygen ~dnstap-read
+binutils addr2line ar as c++filt dwp elfedit gprof ld ld.bfd ld.gold nm objcopy objdump ranlib readelf size strings strip
+bison bison yacc
+bluez advtest avinfo avtest bcmfw bdaddr bluemoon bluetooth-player bluetoothctl bluetoothd bneptest btattach btconfig btgatt-client btgatt-server btinfo btiotest btmgmt btmon btmon-logger btproxy btsnoop check-selftest ciptool cltest create-image eddystone gatt-service gatttool hciattach hciconfig hcieventmask hcisecfilter hcitool hex2hcd hid2hci hwdb ibeacon isotest l2ping l2test mesh-cfgclient mesh-cfgtest meshctl mpris-proxy nokfw obex-client-tool obex-server-tool obexctl obexd oobtest rctest rfcomm rtlfw scotest sdptool seq2bseq test-runner ~btpclient ~btpclientctl ~hcidump ~mcaptest
+borgbackup borg borgfs
+bridge-utils brctl
+btop btop
+btrfs-progs btrfs btrfs-convert btrfs-find-root btrfs-image btrfs-map-logical btrfs-select-super btrfsck btrfstune fsck.btrfs mkfs.btrfs
+bubblewrap bwrap
+buf buf protoc-gen-buf-breaking protoc-gen-buf-lint
+bun bun bunx
+bzip2 bunzip2 bzcat bzcmp bzdiff bzegrep bzfgrep bzgrep bzip2 bzip2recover bzless bzmore
+cachix cachix
+cargo cargo
+ccache ccache
+cdrkit cdda2mp3 cdda2ogg cdrecord devdump dirsplit genisoimage icedax isodebug isodump isoinfo isovfy mkisofs netscsid pitchplay readmult readom wodim
+certbot certbot
+chrony chronyc chronyd
+cifs-utils cifs.idmap cifs.upcall cifscreds getcifsacl mount.cifs mount.smb3 setcifsacl smb2-quota smbinfo
+clang addr2line ar as c++ c++filt cc clang clang++ cpp dwp elfedit gprof ld ld.bfd ld.gold nm objcopy objdump ranlib readelf size strings strip
+cloud-utils cloud-localds ec2metadata growpart mount-image-callback resize-part-image ubuntu-cloudimg-query vcs-run write-mime-multipart
+cmake cmake cpack ctest
+conntrack-tools conntrack conntrackd nfct
+coreutils [ b2sum base32 base64 basename basenc cat chcon chgrp chmod chown chroot cksum comm coreutils cp csplit cut date dd df dir dircolors dirname du echo env expand expr factor false fmt fold groups head hostid id install join kill link ln logname ls md5sum mkdir mkfifo mknod mktemp mv nice nl nohup nproc numfmt od paste pathchk pinky pr printenv printf ptx pwd readlink realpath rm rmdir runcon seq sha1sum sha224sum sha256sum sha384sum sha512sum shred shuf sleep sort split stat stdbuf stty sum sync tac tail tee test timeout touch tr true truncate tsort tty uname unexpand uniq unlink uptime users vdir wc who whoami yes ~arch
+coreutils-full [ b2sum base32 base64 basename basenc cat chcon chgrp chmod chown chroot cksum comm coreutils cp csplit cut date dd df dir dircolors dirname du echo env expand expr factor false fmt fold groups head hostid id install join kill link ln logname ls md5sum mkdir mkfifo mknod mktemp mv nice nl nohup nproc numfmt od paste pathchk pinky pr printenv printf ptx pwd readlink realpath rm rmdir runcon seq sha1sum sha224sum sha256sum sha384sum sha512sum shred shuf sleep sort split stat stdbuf stty sum sync tac tail tee test timeout touch tr true truncate tsort tty uname unexpand uniq unlink uptime users vdir wc who whoami yes ~arch
+cpio cpio
+cron cron crontab
+cryptsetup cryptsetup integritysetup veritysetup
+cups cancel cupsaccept cupsctl cupsd cupsdisable cupsenable cupsfilter cupsreject cupstestppd ippeveprinter ippfind ipptool lp lpadmin lpc lpinfo lpmove lpoptions lpq lpr lprm lpstat ppdc ppdhtml ppdi ppdmerge ppdpo
+curl curl wcurl
+curlFull curl wcurl
+curlMinimal curl wcurl
+dash dash
+dbus dbus-cleanup-sockets dbus-daemon dbus-launch dbus-monitor dbus-run-session dbus-send dbus-test-tool dbus-update-activation-environment dbus-uuidgen
+ddrescue ddrescue ddrescuelog
+deadnix deadnix
+debootstrap debootstrap
+delta delta
+deno deno ~dx
+devenv devenv ~devenv-proxy ~devenv-run-tests ~secretspec
+dhcpcd dhcpcd
+dialog dialog dialog-config
+diffutils cmp diff diff3 sdiff
+dig delv dig nslookup nsupdate
+direnv direnv
+dmidecode dmidecode ~biosdecode ~ownership ~vpddecode
+dnsmasq dhcp_lease_time dhcp_release dhcp_release6 dnsmasq
+dnsutils delv dig nslookup nsupdate
+docker docker dockerd dockerd-rootless
+docker-client docker
+docker-compose docker-compose
+doppler doppler
+dos2unix dos2unix mac2unix unix2dos unix2mac
+dosfstools dosfsck dosfslabel fatlabel fsck.fat fsck.msdos fsck.vfat mkdosfs mkfs.fat mkfs.msdos mkfs.vfat
+dpkg dpkg dpkg-architecture dpkg-buildapi dpkg-buildflags dpkg-buildpackage dpkg-buildtree dpkg-checkbuilddeps dpkg-deb dpkg-distaddfile dpkg-divert dpkg-genbuildinfo dpkg-genchanges dpkg-gencontrol dpkg-gensymbols dpkg-maintscript-helper dpkg-mergechangelogs dpkg-name dpkg-parsechangelog dpkg-query dpkg-realpath dpkg-scanpackages dpkg-scansources dpkg-shlibdeps dpkg-source dpkg-split dpkg-statoverride dpkg-trigger dpkg-vendor update-alternatives ~dpkg-fsys-usrunmess
+duf duf
+dust dust
+e2fsprogs badblocks chattr debugfs dumpe2fs e2freefrag e2fsck e2image e2label e2mmpstatus e2undo e4crypt e4defrag filefrag fsck.ext2 fsck.ext3 fsck.ext4 logsave lsattr mke2fs mkfs.ext2 mkfs.ext3 mkfs.ext4 mklost+found resize2fs tune2fs ~compile_et ~e2scrub ~e2scrub_all ~mk_cmds
+efibootmgr efibootdump efibootmgr
+efitools cert-to-efi-hash-list cert-to-efi-sig-list efi-readvar efi-updatevar efitool-mkusb flash-var hash-to-efi-sig-list sig-list-to-certs sign-efi-sig-list
+envsubst envsubst
+ethtool ethtool
+exfatprogs dump.exfat exfat2img exfatlabel fsck.exfat mkfs.exfat tune.exfat ~chdosattr ~defrag.exfat ~lsdosattr
+expect autoexpect autopasswd cryptdir decryptdir dislocate expect ftp-rfc kibitz lpunlock mkpasswd multixterm passmass rftp rlogin-cwd timed-read timed-run tknewsbiff tkpasswd unbuffer weather xkibitz xpstat
+eza exa eza
+f2fs-tools defrag.f2fs dump.f2fs f2fs_io f2fscrypt f2fslabel fibmap.f2fs fsck.f2fs mkfs.f2fs parse.f2fs resize.f2fs sload.f2fs
+fakeroot faked fakeroot
+fd fd
+fdupes fdupes
+ffmpeg ffmpeg ffplay ffprobe
+ffmpeg-full ffmpeg ffplay ffprobe qt-faststart
+ffmpeg-headless ffmpeg ffprobe
+ffmpeg_7 ffmpeg ffplay ffprobe
+file file
+findutils find xargs
+fio fio fio-btrace2fio fio-dedupe fio-genzipf fio-histo-log-pctiles.py fio-verify-state fio2gnuplot fio_generate_plots fio_jsonplus_clat2csv fiologparser.py fiologparser_hist.py genfio
+fish fish fish_indent fish_key_reader
+flex flex flex++ lex
+flock flock
+frr mtracebis vtysh
+fswatch fswatch
+fuse ~fusermount ~fusermount3 ~mount.fuse ~mount.fuse3 ~ulockmgr_server
+fuse3 fusermount3 mount.fuse3
+fzf fzf fzf-share fzf-tmux
+gawk awk gawk
+gcc addr2line ar as c++ c++filt cc cpp dwp elfedit g++ gcc gprof ld ld.bfd ld.gold nm objcopy objdump ranlib readelf size strings strip
+gdb gcore gdb gdb-add-index gdbserver gstack
+getent getent
+gettext autopoint envsubst gettext gettext.sh gettextize msgattrib msgcat msgcmp msgcomm msgconv msgen msgexec msgfilter msgfmt msggrep msginit msgmerge msgunfmt msguniq ngettext recode-sr-latin xgettext ~msgpre ~po-fetch ~printf_gettext ~printf_ngettext ~spit
+gh gh
+git git git-credential-netrc git-cvsserver git-http-backend git-jump git-receive-pack git-shell git-upload-archive git-upload-pack scalar
+git-crypt git-crypt
+git-lfs git-lfs
+gitFull git git-credential-libsecret git-credential-netrc git-cvsserver git-http-backend git-jump git-receive-pack git-shell git-upload-archive git-upload-pack gitk scalar
+gitMinimal git git-cvsserver git-http-backend git-receive-pack git-shell git-upload-archive git-upload-pack scalar ~git-jump
+glab glab
+glib gapplication gdbus gi-compile-repository gi-decompile-typelib gi-inspect-typelib gio gsettings
+glibc gencat getconf iconv iconvconfig ld.so ldconfig ldd locale localedef makedb mtrace nscd pcprofiledump pldd sln sotruss sprof tzselect xtrace zdump zic
+glow glow
+gnugrep egrep fgrep grep
+gnumake make
+gnupatch patch
+gnupg addgnupghome applygnupgdefaults dirmngr dirmngr-client dirmngr_ldap gpg gpg-agent gpg-auth gpg-card gpg-check-pattern gpg-connect-agent gpg-mail-tube gpg-pair-tool gpg-preset-passphrase gpg-protect-tool gpg-wks-client gpg-wks-server gpg2 gpgconf gpgparsemail gpgscm gpgsm gpgsplit gpgtar gpgv kbxutil keyboxd scdaemon tpm2daemon watchgnupg
+gnupg1 addgnupghome applygnupgdefaults dirmngr dirmngr-client dirmngr_ldap gpg gpg-agent gpg-auth gpg-card gpg-check-pattern gpg-connect-agent gpg-mail-tube gpg-pair-tool gpg-preset-passphrase gpg-protect-tool gpg-wks-client gpg-wks-server gpg2 gpgconf gpgparsemail gpgscm gpgsm gpgsplit gpgtar gpgv kbxutil keyboxd scdaemon tpm2daemon watchgnupg
+gnupgMinimal gpg
+gnused sed
+gnutar tar
+gnutls certtool danetool gnutls-cli gnutls-cli-debug gnutls-serv ocsptool p11tool psktool
+go go gofmt
+go-task go-task task
+gptfdisk cgdisk fixparts gdisk sgdisk
+graphviz acyclic bcomps ccomps circo cluster dijkstra dot dot2gxl dot_builtins dot_sandbox edgepaint fdp gc gml2gv graphml2gv gv2gml gv2gxl gvcolor gvgen gvmap gvmap.sh gvpack gvpr gxl2dot gxl2gv mm2gv neato nop osage patchwork prune sccmap sfdp tred twopi unflatten vimdot ~diffimg
+grim grim
+grpcurl grpcurl
+gum gum
+gzip gunzip gzexe gzip uncompress zcat zcmp zdiff zegrep zfgrep zforce zgrep zless zmore znew
+haproxy haproxy ~haproxy-dump-certs ~haproxy-reload
+hdparm hdparm
+helmfile helmfile
+hexdump hexdump
+hostname hostname
+htop htop
+httpie http httpie https
+hyperfine hyperfine
+iconv gencat getconf iconv iconvconfig ld.so ldconfig ldd locale localedef makedb mtrace nscd pcprofiledump pldd sln sotruss sprof tzselect xtrace zdump zic
+imagemagick animate compare composite conjure convert display identify import magick magick-script mogrify montage stream
+inetutils dnsdomainname ftp hostname ifconfig logger ping ping6 rcp rexec rlogin rsh talk telnet tftp traceroute whois
+inotify-tools inotifywait inotifywatch ~fsnotifywait ~fsnotifywatch
+iotop iotop
+iperf iperf iperf3
+iperf3 iperf iperf3
+iproute2 arpd bridge ctstat dcb devlink genl ifstat ip lnstat nstat rdma rtacct rtmon rtstat ss tc tipc vdpa ~dpll ~netshaper ~routel
+ipset ipset ipset-translate
+iptables arptables arptables-nft arptables-nft-restore arptables-nft-save arptables-restore arptables-save arptables-translate ebtables ebtables-nft ebtables-nft-restore ebtables-nft-save ebtables-restore ebtables-save ebtables-translate ip6tables ip6tables-apply ip6tables-legacy ip6tables-legacy-restore ip6tables-legacy-save ip6tables-nft ip6tables-nft-restore ip6tables-nft-save ip6tables-restore ip6tables-restore-translate ip6tables-save ip6tables-translate iptables iptables-apply iptables-legacy iptables-legacy-restore iptables-legacy-save iptables-nft iptables-nft-restore iptables-nft-save iptables-restore iptables-restore-translate iptables-save iptables-translate iptables-xml nfbpf_compile nfnl_osf nfsynproxy xtables-legacy-multi xtables-monitor xtables-nft-multi
+iputils arping clockdiff ping tracepath
+isync mbsync mbsync-get-cert mdconvert
+iw iw
+iwd iwctl iwmon
+jaq jaq
+jc jc
+jq jq
+just just
+k3s crictl ctr k3s k3s-killall.sh kubectl
+k9s k9s
+kbd chvt clrunimap deallocvt dumpkeys fgconsole getkeycodes getunimap kbd_mode kbdinfo kbdrate loadkeys loadunimap mapscrn openvt outpsfheader psfaddtable psfgettable psfstriptable psfxtable screendump setfont setkeycodes setleds setlogcons setmetamode setpalette setvesablank setvtrgb showconsolefont showkey spawn_console spawn_login ~resizecons ~unicode_start ~unicode_stop
+keepalived genhash keepalived
+kexec-tools kexec vmcore-dmesg
+killall killall
+kmod depmod insmod kmod lsmod modinfo modprobe rmmod
+kubectl kubectl
+kubernetes-helm helm
+kustomize kustomize
+lego lego
+less less ~lessecho ~lesskey
+libarchive bsdcat bsdcpio bsdtar bsdunzip
+libcap capsh captree getcap getpcaps setcap
+libnotify notify-send
+libressl ocspcheck openssl
+libuuid addpart agetty bits blkdiscard blkid blkpr blkzone blockdev cal chcpu chmem choom chrt col colcrt colrm column coresched ctrlaltdel delpart dmesg eject enosys exch fadvise fallocate fdisk fincore findfs findmnt flock fsck fsck.cramfs fsck.minix fsfreeze fstrim getopt hardlink hd hexdump hwclock ionice ipcmk ipcrm ipcs isosize kill last lastb ldattach linux32 linux64 logger look losetup lsblk lsclocks lscpu lsfd lsipc lsirq lslocks lslogins lsmem lsns mcookie mesg mkfs mkfs.bfs mkfs.cramfs mkfs.minix mkswap mount mountpoint namei nologin nsenter partx pipesz pivot_root prlimit readprofile rename renice resizepart rev rfkill rtcwake script scriptlive scriptreplay setarch setpgid setpriv setsid sfdisk sulogin swaplabel swapoff swapon switch_root taskset uclampset umount uname26 unshare utmpdump uuidd uuidgen uuidparse waitpid wall wdctl whereis wipefs write zramctl ~copyfilerange ~getino ~i386 ~lastlog2 ~x86_64
+libvirt libvirtd virsh virt-admin virt-host-validate virt-login-shell virt-pki-query-dn virt-pki-validate virt-qemu-qmp-proxy virt-qemu-run virt-qemu-sev-validate virt-ssh-helper virt-xml-validate virtchd virtinterfaced virtlockd virtlogd virtlxcd virtnetworkd virtnodedevd virtnwfilterd virtproxyd virtqemud virtsecretd virtstoraged virtvboxd ~virtxend
+libxml2 xmlcatalog xmllint
+libxslt xsltproc
+lm_sensors fancontrol pwmconfig sensors sensors-conf-convert sensors-detect ~isadump ~isaset
+logrotate logrotate
+lsb-release lsb_release
+lshw lshw
+lsof lsof
+lvm2 dmsetup dmstats lvchange lvconvert lvcreate lvdisplay lvextend lvm lvmconfig lvmdevices lvmdiskscan lvmsadc lvmsar lvreduce lvremove lvrename lvresize lvs lvscan pvchange pvck pvcreate pvdisplay pvmove pvremove pvresize pvs pvscan vgcfgbackup vgcfgrestore vgchange vgck vgconvert vgcreate vgdisplay vgexport vgextend vgimport vgimportclone vgimportdevices vgmerge vgmknodes vgreduce vgremove vgrename vgs vgscan vgsplit ~blkdeactivate ~dmvdostats ~fsadm ~lvm_import_vdo ~lvmdump
+lynx lynx
+lz4 lz4 lz4cat unlz4
+lzip lzip
+lzop lzop
+man accessdb apropos catman lexgrog man man-recode mandb manpath whatis
+mariadb aria_chk aria_dump_log aria_ftdump aria_pack aria_read_log aria_s3_copy galera_new_cluster galera_recovery innochecksum mariabackup mariadb mariadb-access mariadb-admin mariadb-backup mariadb-binlog mariadb-check mariadb-conv mariadb-convert-table-format mariadb-dump mariadb-dumpslow mariadb-find-rows mariadb-fix-extensions mariadb-hotcopy mariadb-import mariadb-install-db mariadb-ldb mariadb-plugin mariadb-secure-installation mariadb-service-convert mariadb-setpermission mariadb-show mariadb-slap mariadb-tzinfo-to-sql mariadb-upgrade mariadb-waitpid mariadbd mariadbd-multi mariadbd-safe mariadbd-safe-helper mbstream msql2mysql my_print_defaults myisam_ftdump myisamchk myisamlog myisampack myrocks_hotbackup mysql mysql_convert_table_format mysql_find_rows mysql_fix_extensions mysql_install_db mysql_ldb mysql_plugin mysql_secure_installation mysql_setpermission mysql_tzinfo_to_sql mysql_upgrade mysql_waitpid mysqlaccess mysqladmin mysqlbinlog mysqlcheck mysqld mysqld_multi mysqld_safe mysqld_safe_helper mysqldump mysqldumpslow mysqlhotcopy mysqlimport mysqlshow mysqlslap mytop perror replace resolve_stack_dump resolveip sst_dump wsrep_sst_backup wsrep_sst_common wsrep_sst_mariabackup wsrep_sst_mysqldump wsrep_sst_rsync wsrep_sst_rsync_wan
+mbuffer mbuffer
+mdadm mdadm mdmon
+meson meson
+mkcert mkcert
+moreutils chronic combine errno ifdata ifne isutf8 lckdo mispipe parallel pee sponge ts vidir vipe zrun
+mosquitto mosquitto mosquitto_ctrl mosquitto_passwd mosquitto_pub mosquitto_rr mosquitto_sub ~mosquitto_db_dump ~mosquitto_signal
+mount mount
+mpc mpc
+msmtp msmtp msmtp-queue msmtpd msmtpq msmtpq.orig sendmail
+mtools amuFormat.sh lz mattrib mbadblocks mcat mcd mcheck mcomp mcopy mdel mdeltree mdir mdoctorfat mdu mformat minfo mkmanifest mlabel mmd mmount mmove mpartition mrd mren mshortname mshowfat mtools mtoolstest mtype mxtar mzip tgz uz
+multipath-tools kpartx mpathpersist multipath multipathc multipathd
+mysql80 comp_err ibd2sdi innochecksum my_print_defaults myisam_ftdump myisamchk myisamlog myisampack mysql mysql_client_test mysql_config mysql_config_editor mysql_keyring_encryption_test mysql_migrate_keyring mysql_secure_installation mysql_ssl_rsa_setup mysql_tzinfo_to_sql mysql_upgrade mysqladmin mysqlbinlog mysqlcheck mysqld mysqld_multi mysqld_safe mysqldump mysqldumpslow mysqlimport mysqlpump mysqlshow mysqlslap mysqltest mysqltest_safe_process mysqlxtest perror zlib_decompress
+nano nano rnano
+nats-server nats-server
+ncdu ncdu
+ncurses captoinfo clear infocmp infotocap reset tabs tic tput tset
+neovim nvim ~nvim-python3
+net-tools arp dnsdomainname domainname hostname ifconfig mii-tool nameif netstat nisdomainname plipconfig rarp route slattach ypdomainname
+netcat nc
+netcat-gnu nc netcat
+netcat-openbsd nc
+nettools arp dnsdomainname domainname hostname ifconfig mii-tool nameif netstat nisdomainname plipconfig rarp route slattach ypdomainname
+networkmanager NetworkManager nm-online nmcli nmtui nmtui-connect nmtui-edit nmtui-hostname
+nfs-utils exportfs fsidd mount.nfs mount.nfs4 mountstats nfsconf nfsdcld nfsdclddb nfsdclnts nfsidmap nfsiostat nfsref nfsstat rpc.gssd rpc.idmapd rpc.mountd rpc.nfsd rpc.statd rpc.svcgssd rpcctl rpcdebug showmount sm-notify start-statd umount.nfs umount.nfs4 ~blkmapd ~nfs-fh-verify ~nfsd-iomode-advisor ~nfsdcltrack ~nfsdctl
+nftables nft
+nginx nginx
+ninja ninja
+nix nix nix-build nix-channel nix-collect-garbage nix-copy-closure nix-daemon nix-env nix-hash nix-instantiate nix-prefetch-url nix-shell nix-store ~nix-expr-tests ~nix-fetchers-tests ~nix-flake-tests ~nix-store-tests ~nix-util-tests
+nix-diff nix-diff
+nix-index nix-channel-index nix-index nix-locate
+nix-output-monitor nom nom-build nom-shell
+nix-prefetch-git nix-prefetch-git
+nix-tree nix-tree
+nix-update nix-update
+nixfmt nixfmt
+nixfmt-rfc-style nixfmt
+nixos-rebuild nixos-rebuild
+nixos-rebuild-ng ~nixos-rebuild ~nixos-rebuild-ng
+nixpkgs-fmt nixpkgs-fmt
+nmap ncat nmap nping
+nodejs corepack node npm npx
+nodejs_20 corepack node npm npx
+nodejs_22 corepack node npm npx
+nodejs_24 corepack node npm npx
+ntfs3g lowntfs-3g mkfs.ntfs mkntfs mount.lowntfs-3g mount.ntfs mount.ntfs-3g ntfs-3g ntfs-3g.probe ntfscat ntfsclone ntfscluster ntfscmp ntfscp ntfsfix ntfsinfo ntfslabel ntfsls ntfsrecover ntfsresize ntfssecaudit ntfstruncate ntfsundelete ntfsusermap ntfswipe
+numactl memhog migratepages migspeed numactl numademo numastat
+nushell nu
+nvd nvd
+nvme-cli nvme
+openldap ldapadd ldapcompare ldapdelete ldapexop ldapmodify ldapmodrdn ldappasswd ldapsearch ldapurl ldapvc ldapwhoami slapacl slapadd slapauth slapcat slapdn slapindex slapmodify slappasswd slapschema slaptest
+openssh scp sftp ssh ssh-add ssh-agent ssh-copy-id ssh-keygen ssh-keyscan sshd
+openssl c_rehash openssl
+opentofu tofu
+openvpn openvpn
+p7zip 7z 7za 7zr
+pamtester pamtester
+pandoc pandoc ~pandoc-server
+parallel env_parallel env_parallel.ash env_parallel.bash env_parallel.csh env_parallel.dash env_parallel.fish env_parallel.ksh env_parallel.mksh env_parallel.pdksh env_parallel.sh env_parallel.tcsh env_parallel.zsh niceload parallel parcat parset parsort sem sql
+parted parted partprobe
+patch patch
+patchelf patchelf
+pciutils lspci pcilmr setpci
+perl corelist cpan enc2xs encguess h2ph h2xs instmodsh json_pp libnetcfg perl perlbug perldoc perlivp perlthanks piconv pl2pm pod2html pod2man pod2text pod2usage podchecker prove ptar ptardiff ptargrep shasum splain streamzip xsubpp zipdetails ~perl5.40.0 ~perl5.42.3
+pigz pigz unpigz
+pinentry-curses pinentry pinentry-curses pinentry-tty
+pipewire pipewire pipewire-aes67 pipewire-avb pipewire-pulse pipewire-vulkan pw-cat pw-cli pw-config pw-container pw-dot pw-dsdplay pw-dump pw-encplay pw-link pw-loopback pw-metadata pw-mididump pw-midiplay pw-midirecord pw-mon pw-play pw-profiler pw-record pw-reserve pw-top pw-v4l2 spa-acp-tool spa-inspect spa-json-dump spa-monitor spa-resample ~pw-midi2play ~pw-midi2record ~pw-sysex
+pkg-config pkg-config
+playerctl playerctl playerctld
+pnpm pnpm pnpx ~pn ~pnx
+podman podman podmansh
+poppler-utils pdfattach pdfdetach pdffonts pdfimages pdfinfo pdfseparate pdfsig pdftocairo pdftohtml pdftoppm pdftops pdftotext pdfunite
+postfix mailq newaliases postalias postcat postconf postdrop postfix postkick postlock postlog postmap postmulti postqueue postsuper sendmail
+postgresql clusterdb createdb createuser dropdb dropuser initdb oid2name pg_amcheck pg_archivecleanup pg_basebackup pg_checksums pg_combinebackup pg_controldata pg_createsubscriber pg_ctl pg_dump pg_dumpall pg_isready pg_receivewal pg_recvlogical pg_resetwal pg_restore pg_rewind pg_test_fsync pg_test_timing pg_upgrade pg_verifybackup pg_waldump pg_walsummary pgbench postgres psql reindexdb vacuumdb vacuumlo
+postgresql_14 clusterdb createdb createuser dropdb dropuser initdb oid2name pg_amcheck pg_archivecleanup pg_basebackup pg_checksums pg_controldata pg_ctl pg_dump pg_dumpall pg_isready pg_receivewal pg_recvlogical pg_resetwal pg_restore pg_rewind pg_test_fsync pg_test_timing pg_upgrade pg_verifybackup pg_waldump pgbench postgres postmaster psql reindexdb vacuumdb vacuumlo
+postgresql_15 clusterdb createdb createuser dropdb dropuser initdb oid2name pg_amcheck pg_archivecleanup pg_basebackup pg_checksums pg_controldata pg_ctl pg_dump pg_dumpall pg_isready pg_receivewal pg_recvlogical pg_resetwal pg_restore pg_rewind pg_test_fsync pg_test_timing pg_upgrade pg_verifybackup pg_waldump pgbench postgres postmaster psql reindexdb vacuumdb vacuumlo
+postgresql_16 clusterdb createdb createuser dropdb dropuser initdb oid2name pg_amcheck pg_archivecleanup pg_basebackup pg_checksums pg_controldata pg_ctl pg_dump pg_dumpall pg_isready pg_receivewal pg_recvlogical pg_resetwal pg_restore pg_rewind pg_test_fsync pg_test_timing pg_upgrade pg_verifybackup pg_waldump pgbench postgres psql reindexdb vacuumdb vacuumlo
+postgresql_17 clusterdb createdb createuser dropdb dropuser initdb oid2name pg_amcheck pg_archivecleanup pg_basebackup pg_checksums pg_combinebackup pg_controldata pg_createsubscriber pg_ctl pg_dump pg_dumpall pg_isready pg_receivewal pg_recvlogical pg_resetwal pg_restore pg_rewind pg_test_fsync pg_test_timing pg_upgrade pg_verifybackup pg_waldump pg_walsummary pgbench postgres psql reindexdb vacuumdb vacuumlo
+powertop powertop
+pre-commit pre-commit
+procps free kill pgrep pidof pidwait pkill pmap ps pwdx slabtop sysctl tload top uptime vmstat w watch ~hugetop
+protobuf protoc protoc-gen-upb protoc-gen-upb_minitable protoc-gen-upbdefs ~protoc-30.2.0 ~protoc-32.1.0 ~protoc-34.1.0 ~protoc-36.2.0 ~protoc-gen-upb-30.2.0 ~protoc-gen-upb-32.1.0 ~protoc-gen-upb-34.1.0 ~protoc-gen-upb-36.2.0 ~protoc-gen-upb_minitable-30.2.0 ~protoc-gen-upb_minitable-32.1.0 ~protoc-gen-upb_minitable-34.1.0 ~protoc-gen-upb_minitable-36.2.0 ~protoc-gen-upbdefs-30.2.0 ~protoc-gen-upbdefs-32.1.0 ~protoc-gen-upbdefs-34.1.0 ~protoc-gen-upbdefs-36.2.0
+psmisc fuser killall peekfd prtstat pslog pstree pstree.x11
+pulseaudio pa-info pacat pacmd pactl padsp pamon paplay parec parecord pasuspender pulseaudio
+pv pv
+pwgen pwgen
+python3 idle idle3 pydoc pydoc3 python python-config python3 python3-config ~2to3 ~2to3-3.12 ~idle3.12 ~idle3.13 ~idle3.14 ~pydoc3.12 ~pydoc3.13 ~pydoc3.14 ~python3.12 ~python3.12-config ~python3.13 ~python3.13-config ~python3.14 ~python3.14-config
+python311 2to3 2to3-3.11 idle idle3 idle3.11 pydoc pydoc3 pydoc3.11 python python-config python3 python3-config python3.11 python3.11-config
+python312 2to3 2to3-3.12 idle idle3 idle3.12 pydoc pydoc3 pydoc3.12 python python-config python3 python3-config python3.12 python3.12-config
+python313 idle idle3 idle3.13 pydoc pydoc3 pydoc3.13 python python-config python3 python3-config python3.13 python3.13-config
+qemu elf2dmp qemu-aarch64 qemu-aarch64_be qemu-alpha qemu-arm qemu-armeb qemu-edid qemu-ga qemu-hexagon qemu-hppa qemu-i386 qemu-img qemu-io qemu-kvm qemu-loongarch64 qemu-m68k qemu-microblaze qemu-microblazeel qemu-mips qemu-mips64 qemu-mips64el qemu-mipsel qemu-mipsn32 qemu-mipsn32el qemu-nbd qemu-or1k qemu-ppc qemu-ppc64 qemu-ppc64le qemu-pr-helper qemu-riscv32 qemu-riscv64 qemu-s390x qemu-sh4 qemu-sh4eb qemu-sparc qemu-sparc32plus qemu-sparc64 qemu-storage-daemon qemu-system-aarch64 qemu-system-alpha qemu-system-arm qemu-system-avr qemu-system-hppa qemu-system-i386 qemu-system-loongarch64 qemu-system-m68k qemu-system-microblaze qemu-system-mips qemu-system-mips64 qemu-system-mips64el qemu-system-mipsel qemu-system-or1k qemu-system-ppc qemu-system-ppc64 qemu-system-riscv32 qemu-system-riscv64 qemu-system-rx qemu-system-s390x qemu-system-sh4 qemu-system-sh4eb qemu-system-sparc qemu-system-sparc64 qemu-system-tricore qemu-system-x86_64 qemu-system-xtensa qemu-system-xtensaeb qemu-x86_64 qemu-xtensa qemu-xtensaeb ~qemu-system-hexagon ~qemu-system-microblazeel ~qemu-vmsr-helper
+qemu-utils elf2dmp qemu-edid qemu-img qemu-io qemu-nbd qemu-pr-helper qemu-storage-daemon ~qemu-vmsr-helper
+qemu_kvm elf2dmp qemu-edid qemu-ga qemu-img qemu-io qemu-kvm qemu-nbd qemu-pr-helper qemu-storage-daemon ~qemu-system-aarch64 ~qemu-system-i386 ~qemu-system-x86_64 ~qemu-vmsr-helper
+qrencode qrencode
+rclone mount.rclone rclone rclonefs
+redis redis-benchmark redis-check-aof redis-check-rdb redis-cli redis-sentinel redis-server
+replace-secret replace-secret
+restic restic
+ripgrep rg
+rsync rsync rsync-ssl
+ruby bundle bundler erb gem irb racc rake rbs rdbg rdoc ri ruby syntax_suggest typeprof
+runc runc
+rustc rust-gdb rust-gdbgui rust-lldb rustc rustdoc
+rustfmt cargo-fmt git-rustfmt rustfmt rustfmt-format-diff
+s3cmd s3cmd
+samba cifsdd dbwrap_tool dumpmscat eventlogadm gentest locktest masktest mdsearch mvxattr ndrdump net nmbd nmblookup ntlm_auth oLschema2ldif pdbedit profiles regdiff regpatch regshell regtree rpcclient samba-gpupdate samba-log-parser samba-regedit sharesec smbcacls smbclient smbcontrol smbcquotas smbd smbget smbpasswd smbspool smbstatus smbtar smbtorture smbtree testparm wbinfo winbindd wspsearch ~ldbadd ~ldbdel ~ldbedit ~ldbmodify ~ldbrename ~ldbsearch
+screen screen ~screen-5.0.1 ~screen-5.0.2 ~screen-5.0.3
+sd sd ~xtask
+sdparm sas_disk_blink scsi_ch_swp sdparm
+sg3_utils rescan-scsi-bus.sh scsi_logging_level scsi_mandat scsi_readcap scsi_ready scsi_satl scsi_start scsi_stop scsi_temperature sg_bg_ctl sg_compare_and_write sg_copy_results sg_dd sg_decode_sense sg_emc_trespass sg_format sg_get_config sg_get_elem_status sg_get_lba_status sg_ident sg_inq sg_logs sg_luns sg_map sg_map26 sg_modes sg_opcodes sg_persist sg_prevent sg_raw sg_rbuf sg_rdac sg_read sg_read_attr sg_read_block_limits sg_read_buffer sg_read_long sg_readcap sg_reassign sg_referrals sg_rem_rest_elem sg_rep_density sg_rep_pip sg_rep_zones sg_requests sg_reset sg_reset_wp sg_rmsn sg_rtpg sg_safte sg_sanitize sg_sat_datetime sg_sat_identify sg_sat_phy_event sg_sat_read_gplog sg_sat_set_features sg_scan sg_seek sg_senddiag sg_ses sg_ses_microcode sg_start sg_stpg sg_stream_ctl sg_sync sg_test_rwbuf sg_timestamp sg_turs sg_unmap sg_verify sg_vpd sg_wr_mode sg_write_attr sg_write_buffer sg_write_long sg_write_same sg_write_verify sg_write_x sg_xcopy sg_z_act_query sg_zone sginfo sgm_dd sgp_dd
+shadow chage chfn chgpasswd chpasswd chsh faillog getsubids gpasswd groupadd groupdel groupmod grpck grpconv grpunconv login newgidmap newgrp newuidmap newusers nologin passwd pwck pwconv pwunconv sg useradd userdel usermod vigr vipw ~expiry ~groupmems ~logoutd
+shellcheck shellcheck
+shfmt shfmt
+skopeo skopeo
+slurp slurp
+smartmontools smartctl smartd
+socat filan procan socat socat-broker.sh socat-chain.sh socat-mux.sh socat1
+sops sops
+sqlite sqlite3
+squashfsTools mksquashfs sqfscat sqfstar unsquashfs
+ssh-to-age ssh-to-age
+sshfs mount.fuse.sshfs mount.sshfs sshfs
+sshpass sshpass
+statix statix
+strace strace strace-log-merge
+stress stress
+stress-ng stress-ng
+sudo cvtsudoers sudo sudo_logsrvd sudo_sendlog sudoedit sudoreplay visudo
+swaks swaks
+swaylock swaylock
+syncthing syncthing
+sysbench sysbench
+sysstat cifsiostat iostat mpstat pidstat sadf sar tapestat
+systemd bootctl busctl coredumpctl halt homectl hostnamectl importctl init journalctl localectl loginctl machinectl mount.ddi networkctl oomctl portablectl poweroff reboot resolvconf resolvectl run0 shutdown systemctl systemd-ac-power systemd-analyze systemd-ask-password systemd-cat systemd-cgls systemd-cgtop systemd-confext systemd-creds systemd-cryptenroll systemd-cryptsetup systemd-delta systemd-detect-virt systemd-dissect systemd-escape systemd-firstboot systemd-home-fallback-shell systemd-hwdb systemd-id128 systemd-inhibit systemd-machine-id-setup systemd-mount systemd-notify systemd-nspawn systemd-path systemd-repart systemd-resolve systemd-run systemd-socket-activate systemd-stdio-bridge systemd-sysext systemd-sysusers systemd-tmpfiles systemd-tty-ask-password-agent systemd-umount systemd-vmspawn systemd-vpick timedatectl udevadm userdbctl varlinkctl ~mount.mstack ~mount.storage ~storagectl ~systemd-mstack ~systemd-mute-console ~systemd-pty-forward ~systemd-sysinstall ~updatectl
+tailscale get-authkey tailscale tailscaled ~tsidp
+tcpdump tcpdump ~tcpdump.4.99.5 ~tcpdump.4.99.6 ~tcpdump.4.99.7
+time time
+tini tini
+tinyxxd tinyxxd xxd
+tmux tmux
+toybox [ acpi arch ascii base32 base64 basename blkdiscard blkid blockdev bunzip2 bzcat cal cat chattr chgrp chmod chown chroot chrt chvt cksum clear cmp comm count cp cpio crc32 cut date dd deallocvt devmem df dirname dmesg dnsdomainname dos2unix du echo egrep eject env expand factor fallocate false fgrep file find flock fmt fold free freeramdisk fsfreeze fstype fsync ftpget ftpput getconf getopt gpiodetect gpiofind gpioget gpioinfo gpioset grep groups gunzip halt head help hexedit host hostname httpd hwclock i2cdetect i2cdump i2cget i2cset i2ctransfer iconv id ifconfig inotifyd insmod install ionice iorenice iotop kill killall killall5 link linux32 ln logger login logname losetup ls lsattr lsmod lspci lsusb makedevs mcookie md5sum memeater microcom mix mkdir mkfifo mknod mkpasswd mkswap mktemp modinfo mount mountpoint mv nbd-client nbd-server nc netcat netstat nice nl nohup nproc nsenter od oneit openvt partprobe paste patch pgrep pidof ping ping6 pivot_root pkill pmap poweroff printenv printf prlimit ps pwd pwdx pwgen readahead readelf readlink realpath reboot renice reset rev rfkill rm rmdir rmmod rtcwake sed seq setfattr setsid sha1sum sha224sum sha256sum sha384sum sha3sum sha512sum shred shuf sleep sntp sort split stat strings su swapoff swapon switch_root sync sysctl tac tail tar taskset tee test time timeout top touch toybox true truncate ts tsort tty tunctl uclampset ulimit umount uname unicode uniq unix2dos unlink unshare uptime usleep uudecode uuencode uuidgen vconfig vmstat w watch watchdog wc wget which who whoami xargs xxd yes zcat ~hd ~nologin ~ucsicontrol
+traceroute traceroute
+tree tree
+treefmt treefmt
+tzdata tzselect zdump zic
+ueberzug ueberzug
+unixODBC dltest isql iusql odbc_config odbcinst slencheck
+unixtools.arp arp
+unixtools.column column
+unixtools.fdisk fdisk
+unixtools.fsck fsck
+unixtools.getent getent
+unixtools.getopt getopt
+unixtools.hexdump hexdump
+unixtools.hostname hostname
+unixtools.ifconfig ifconfig
+unixtools.killall killall
+unixtools.locale locale
+unixtools.logger logger
+unixtools.more more
+unixtools.mount mount
+unixtools.netstat netstat
+unixtools.ping ping
+unixtools.ps ps
+unixtools.quota quota
+unixtools.route route
+unixtools.script script
+unixtools.sysctl sysctl
+unixtools.top top
+unixtools.umount umount
+unixtools.watch watch
+unixtools.whereis whereis
+unixtools.write write
+unixtools.xxd xxd
+unzip funzip unzip unzipsfx zipgrep zipinfo
+usbutils lsusb usb-devices usbhid-dump usbreset
+util-linux addpart agetty bits blkdiscard blkid blkpr blkzone blockdev cal cfdisk chcpu chfn chmem choom chrt chsh col colcrt colrm column coresched ctrlaltdel delpart dmesg eject enosys exch fadvise fallocate fdisk fincore findfs findmnt flock fsck fsck.cramfs fsck.minix fsfreeze fstrim getopt hardlink hd hexdump hwclock ionice ipcmk ipcrm ipcs irqtop isosize kill last lastb lastlog2 ldattach linux32 linux64 logger login look losetup lsblk lsclocks lscpu lsfd lsipc lsirq lslocks lslogins lsmem lsns mcookie mesg mkfs mkfs.bfs mkfs.cramfs mkfs.minix mkswap more mount mountpoint namei nologin nsenter partx pipesz pivot_root prlimit readprofile rename renice resizepart rev rfkill rtcwake runuser script scriptlive scriptreplay setarch setpgid setpriv setsid setterm sfdisk sulogin swaplabel swapoff swapon switch_root taskset uclampset ul umount uname26 unshare utmpdump uuidd uuidgen uuidparse waitpid wall wdctl whereis wipefs write zramctl ~copyfilerange ~getino ~i386 ~x86_64
+util-linuxMinimal addpart agetty bits blkdiscard blkid blkpr blkzone blockdev cal chcpu chmem choom chrt col colcrt colrm column coresched ctrlaltdel delpart dmesg eject enosys exch fadvise fallocate fdisk fincore findfs findmnt flock fsck fsck.cramfs fsck.minix fsfreeze fstrim getopt hardlink hd hexdump hwclock ionice ipcmk ipcrm ipcs isosize kill last lastb ldattach linux32 linux64 logger look losetup lsblk lsclocks lscpu lsfd lsipc lsirq lslocks lslogins lsmem lsns mcookie mesg mkfs mkfs.bfs mkfs.cramfs mkfs.minix mkswap mount mountpoint namei nologin nsenter partx pipesz pivot_root prlimit readprofile rename renice resizepart rev rfkill rtcwake script scriptlive scriptreplay setarch setpgid setpriv setsid sfdisk sulogin swaplabel swapoff swapon switch_root taskset uclampset umount uname26 unshare utmpdump uuidd uuidgen uuidparse waitpid wall wdctl whereis wipefs write zramctl ~copyfilerange ~getino ~i386 ~lastlog2 ~x86_64
+uv uv uvx
+valgrind callgrind_annotate callgrind_control cg_annotate cg_diff cg_merge ms_print valgrind valgrind-di-server valgrind-listener vgdb ~vgstack
+vim ex rview rvim vi view vim vimdiff vimtutor
+virtiofsd virtiofsd
+w3m w3m w3mimgdisplay w3mman
+watchexec test-socketfd watchexec
+wget wget
+which which
+whois whois
+wireguard-tools wg wg-quick
+wirelesstools ifrename iwconfig iwevent iwgetid iwlist iwpriv iwspy
+wireshark-cli capinfos captype dumpcap editcap idl2wrs mergecap mmdbresolve randpkt rawshark reordercap sharkd text2pcap tshark ~androiddump ~ciscodump ~dftest ~dpauxmon ~randpktdump ~sshdump ~udpdump ~wifidump
+wl-clipboard wl-copy wl-paste
+wol wol wol-bootptab wol-dhcpdconf
+wpa_supplicant wpa_cli wpa_passphrase wpa_supplicant
+xauth xauth
+xclip xclip xclip-copyfile xclip-cutfile xclip-pastefile
+xdg-user-dirs xdg-user-dir xdg-user-dirs-update
+xdg-utils xdg-desktop-icon xdg-desktop-menu xdg-email xdg-icon-resource xdg-mime xdg-open xdg-screensaver xdg-settings xdg-terminal
+xdotool xdotool
+xfsprogs fsck.xfs mkfs.xfs xfs_admin xfs_bmap xfs_copy xfs_db xfs_estimate xfs_freeze xfs_fsr xfs_growfs xfs_info xfs_io xfs_logprint xfs_mdrestore xfs_metadump xfs_mkfile xfs_ncheck xfs_property xfs_protofile xfs_quota xfs_repair xfs_rtcp xfs_scrub xfs_scrub_all xfs_spaceman
+xh xh xhs
+xmlstarlet xml xmlstarlet
+xorriso osirrox xorrecord xorriso xorrisofs ~xorriso-dd-target ~xorriso-tcltk
+xsel xsel
+xxHash xxhsum
+xxd xxd
+xz lzcat lzcmp lzdiff lzegrep lzfgrep lzgrep lzless lzma lzmadec lzmainfo lzmore unlzma unxz xz xzcat xzcmp xzdec xzdiff xzegrep xzfgrep xzgrep xzless xzmore
+yamllint yamllint
+yarn yarn yarnpkg
+yq tomlq xq yq
+yq-go yq
+yt-dlp yt-dlp
+zellij zellij ~zellij-terminal
+zfs dbufstat fsck.zfs mount.zfs raidz_test zdb zed zfs zfs_ids_to_path zgenhostid zhack zilstat zinject zpool zstream zstreamdump ztest zvol_wait ~arc_summary ~arcstat ~zarcstat ~zarcsummary
+zig zig
+zip zip zipcloak zipnote zipsplit
+zoxide zoxide
+zsh zsh
+zstd pzstd unzstd zstd zstdcat zstdgrep zstdless zstdmt

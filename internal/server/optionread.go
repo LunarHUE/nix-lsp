@@ -7,6 +7,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scriptpath"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -137,8 +138,11 @@ func (p *ownPass) namesIn(path string, names map[string]bool) map[string]bool {
 	}
 	defer leave()
 	source := file.Content()
-	found := map[string]bool{}
+	found := p.answers(path, file, names)
 	for name := range names {
+		if _, isQuestion := scriptpath.AsQuestion(name); isQuestion {
+			continue
+		}
 		if mentionsAny(source, map[string]bool{name: true}) {
 			found[name] = true
 		}
@@ -147,7 +151,13 @@ func (p *ownPass) namesIn(path string, names map[string]bool) map[string]bool {
 		return found
 	}
 	if tree, err := file.Tree(p.ctx); err == nil && !tree.Root().HasError() {
-		return scopes.NamesInUse(tree, found)
+		used := scopes.NamesInUse(tree, found)
+		for name := range found {
+			if _, isQuestion := scriptpath.AsQuestion(name); isQuestion {
+				used[name] = true
+			}
+		}
+		return used
 	}
 	return found
 }

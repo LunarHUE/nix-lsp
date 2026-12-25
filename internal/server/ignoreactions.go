@@ -6,6 +6,8 @@ import (
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/codes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scriptpath"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/shellcode"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -24,8 +26,15 @@ func ignoreActions(ctx context.Context, doc *document, shown []protocolDiagnosti
 	var actions []CodeAction
 	for _, s := range shown {
 		d := s.diagnostic()
+		shownAt := d.Range
+		if d.Code == scriptpath.CodeMissingCommand {
+			// There is no place for a comment in the script, so it goes above the string.
+			if script := shellcode.At(doc.tree, d.Range.Start); script != nil && len(script.Lines()) > 0 {
+				d.Range.Start = syntax.Position{Line: script.Lines()[0]}
+			}
+		}
 		at := place{d.Code, d.Range.Start.Line}
-		if seen[at] || !slices.Contains(codes.All(), d.Code) || !rangesOverlap(d.Range, requested) {
+		if seen[at] || !slices.Contains(codes.All(), d.Code) || !rangesOverlap(shownAt, requested) {
 			continue
 		}
 		if seen[at] = true; len(seen) > maxIgnoreActions {

@@ -11,6 +11,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/gotests"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scriptpath"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
 )
 
@@ -50,6 +51,7 @@ func All() []string {
 		mistakes.CodeSystemdWrongSection,
 		mistakes.CodeUnknownSystemdSetting,
 		mistakes.CodeUntrackedFile,
+		scriptpath.CodeMissingCommand,
 		static.CodeBadInherit,
 		static.CodeDuplicateBinding,
 		static.CodeMissingImport,
