@@ -108,7 +108,7 @@
 
         # The version of the next release. Raise it before tagging: release.yml
         # refuses a tag that differs from it, and the VSIX carries it.
-        releaseVersion = "0.0.12";
+        releaseVersion = "0.0.13";
 
         # Single source of truth for the build's version so the store-path
         # `version` attribute and the binary's embedded `main.version` can never

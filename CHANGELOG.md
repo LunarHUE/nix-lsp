@@ -5,6 +5,8 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 
 ## Unreleased
 
+## 0.0.13 - 2026-12-25
+
 ### Added (2026-12-25)
 
 - **Hover and completion for systemd settings.** In `serviceConfig`, `unitConfig`,
