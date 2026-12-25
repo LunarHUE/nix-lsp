@@ -50,6 +50,7 @@ func All() []string {
 		mistakes.CodeOverlaySelfReference,
 		mistakes.CodeSystemdWrongSection,
 		mistakes.CodeUnknownSystemdSetting,
+		mistakes.CodeUnknownUnit,
 		mistakes.CodeUntrackedFile,
 		scriptpath.CodeMissingCommand,
 		static.CodeBadInherit,

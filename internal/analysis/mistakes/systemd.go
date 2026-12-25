@@ -7,6 +7,7 @@ import (
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/attrset"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/systemd"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/units"
 	"github.com/wesleybaldwin/nix-lsp/internal/edit"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -152,10 +153,8 @@ func (c *checker) inUnit(path []string, option string, stop syntax.Node) bool {
 	default:
 		return false
 	}
-	return len(owner) == 0 || slices.Equal(owner, []string{"boot", "initrd"}) ||
-		endsWith(owner, "config") || endsWith(owner, "configuration") ||
-		len(owner) == 2 && owner[0] == "nodes" ||
-		endsWith(owner, "config", "boot", "initrd")
+	_, certain := units.Place(owner)
+	return certain
 }
 
 // canRename reports whether the last name of binding can become key.

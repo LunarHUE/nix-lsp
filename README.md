@@ -195,6 +195,11 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   programs of about 400 common packages. It says nothing when a package is not in that
   list, when an overlay replaces one, when another file can add to the `path`, or when
   the script changes `PATH`, tests for the command or has parts that nixls cannot read.
+- A warning for a misspelled systemd unit (`unknown-unit`), as in
+  `after = [ "nas-storge.service" ]`, with a quick fix. systemd ignores a unit that it
+  cannot find in `after`. The name has to be one typing mistake away from a single unit
+  that the same flake defines. It gets no warning if nixpkgs has a unit of that name, if
+  anything else in the workspace uses it, or if a unit with a computed name could be it.
 - Comments that silence diagnostics. `# nixls: ignore` covers its own line, or the next
   line of code when it stands alone. `# nixls: ignore-file` covers the file and goes
   above the first line of code. Both take a list of codes, as in
@@ -237,6 +242,11 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   source in the nixpkgs that `flake.lock` pins, if Nix has already fetched it. So do
   package helpers such as `pkgs.writeText`. nixls never downloads it. An option that
   a module of the workspace declares opens that declaration.
+- Links between systemd units. In a string such as `"nas-storage.service"`,
+  go-to-definition leads to the places in the workspace that define the unit, and hover
+  shows its description. Find-all-references lists the definitions and the strings.
+  `after`, `wantedBy`, `Unit` and the other options that take units complete the units of
+  the workspace and the targets of systemd.
 - Go-to-definition, find-all-references and completion for the flake's own
   outputs, such as `self.packages.x86_64-linux.foo`. The closest `flake.nix`
   above the file is the one that counts.

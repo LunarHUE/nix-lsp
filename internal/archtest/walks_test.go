@@ -75,7 +75,7 @@ var knownWalks = map[string]string{
 	"internal/analysis/mistakes/files.go":     "boundName",
 	"internal/analysis/mistakes/imports.go":   "isModulePosition value",
 	"internal/analysis/mistakes/listcall.go":  "listCall",
-	"internal/analysis/mistakes/mistakes.go":  "lastName pathTo run",
+	"internal/analysis/mistakes/mistakes.go":  "lastName run",
 	"internal/analysis/mistakes/mixed.go":     "mixedModule",
 	"internal/analysis/mistakes/overlay.go":   "overlay",
 	"internal/analysis/mistakes/systemd.go":   "moveKey outermost",

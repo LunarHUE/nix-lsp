@@ -70,6 +70,8 @@ type Result struct {
 	// the names to look for in its files.
 	UsesOwn bool
 	askOwn  []string
+	// UsesUnits reports that they depend on the systemd units of the workspace.
+	UsesUnits bool
 
 	// names is the signature of a closed file, and stamp the content it is for. A
 	// file without a signature has the stamp 0.
@@ -189,12 +191,15 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 		result.UsesPackages = true
 		return nixpkgs.Packages
 	}
-	checks, err := snap.Open[path].check(ctx, path, file, nixpkgs.Options, nixpkgs.Releases, snap.Own, loaded)
+	checks, err := snap.Open[path].check(ctx, path, file, nixpkgs.Options, nixpkgs.Releases, snap.Own, snap.Disk, loaded)
 	if err != nil {
 		return Result{}, err
 	}
 	if result.UsesOwn, result.askOwn = checks.usesOwn, checks.askOwn; result.UsesOwn {
 		key = "" // the options of the workspace are in other files
+	}
+	if checks.usesUnits {
+		result.UsesUnits, key = true, "" // so are its systemd units
 	}
 	for _, found := range checks.data {
 		diagnostics = append(diagnostics, found.Diagnostic)

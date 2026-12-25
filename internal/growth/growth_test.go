@@ -32,6 +32,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rewrite"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/units"
 	"github.com/wesleybaldwin/nix-lsp/internal/format"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 	"github.com/wesleybaldwin/nix-lsp/internal/server"
@@ -131,6 +132,14 @@ var shapes = map[string]func(n int) string{
 	},
 	"open-inline": func(n int) string {
 		return "{ outputs = { nixpkgs, ... }: { x = nixpkgs.lib.nixosSystem { modules = [\n" + lines(n/2, "  { a# = 1; }\n") + "  { a = 1; ne\n" + lines(n/2, "  { b# = 1; }\n") + "]; }; }; }\n"
+	},
+	"units": func(n int) string {
+		return "{ lib, ... }: let deps = [\n" + lines(n/2, "  \"u#.service\"\n") + "]; in {\n" +
+			lines(n/2, "  systemd.services.u# = { description = \"x\"; after = deps ++ [ \"a#.service\" ]; };\n") + "}\n"
+	},
+	"unit-names": func(n int) string {
+		return "{ lib, ... }: let names = [\n" + lines(n/2, "  \"u#\"\n") + "]; in {\n" +
+			lines(n/2, "  systemd.services = lib.genAttrs names (name: { after = map (n: \"${n}.service\") names; });\n") + "}\n"
 	},
 	"submodules": func(n int) string {
 		return "{ config, ... }: { networking.wireguard.interfaces.wg0.peers = [\n" + lines(n, "  { a# = 1; ne }\n") + "]; }\n"
@@ -271,6 +280,10 @@ var stages = map[string]func(in *input){
 	},
 	"mistakes": func(in *input) {
 		mistakes.Check(in.tree, in.scopes, mistakes.Options{Module: true, Data: in.options})
+	},
+	"units": func(in *input) {
+		file := units.Extract(in.tree, in.scopes)
+		file.Typos(in.path, in.source, units.NewIndex(map[string]*units.File{in.path: file}), func(string) bool { return true })
 	},
 	"import edges": func(in *input) { imports.Refs(in.tree) },
 	"all paths":    func(in *input) { imports.AllRefs(in.tree) },

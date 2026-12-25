@@ -104,6 +104,9 @@ func (h *Handler) completion(ctx context.Context, params json.RawMessage) (any, 
 	if err != nil {
 		return nil, err
 	}
+	if list := h.unitCompletion(ctx, doc, pos); list != nil {
+		return list, nil
+	}
 	list, builder := derivationCompletion(doc, file, pos)
 	if list == nil {
 		list = h.argumentCompletion(ctx, doc, file, pos)

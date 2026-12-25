@@ -174,6 +174,9 @@ func (h *Handler) definitionsIn(ctx context.Context, doc *document, pos syntax.P
 	if tests, err := h.goTestDefinitions(ctx, doc, pos); err != nil || len(tests) > 0 {
 		return tests, err
 	}
+	if found, err := h.unitDefinition(ctx, doc, pos); err != nil || len(found) > 0 {
+		return found, err
+	}
 	isHere := func(l Location) bool {
 		r := syntax.Range{Start: syntax.Position(l.Range.Start), End: syntax.Position(l.Range.End)}
 		return l.URI == doc.uri && rangesOverlap(r, syntax.Range{Start: pos, End: pos})
@@ -287,6 +290,11 @@ func (h *Handler) references(ctx context.Context, params json.RawMessage) (any, 
 	if err != nil {
 		return nil, err
 	}
+	named, err := h.unitReferences(ctx, doc, pos, declaration)
+	if err != nil {
+		return nil, err
+	}
+	locations, uses = withoutUnits(locations, named), append(withoutUnits(uses, named), named...)
 	seen := map[Location]bool{}
 	return slices.DeleteFunc(append(append(locations, elsewhere...), uses...), func(l Location) bool {
 		defer func() { seen[l] = true }()

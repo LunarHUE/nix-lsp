@@ -18,6 +18,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/optiondecl"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/units"
 	"github.com/wesleybaldwin/nix-lsp/internal/lsp"
 )
 
@@ -55,6 +56,9 @@ type ownOptions struct {
 	idle    chan struct{}   // closed when the goroutine ends
 	eager   bool            // tests set it to have no delay after an edit
 	asking  map[string]bool // names to look for, see lookForNames
+	// unitsAsked says that something asked for the systemd units, and unitsDue that they
+	// were not read since. See units.go.
+	unitsAsked, unitsDue bool
 
 	// Only the goroutine touches these.
 	files  map[string]*declaringFile
@@ -63,6 +67,8 @@ type ownOptions struct {
 	since  map[string]bool            // the options that changed since, by options.Key
 	names  map[string]map[string]bool // the files that use each name somebody asked about
 	paths  *pathAnswers               // see answers
+	units  *units.Index               // nil until somebody asks
+	defs   map[string]*units.File     // what units is built from
 }
 
 // declaringFile is what stays of a file that declares options or helps to.
@@ -158,7 +164,7 @@ func (h *Handler) keepOwnOptions(ctx context.Context) {
 		}
 	}()
 	for {
-		stale, asking, full, ok := own.next(ctx, h.session)
+		stale, asking, full, readUnits, ok := own.next(ctx, h.session)
 		if !ok {
 			finished = true
 			return
@@ -174,8 +180,15 @@ func (h *Handler) keepOwnOptions(ctx context.Context) {
 			pass.paths = own.paths
 		}
 		named := pass.lookForNames(own.names, asking, stale, full)
+		var found map[string]*units.File
+		if readUnits {
+			found = pass.readUnits(own.defs, stale, full || own.defs == nil, &h.symbols.names)
+		}
 		if ctx.Err() != nil {
 			continue // next ends the loop
+		}
+		if found != nil {
+			own.defs, own.units = found, units.NewIndex(found)
 		}
 		before := own.index.Load()
 		own.files, own.makers = pass.files, pass.makers
@@ -183,8 +196,9 @@ func (h *Handler) keepOwnOptions(ctx context.Context) {
 			own.publishPlaces()
 		}
 		own.update(pass.changed, full || pass.regrouped)
-		if full || named || pass.moved || pass.regrouped || pass.reread || own.index.Load() != before {
+		if full || named || found != nil || pass.moved || pass.regrouped || pass.reread || own.index.Load() != before {
 			view := own.view()
+			view.units = own.units
 			h.session.Update(func(next *Snapshot) []string {
 				next.Own = view
 				return nil
@@ -266,20 +280,20 @@ func (own *ownOptions) under(path string, m scopes.OptionModule) []string {
 }
 
 // next takes the work there is. Without any it lets the goroutine end.
-func (own *ownOptions) next(ctx context.Context, session *Session) (stale, asking map[string]bool, full, ok bool) {
+func (own *ownOptions) next(ctx context.Context, session *Session) (stale, asking map[string]bool, full, readUnits, ok bool) {
 	for {
 		own.mu.Lock()
 		wait := time.Until(own.due)
-		if ctx.Err() != nil || !own.full && len(own.stale) == 0 && len(own.asking) == 0 || session.Snapshot().Disk == nil {
+		if ctx.Err() != nil || !own.full && len(own.stale) == 0 && len(own.asking) == 0 && !own.unitsDue || session.Snapshot().Disk == nil {
 			own.stop()
 			own.mu.Unlock()
-			return nil, nil, false, false
+			return nil, nil, false, false, false
 		}
-		if own.full || wait <= 0 {
-			stale, asking, full = own.stale, own.asking, own.full
-			own.stale, own.asking, own.full = nil, nil, false
+		if own.full || own.unitsDue || wait <= 0 {
+			stale, asking, full, readUnits = own.stale, own.asking, own.full, own.unitsAsked
+			own.stale, own.asking, own.full, own.unitsDue = nil, nil, false, false
 			own.mu.Unlock()
-			return stale, asking, full, true
+			return stale, asking, full, readUnits, true
 		}
 		own.mu.Unlock()
 		select {

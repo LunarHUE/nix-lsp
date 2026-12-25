@@ -21,6 +21,7 @@ const (
 	CodeOverlaySelfReference  = "overlay-self-reference"
 	CodeSystemdWrongSection   = "systemd-wrong-section"
 	CodeUnknownSystemdSetting = "unknown-systemd-setting"
+	CodeUnknownUnit           = "unknown-unit"
 	CodeUntrackedFile         = "untracked-file" // for the caller of FileRefs
 )
 
@@ -167,25 +168,6 @@ func parens(n syntax.Node) syntax.Node {
 	return n
 }
 
-// wrappers are the lib functions that hand their last argument on as the value
-// of an option, with the number of arguments they take.
-var wrappers = map[string]int{
-	"mkIf": 2, "mkDefault": 1, "mkForce": 1, "mkOverride": 2, "mkOrder": 2, "mkBefore": 1,
-	"mkAfter": 1, "mkMerge": 1, "optionals": 2, "optionalAttrs": 2,
-}
-
-// wrapped reports whether n is the last argument of a wrapper, and which one.
-func wrapped(n syntax.Node) (call syntax.Node, name string, ok bool) {
-	call = n.Parent()
-	_, argument, isCall := syntax.Application(call)
-	if !isCall || argument != n {
-		return syntax.Node{}, "", false
-	}
-	function, args := head(call)
-	name = lastName(function)
-	return call, name, name != "" && wrappers[name] == args
-}
-
 // path returns the attribute path that the value of n is assigned to, from the
 // nearest place this file cannot see past, such as a function body. It reports
 // false when a name is computed, or n is no attribute value at all.
@@ -196,60 +178,8 @@ func (c *checker) path(n syntax.Node) (path []string, ok bool) {
 
 // pathTo is path, and also returns the node that the path stops at.
 func (c *checker) pathTo(n syntax.Node) (path []string, stop syntax.Node, ok bool) {
-	for range maxHops {
-		c.steps++
-		parent := n.Parent()
-		switch parent.Kind() {
-		case "parenthesized_expression":
-		case "let_expression", "with_expression", "assert_expression":
-			if parent.ChildByFieldName("body") != n {
-				return nil, syntax.Node{}, false
-			}
-		case "if_expression":
-			if parent.ChildByFieldName("condition") == n {
-				return nil, syntax.Node{}, false
-			}
-		case "apply_expression", "binary_expression":
-			if _, _, ok := wrapped(n); ok {
-				break
-			}
-			switch parent.ChildByFieldName("operator").Text() {
-			case "++":
-			case "//":
-				if parent.ChildByFieldName("right") != n {
-					return reversed(path), parent, len(path) > 0 // the other side may replace it
-				}
-			default:
-				return reversed(path), parent, len(path) > 0
-			}
-		case "list_expression":
-			outer := parent
-			for outer.Parent().Kind() == "parenthesized_expression" {
-				outer = outer.Parent()
-			}
-			if _, name, ok := wrapped(outer); !ok || name != "mkMerge" {
-				return reversed(path), parent, len(path) > 0
-			}
-		case "binding":
-			names, ok := syntax.StaticPath(parent.ChildByFieldName("attrpath"))
-			set := parent.Parent().Parent()
-			if !ok || !isAttrset(set) {
-				return nil, syntax.Node{}, false
-			}
-			slices.Reverse(names)
-			path = append(path, names...)
-			parent = set
-		default:
-			return reversed(path), parent, len(path) > 0
-		}
-		n = parent
-	}
-	return nil, syntax.Node{}, false
-}
-
-func reversed(path []string) []string {
-	slices.Reverse(path)
-	return path
+	path, stop = scopes.AssignedPath(n, &c.steps)
+	return path, stop, len(path) > 0
 }
 
 func isAttrset(n syntax.Node) bool {

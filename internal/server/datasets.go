@@ -211,6 +211,9 @@ func (h *Handler) compute(ctx context.Context, snap *Snapshot, path string) (Res
 	if result.UsesOwn {
 		h.askOwn(snap.Own, result.askOwn)
 	}
+	if result.UsesUnits || !closed && namesUnits(ctx, snap.Open[path]) {
+		h.askUnits()
+	}
 	if got {
 		// The store calls this too, but maybe not yet.
 		h.datasetsChanged()

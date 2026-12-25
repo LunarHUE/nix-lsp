@@ -25,11 +25,12 @@ type MarkupContent struct {
 }
 
 // hover answers textDocument/hover. The first of these that applies wins: a flake
-// input, a path literal, a command in a shell script, a key of a JSON or TOML file, the
-// name of a Go test, an attribute of a derivation, a name in lib or an argument of a
-// known function, a nixpkgs package, a NixOS option, a builtin, and what a local name is
-// bound to, or what the callers of the file pass for it. Where a name comes from is added
-// below. Every other position returns null, unless other places set the option there.
+// input, the name of a systemd unit, a path literal, a command in a shell script, a key
+// of a JSON or TOML file, the name of a Go test, an attribute of a derivation, a name in
+// lib or an argument of a known function, a nixpkgs package, a NixOS option, a builtin,
+// and what a local name is bound to, or what the callers of the file pass for it. Where a
+// name comes from is added below. Every other position returns null, unless other places
+// set the option there.
 func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error) {
 	decoded, err := decode[textDocumentPositionParams]("hover", params)
 	if err != nil {
@@ -65,6 +66,9 @@ func (h *Handler) hoverAt(ctx context.Context, doc *document, pos syntax.Positio
 	file, err := h.scopesOf(ctx, doc)
 	if err != nil {
 		return nil, err
+	}
+	if hover := h.unitHover(ctx, doc, pos); hover != nil {
+		return hover, nil
 	}
 	if hover := h.pathHover(doc, file, pos); hover != nil {
 		return hover, nil

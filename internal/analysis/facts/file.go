@@ -7,6 +7,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/units"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -22,6 +23,7 @@ type File struct {
 	scopes Cell[*scopes.File]
 	flake  Cell[*flake.File]
 	refs   Cell[[]imports.Ref]
+	units  Cell[*units.File]
 
 	modules Cell[*scopes.Modules]
 }
@@ -81,6 +83,24 @@ func (f *File) Modules(ctx context.Context) (*scopes.Modules, error) {
 	}
 	return fromTree(ctx, f, &f.modules, func(tree *syntax.Tree) (*scopes.Modules, error) {
 		return names.ModulesOf(tree), nil
+	})
+}
+
+// Units returns the systemd units that the file defines and names.
+func (f *File) Units(ctx context.Context) (*units.File, error) {
+	return f.units.Get(ctx, func(ctx context.Context) (*units.File, error) {
+		if !units.MayHave(f.content) {
+			return &units.File{}, nil
+		}
+		tree, err := f.Tree(ctx)
+		if err != nil {
+			return nil, err
+		}
+		names, err := f.Scopes(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return units.Extract(tree, names), nil
 	})
 }
 

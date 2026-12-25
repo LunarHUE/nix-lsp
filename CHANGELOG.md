@@ -53,6 +53,14 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   loaded file shows the value and who passes it. Go to definition opens that place,
   `packages.` completes the names, and find references on the attribute lists its uses in
   the loaded files. When nixls cannot tell who loads a file, it says nothing.
+- **Links between systemd units.** In a string such as `"nas-storage.service"`, go to
+  definition leads to where your workspace defines the unit, and hover shows its
+  description. Find references lists both the definitions and the strings.
+- **Completion for unit names.** `after`, `wantedBy`, `Unit` and similar options offer the
+  units of your workspace and the targets of systemd.
+- **A warning for a misspelled unit.** With `after = [ "nas-storge.service" ]` systemd just
+  ignores the name. nixls says so (`unknown-unit`), with a quick fix, if the name is one
+  typing mistake away from a unit of yours.
 
 ## 0.0.12 - 2026-12-25
 

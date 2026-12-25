@@ -79,3 +79,25 @@ func calledName(function syntax.Node) string {
 	}
 	return ""
 }
+
+// CalledName returns the last name of a function expression: mkIf for both `mkIf` and
+// `lib.mkIf`, or "".
+func CalledName(function syntax.Node) string { return calledName(function) }
+
+// Call peels the arguments off a curried application. It returns the function and the
+// arguments, in order. An expression that is no call is a function without any.
+func Call(n syntax.Node) (function syntax.Node, args []syntax.Node) {
+	for range maxAssignHops {
+		f, argument, ok := syntax.Application(n)
+		if !ok {
+			break
+		}
+		args = append(args, argument)
+		for f.Kind() == "parenthesized_expression" && !f.ChildByFieldName("expression").IsZero() {
+			f = f.ChildByFieldName("expression")
+		}
+		n = f
+	}
+	slices.Reverse(args)
+	return n, args
+}

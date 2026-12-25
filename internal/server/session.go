@@ -427,7 +427,7 @@ func (s *Session) start(path string, urgent bool) {
 			s.background--
 		}
 		if err == nil && !item.dirty {
-			item.packages, item.own = result.UsesPackages, result.UsesOwn
+			item.packages, item.own = result.UsesPackages, result.UsesOwn || result.UsesUnits
 			item.goFiles, item.goTests = result.UsesGoFiles, result.UsesGoTests
 		}
 		if !item.dirty {

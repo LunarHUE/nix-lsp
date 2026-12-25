@@ -8,6 +8,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/options"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scriptpath"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/units"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
 
@@ -19,6 +20,7 @@ type ownView struct {
 	facts  *datadiag.OwnOptions
 	places *ownOptions // has nothing but the submodules
 	names  map[string]bool
+	units  *units.Index // the systemd units of all files, nil until something asks
 }
 
 // checkReads runs the check on the file at path. v may be nil.
@@ -46,7 +48,7 @@ func (own *ownOptions) view() *ownView {
 	}
 	places := &ownOptions{}
 	places.places.Store(own.places.Load())
-	return &ownView{datadiag.NewOwnOptions(own.index.Load(), unread, names), places, names}
+	return &ownView{facts: datadiag.NewOwnOptions(own.index.Load(), unread, names), places: places, names: names}
 }
 
 // askOwn starts what a file with view, which is the one it was checked with, still needs
