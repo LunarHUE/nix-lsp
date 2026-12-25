@@ -30,6 +30,9 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   references now work for outputs that come from `//`, `mapAttrs`, imported files or a
   merge function of your own.
 
+- **The licenses of the documentation in nixls.** `nixls -licenses` prints them for the
+  systemd, Nix and nixpkgs texts, and the extension has them in `ServerNotices.txt`.
+
 ## 0.0.12 - 2026-12-25
 
 ### Fixed (2026-12-24)

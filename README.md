@@ -52,6 +52,8 @@ This produces a `./nixls` binary in the repo root.
 ```
 
 This prints the version and exits. If it prints, the binary is good to go.
+`./nixls -licenses` prints the licenses of the systemd, Nix and nixpkgs
+documentation that nixls shows.
 
 ### 3. Try it in an editor
 

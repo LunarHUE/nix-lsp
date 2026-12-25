@@ -229,6 +229,7 @@
             runHook preInstall
             mkdir -p bin $out
             cp ${nixls-release}/bin/nixls bin/nixls
+            bin/nixls -licenses > ServerNotices.txt
             vsce package ${releaseVersion} --no-update-package-json --no-git-tag-version \
               --target ${vsceTarget} --allow-missing-repository -o $out/nixls-${vsceTarget}.vsix
             runHook postInstall

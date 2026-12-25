@@ -24,6 +24,11 @@ import (
 //go:embed table.txt
 var tableText string
 
+// License is the LGPL, version 2.1, which systemd is under.
+//
+//go:embed LICENSE.systemd
+var License string
+
 //go:embed docs.txt.gz
 var packed []byte
 

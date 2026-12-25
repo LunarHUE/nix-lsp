@@ -9,7 +9,8 @@ smoke="$(dirname "$0")/smoke-lsp.py"
 unpacked="$(mktemp -d)"
 trap 'rm -rf "$unpacked"' EXIT
 # unzip keeps the file mode, so a VSIX with a binary that is not executable fails.
-unzip -q "$2" extension/bin/nixls -d "$unpacked"
+unzip -q "$2" extension/bin/nixls extension/ServerNotices.txt -d "$unpacked"
+grep -q "GNU LESSER GENERAL PUBLIC LICENSE" "$unpacked/extension/ServerNotices.txt"
 
 for binary in "$(realpath "$1")" "$unpacked/extension/bin/nixls"; do
   case "$(uname -s)" in

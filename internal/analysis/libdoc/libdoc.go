@@ -24,6 +24,11 @@ import (
 //go:embed index.txt
 var index string
 
+// License is the license of nixpkgs.
+//
+//go:embed LICENSE.nixpkgs
+var License string
+
 //go:embed docs.bin
 var docs string
 

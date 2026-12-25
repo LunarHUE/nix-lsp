@@ -121,6 +121,7 @@ jobs:
         run: |
           npm ci
           npm run compile
+          bin/nixls.exe -licenses > ServerNotices.txt
           # The same version as the packages that Nix builds.
           version="$(sed -n 's/^ *releaseVersion = "\(.*\)";.*/\1/p' ../../flake.nix | head -1)"
           npx @vscode/vsce package "$version" --no-update-package-json --no-git-tag-version --target win32-x64 --allow-missing-repository -o nixls-win32-x64.vsix
