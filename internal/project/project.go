@@ -68,6 +68,9 @@ func shouldSkipDir(name string) bool {
 	return strings.HasPrefix(name, "result-")
 }
 
+// SkipsDir reports whether no directory called name is ever a part of a workspace.
+func SkipsDir(name string) bool { return shouldSkipDir(name) }
+
 // isWorktree reports whether dir is a linked worktree, which is one more checkout of
 // a repository. Its files are copies, and some tools keep hundreds of worktrees
 // inside the main one. A submodule has a .git file too, but it leads elsewhere.

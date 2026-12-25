@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fetchers"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/gosource"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/gotests"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
@@ -62,6 +64,8 @@ type Result struct {
 	UsesPackages bool
 	// UsesGoFiles reports that they depend on Go files.
 	UsesGoFiles bool
+	// UsesGoTests reports that they depend on the Go tests of the workspace.
+	UsesGoTests bool
 	// UsesOwn reports that they depend on the options of the workspace, and askOwn has
 	// the names to look for in its files.
 	UsesOwn bool
@@ -198,13 +202,25 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 	for _, found := range checks.mistakes {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
-	disk.TrackFiles(path, stampsOf(dataFiles))
+	stamps := stampsOf(dataFiles)
 	if len(data.refs) > 0 {
 		key = "" // the diagnostics follow from the data files too
 	}
 	for _, found := range data.missing(tree, bindings, state, dataFiles) {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
+	tests, err := gotests.Check(ctx, tree, bindings, path, state, goTests)
+	if err != nil {
+		return Result{}, err
+	}
+	if result.UsesGoTests = tests.Uses; tests.Uses {
+		key = "" // the diagnostics follow from Go files too
+	}
+	for _, found := range tests.Findings {
+		diagnostics = append(diagnostics, found.Diagnostic)
+	}
+	maps.Copy(stamps, tests.Stamps)
+	disk.TrackFiles(path, stamps)
 	missing, err := missingPackages(ctx, state, file, path)
 	if err != nil {
 		return Result{}, err

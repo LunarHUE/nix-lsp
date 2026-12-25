@@ -117,6 +117,17 @@ func (s *State) Ignores(ctx context.Context, dir string) bool {
 	return false
 }
 
+// LeavesOut reports whether the files in dir, a directory below the root, are no part of the
+// workspace. hasGit says that dir has an entry .git. It answers for each directory on the
+// way alone, and from what the last look at the whole workspace found.
+func (s *State) LeavesOut(dir string, hasGit bool) bool {
+	return shouldSkipDir(filepath.Base(dir)) || contains(s.ignored, dir) || hasGit && isWorktree(dir)
+}
+
+// IgnoredDirs returns the directories in the workspace that git ignores, as the last look
+// at the whole workspace found them.
+func (s *State) IgnoredDirs() []string { return s.ignored }
+
 func (g *ignorer) start() {
 	g.stamp(g.repo.exclude, true)
 	ctx, cancel := context.WithCancel(g.ctx)

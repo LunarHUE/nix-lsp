@@ -8,6 +8,7 @@ import (
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fetchers"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/gosource"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/gotests"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/ignore"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/mistakes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/static"
@@ -41,6 +42,7 @@ func All() []string {
 		flake.CodeUnavailableSelfAttr,
 		flake.CodeUnusedInput,
 		gosource.CodeSourceMissingPackage,
+		gotests.CodeUnknownGoTest,
 		mistakes.CodeImportsUsesConfig,
 		mistakes.CodeListCallNeedsParens,
 		mistakes.CodeMixedModule,

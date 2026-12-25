@@ -182,6 +182,12 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   with `or`, a key that the code tests anywhere in the file, and code whose conditions
   depend on the same data get none. Neither does a data file with a syntax error, a
   duplicate key or a TOML date, one over 1 MiB, or one that git does not track.
+- A warning for the name of a Go test that does not exist (`unknown-go-test`), with a
+  quick fix when exactly one test is one typing mistake away. It covers a list of only
+  test names, if two others are in one package, and an exact pattern such as
+  `-run '^TestX$'` or `-skip '^(TestX|TestY)$'`, if the code around it names the package.
+  Patterns that can match more, subtests and strings with interpolation get none. Neither
+  does code that fetches a source, takes `src` from its caller or generates tests.
 - Comments that silence diagnostics. `# nixls: ignore` covers its own line, or the next
   line of code when it stands alone. `# nixls: ignore-file` covers the file and goes
   above the first line of code. Both take a list of codes, as in
@@ -239,6 +245,10 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   together (`root + "/pin.json"`) or come from the callers of the file. A file whose path
   has a word such as `secret`, `credential`, `token` or `.env` in it, or that sops
   encrypted, never shows a value.
+- Names of Go tests in strings. Go-to-definition on `TestX` in `tests = [ "TestX" ]` or
+  in `go test -run '^TestX$'` opens the test, and hover shows its comment and signature.
+  Benchmarks, fuzz tests and examples work too. If several packages have the name, the
+  code around it decides (`./tools/x`), and otherwise you get all of them.
 - Hover on `flake.nix` inputs (declared url plus locked source, pinned
   ref, rev, and last-modified date from `flake.lock`), and go-to-definition on a
   `follows` target or an `outputs` formal jumps to the input's declaration.

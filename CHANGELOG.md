@@ -29,9 +29,14 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **nixls follows more ways to put flake outputs together.** Go to definition and find
   references now work for outputs that come from `//`, `mapAttrs`, imported files or a
   merge function of your own.
-
 - **The licenses of the documentation in nixls.** `nixls -licenses` prints them for the
   systemd, Nix and nixpkgs texts, and the extension has them in `ServerNotices.txt`.
+- **Names of Go tests are links.** Go to definition on `TestX` in a Nix string, such as a
+  list of tests or `go test -run '^TestX$'`, opens the test. Hover shows its comment and
+  signature.
+- **A warning for a Go test that does not exist.** A list of tests that names one nobody
+  wrote gets `unknown-go-test`, with a quick fix when one test is a typing mistake away.
+  Patterns that can match several tests get no warning.
 
 ## 0.0.12 - 2026-12-25
 

@@ -25,9 +25,10 @@ type MarkupContent struct {
 }
 
 // hover answers textDocument/hover. The first of these that applies wins: a flake
-// input, a path literal, a key of a JSON or TOML file, an attribute of a derivation, a name in lib or an argument of
-// a known function, a nixpkgs package, a NixOS option, a builtin, and what a local
-// name is bound to. Where a name comes from is added below. Every other position
+// input, a path literal, a key of a JSON or TOML file, the name of a Go test, an
+// attribute of a derivation, a name in lib or an argument of a known function, a nixpkgs
+// package, a NixOS option, a builtin, and what a local name is bound to. Where a name
+// comes from is added below. Every other position
 // returns null.
 func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error) {
 	decoded, err := decode[textDocumentPositionParams]("hover", params)
@@ -60,6 +61,9 @@ func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error
 	}
 	if hover := h.dataHover(doc, file, pos); hover != nil {
 		return withSources(hover, doc, file, pos), nil
+	}
+	if hover := h.goTestHover(ctx, doc, file, pos); hover != nil {
+		return hover, nil
 	}
 	// First, as it says more about an argument than callHover. The arguments of a builder are never options.
 	if hover := derivationHover(doc, file, pos); hover != nil {

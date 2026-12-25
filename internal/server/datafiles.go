@@ -295,12 +295,18 @@ func nixSees(state *project.State, target imports.Import) bool {
 
 // dataKeyActions offers the names that a missing key can be a slip of. An editor asks for
 // actions each time the cursor moves, so this reads files only for a shown diagnostic.
-func (h *Handler) dataKeyActions(ctx context.Context, doc *document, names *scopes.File, shown []protocolDiagnostic, requested syntax.Range) (actions []CodeAction) {
+func (h *Handler) dataKeyActions(ctx context.Context, doc *document, names *scopes.File, shown []protocolDiagnostic, requested syntax.Range) []CodeAction {
 	if !slices.ContainsFunc(shown, func(d protocolDiagnostic) bool { return d.Code == datakeys.CodeMissingDataKey }) {
 		return nil
 	}
 	d := dataReadsOf(doc.tree, names, doc.path)
-	for _, found := range d.missing(doc.tree, names, doc.state, h.keeper.Resolve(doc.path, d.refs)) {
+	return changeActions(ctx, doc, d.missing(doc.tree, names, doc.state, h.keeper.Resolve(doc.path, d.refs)), requested)
+}
+
+// changeActions offers the names that may have been meant by those of found in the
+// requested range.
+func changeActions(ctx context.Context, doc *document, found []diag.Published, requested syntax.Range) (actions []CodeAction) {
+	for _, found := range found {
 		if !rangesOverlap(found.Range, requested) {
 			continue
 		}

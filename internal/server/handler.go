@@ -8,6 +8,7 @@ import (
 	"log"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -317,6 +318,7 @@ func (h *Handler) Handle(ctx context.Context, method string, params json.RawMess
 		h.evalFilesChanged()
 		h.ownFileSaved(params)
 		h.goFilesChanged() // for clients that do not watch Go files
+		h.goTestsChanged()
 		return nil, nil
 	default:
 		return nil, &lsp.ResponseError{Code: errMethodNotFound, Message: fmt.Sprintf("method not found: %s", method)}
@@ -530,7 +532,7 @@ func (h *Handler) didChangeWatchedFiles(params json.RawMessage) error {
 		return err
 	}
 	var paths []string
-	goChanged := false
+	goChanged, testsChanged := false, false
 	locks := false
 	for _, change := range decoded.Changes {
 		path, err := vfs.URIToPath(change.URI)
@@ -542,6 +544,7 @@ func (h *Handler) didChangeWatchedFiles(params json.RawMessage) error {
 			paths = append(paths, path)
 		}
 		goChanged = goChanged || isGoInput(name)
+		testsChanged = testsChanged || strings.HasSuffix(name, "_test.go")
 		locks = locks || lockfile.IsLock(name)
 	}
 	if locks {
@@ -553,6 +556,9 @@ func (h *Handler) didChangeWatchedFiles(params json.RawMessage) error {
 	}
 	if goChanged {
 		h.goFilesChanged()
+	}
+	if testsChanged {
+		h.goTestsChanged()
 	}
 	return nil
 }

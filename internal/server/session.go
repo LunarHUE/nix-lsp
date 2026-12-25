@@ -58,6 +58,7 @@ type Snapshot struct {
 	Flakes   []*flakeData                       // those below the root with their own lock, in the order of Disk.Nested
 	Root     string                             // the workspace directory, as long as Disk is nil
 	GoFiles  int                                // goes up when Go files on disk change
+	GoTests  int                                // goes up when Go tests on disk change
 	Shell    shellResults                       // what ShellCheck said about scripts, nil if it is off
 }
 
@@ -113,6 +114,7 @@ type workItem struct {
 	cancel    context.CancelFunc // non-nil while a goroutine owns the path
 	packages  bool               // the last completed compute asked for the packages
 	goFiles   bool               // the last completed compute looked at Go files
+	goTests   bool               // it looked at Go tests
 	own       bool               // it asked for the options of the workspace
 	// cost is the longest compute of the current text. Later ones find a part of
 	// their answers ready.
@@ -203,6 +205,13 @@ func (s *Session) Update(change func(next *Snapshot) []string) {
 	if next.GoFiles != prev.GoFiles {
 		for path, item := range s.items {
 			if item.goFiles || item.cancel != nil {
+				s.mark(path)
+			}
+		}
+	}
+	if next.GoTests != prev.GoTests {
+		for path, item := range s.items {
+			if item.goTests || item.cancel != nil {
 				s.mark(path)
 			}
 		}
@@ -418,7 +427,8 @@ func (s *Session) start(path string, urgent bool) {
 			s.background--
 		}
 		if err == nil && !item.dirty {
-			item.packages, item.goFiles, item.own = result.UsesPackages, result.UsesGoFiles, result.UsesOwn
+			item.packages, item.own = result.UsesPackages, result.UsesOwn
+			item.goFiles, item.goTests = result.UsesGoFiles, result.UsesGoTests
 		}
 		if !item.dirty {
 			item.urgent = false
@@ -497,7 +507,7 @@ func (s *Session) show(result Result, item *workItem) {
 // forget drops an idle entry that holds nothing worth remembering. An open document
 // keeps its debounce.
 func (s *Session) forget(path string, item *workItem) {
-	if s.snap.Open[path] == nil && !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed && !item.packages && !item.goFiles && !item.own {
+	if s.snap.Open[path] == nil && !item.dirty && !item.queued && item.cancel == nil && item.shownURI == "" && !item.failed && !item.packages && !item.goFiles && !item.goTests && !item.own {
 		delete(s.items, path)
 	}
 }
