@@ -80,6 +80,29 @@ func TestOutputReferencesInText(t *testing.T) {
 	}
 }
 
+func TestHasWord(t *testing.T) {
+	for content, want := range map[string]bool{
+		"web": true, ".#web": true, "'.#web'": true, ".#a.web^out": true, "${1:-web}": true, ".#website web\\n": true,
+		"": false, "website": false, "cobweb": false, "web-ui": false, "my_web": false, "web2": false,
+	} {
+		if got := hasWord([]byte(content), "web"); got != want {
+			t.Errorf("%q: %v", content, got)
+		}
+	}
+}
+
+// An attribute can have an empty name.
+func TestReferencesOfEmptyName(t *testing.T) {
+	handler, _, uri, line, character := usesWorkspace(t, map[string]string{
+		"flake.nix": "{ outputs = { self }: { packages.x86_64-linux.\"|\" = 1; }; }",
+		"a.nix":     "a",
+		"a.sh":      "a",
+	})
+	requestReferences(t, handler, uri, line, character, false)
+	hasName([]byte("a"), "")
+	hasWord([]byte("a"), "")
+}
+
 func TestOutputReferencesInTextRange(t *testing.T) {
 	handler, _, uri, line, character := usesWorkspace(t, map[string]string{
 		"flake.nix": "{ outputs = { self }: { packages.x86_64-linux.we|b = 1; }; }",

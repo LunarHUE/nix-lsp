@@ -4,23 +4,21 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func textNames(t *testing.T, state *State, most int) string {
 	t.Helper()
-	files, err := state.textFiles(context.Background(), func(name string) bool { return strings.HasSuffix(name, ".sh") }, most)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var names []string
-	for _, file := range files {
+	for file := range state.textFiles(context.Background(), func(name string) bool { return strings.HasSuffix(name, ".sh") }, most) {
 		if rel, ok := relTo(state.Root, file.Path); !ok || !strings.HasSuffix(file.Name, rel) {
 			t.Errorf("%s is at %s", file.Name, file.Path)
 		}
 		names = append(names, file.Name)
 	}
+	slices.Sort(names)
 	return strings.Join(names, " ")
 }
 
@@ -72,5 +70,26 @@ func TestTextFilesBelowTop(t *testing.T) {
 	symlink(t, root, link)
 	if got, want := textNames(t, discoverForTest(t, link), 100), "sub/c.sh x.sh"; got != want {
 		t.Errorf("through a link: %s, want %s", got, want)
+	}
+}
+
+func TestTextFilesStop(t *testing.T) {
+	files := []string{"flake.nix", "{}", "a.sh", "", "b.sh", ""}
+	for _, root := range []string{repoFixture(t, files...), tree(t, t.TempDir(), files...)} {
+		state := discoverForTest(t, root)
+		all := func(string) bool { return true }
+		n := 0
+		for range state.TextFiles(context.Background(), all) {
+			n++
+			break
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		for range state.TextFiles(ctx, all) {
+			n++
+		}
+		if n != 1 {
+			t.Errorf("got %d files, want 1", n)
+		}
 	}
 }

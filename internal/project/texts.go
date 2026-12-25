@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"io/fs"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,47 +25,57 @@ type TextFile struct {
 	Path string // spelled like State.Root
 }
 
-// TextFiles lists the files of the workspace whose Name wanted accepts, without those
-// that git ignores. It asks git now, and s keeps nothing of the answer. A very large
-// repository gives only the files that git tracks.
-func (s *State) TextFiles(ctx context.Context, wanted func(name string) bool) ([]TextFile, error) {
+// TextFiles goes through the files of the workspace whose Name wanted accepts, without
+// those that git ignores. It asks git now, and s keeps nothing of the answer. A very
+// large repository gives only the files that git tracks. The sequence ends early when
+// ctx is done, so check that afterwards.
+func (s *State) TextFiles(ctx context.Context, wanted func(name string) bool) iter.Seq[TextFile] {
 	return s.textFiles(ctx, wanted, maxListed)
 }
 
-func (s *State) textFiles(ctx context.Context, wanted func(name string) bool, most int) ([]TextFile, error) {
-	if s.Root == "" {
-		return nil, nil
-	}
-	if s.repo.tracked == nil {
-		return s.walkTexts(ctx, wanted)
-	}
-	var files []TextFile
-	add := func(name string) {
-		if !wanted(name) || strings.HasSuffix(name, "/") {
+func (s *State) textFiles(ctx context.Context, wanted func(name string) bool, most int) iter.Seq[TextFile] {
+	return func(yield func(TextFile) bool) {
+		if s.Root == "" {
 			return
 		}
-		rel, ok := relTo(s.realRoot, filepath.Join(s.repo.top, filepath.FromSlash(name)))
-		if !ok {
+		if s.repo.tracked == nil {
+			s.walkTexts(ctx, wanted, yield)
 			return
 		}
-		path := filepath.Join(s.Root, filepath.FromSlash(rel))
-		if !s.skipped(rel) {
-			files = append(files, TextFile{name, path})
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
+		// The caller can read the tracked files while git looks for the others.
+		others := make(chan string, 1)
+		if len(s.repo.tracked) <= most {
+			go func() {
+				// Without the untracked files, the answer still has most of the uses.
+				out, _ := git(ctx, s.realRoot, "ls-files", "-z", "--others", "--exclude-standard", "--full-name")
+				others <- out
+			}()
+		} else {
+			others <- ""
 		}
-	}
-	for _, name := range s.repo.tracked {
-		add(name)
-	}
-	if len(s.repo.tracked) <= most {
-		// Without the untracked files, the answer still has most of the uses.
-		if out, err := git(ctx, s.realRoot, "ls-files", "-z", "--others", "--exclude-standard", "--full-name"); err == nil {
-			for name := range strings.SplitSeq(out, "\x00") {
-				add(name)
+		give := func(name string) bool {
+			if !wanted(name) || strings.HasSuffix(name, "/") {
+				return true
+			}
+			rel, ok := relTo(s.realRoot, filepath.Join(s.repo.top, filepath.FromSlash(name)))
+			if !ok || s.skipped(rel) {
+				return true
+			}
+			return yield(TextFile{name, filepath.Join(s.Root, filepath.FromSlash(rel))})
+		}
+		for _, name := range s.repo.tracked {
+			if ctx.Err() != nil || !give(name) {
+				return
+			}
+		}
+		for name := range strings.SplitSeq(<-others, "\x00") {
+			if ctx.Err() != nil || !give(name) {
+				return
 			}
 		}
 	}
-	slices.SortFunc(files, func(a, b TextFile) int { return strings.Compare(a.Path, b.Path) })
-	return files, ctx.Err()
 }
 
 // skipped reports whether rel is in a directory that no search of the workspace enters.
@@ -73,9 +84,9 @@ func (s *State) skipped(rel string) bool {
 	return dir != "." && slices.ContainsFunc(strings.Split(dir, "/"), shouldSkipDir)
 }
 
-func (s *State) walkTexts(ctx context.Context, wanted func(name string) bool) (files []TextFile, err error) {
+func (s *State) walkTexts(ctx context.Context, wanted func(name string) bool, yield func(TextFile) bool) {
 	seen := 0
-	err = filepath.WalkDir(s.Root, func(path string, entry fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(s.Root, func(path string, entry fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -91,12 +102,11 @@ func (s *State) walkTexts(ctx context.Context, wanted func(name string) bool) (f
 		if seen++; seen > maxTexts {
 			return filepath.SkipAll
 		}
-		if rel, ok := relTo(s.Root, path); ok && entry.Type().IsRegular() && wanted(rel) {
-			files = append(files, TextFile{rel, path})
+		if rel, ok := relTo(s.Root, path); ok && entry.Type().IsRegular() && wanted(rel) && !yield(TextFile{rel, path}) {
+			return filepath.SkipAll
 		}
 		return nil
 	})
-	return files, err
 }
 
 // TopDir returns where a path from the top of the repository is, if it is a directory

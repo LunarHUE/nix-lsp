@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"slices"
 	"sync"
-	"sync/atomic"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flakeref"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/outputs"
@@ -54,38 +53,44 @@ func usesInText(ctx context.Context, doc *document, searches []textSearch) ([]us
 			names = append(names, name)
 		}
 	}
-	files, err := doc.state.TextFiles(ctx, flakeref.Reads)
-	if err != nil {
-		return nil, err
-	}
-	found := make([][]textUse, len(files))
-	var next atomic.Int64
+	files := make(chan project.TextFile)
+	var found []textUse
+	var mu sync.Mutex
 	var workers sync.WaitGroup
-	for range min(searchWorkers, runtime.GOMAXPROCS(0), len(files)) {
+	for range min(searchWorkers, runtime.GOMAXPROCS(0)) {
 		workers.Go(func() {
-			for ctx.Err() == nil {
-				i := int(next.Add(1)) - 1
-				if i >= len(files) {
-					return
+			for file := range files {
+				if ctx.Err() != nil {
+					continue
 				}
-				found[i] = readText(files[i], names)
+				if uses := readText(file, names); len(uses) > 0 {
+					mu.Lock()
+					found = append(found, uses...)
+					mu.Unlock()
+				}
 			}
 		})
 	}
+	for file := range doc.state.TextFiles(ctx, flakeref.Reads) {
+		files <- file
+	}
+	close(files)
 	workers.Wait()
 	flakes := &flakeReaders{doc: doc, readers: map[string]*outputs.Reader{}}
 	var uses []use
-	for _, u := range slices.Concat(found...) {
+	for _, u := range found {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		for _, s := range searches {
 			flake, last := s.output()
 			for i, name := range u.ref.Names {
-				if name != last || !flakes.meant(ctx, flake, u) {
+				if name != last {
 					continue
 				}
-				if output, ok := s.resolve(u.ref); ok && s.reaches(output[:len(output)-len(u.ref.Names)+i+1]) {
+				output, ok := s.resolve(u.ref)
+				// The other flakes come last, because reading them takes the longest.
+				if ok && s.reaches(output[:len(output)-len(u.ref.Names)+i+1]) && flakes.meant(ctx, flake, u) {
 					found := use{path: u.file.Path, r: u.ranges[i]}
 					if !slices.Contains(uses, found) {
 						uses = append(uses, found)
@@ -107,7 +112,7 @@ func readText(file project.TextFile, names []string) (uses []textUse) {
 		}
 		return nil
 	})
-	named := func(name string) bool { return bytes.Contains(content, []byte(name)) }
+	named := func(name string) bool { return hasWord(content, name) }
 	if err != nil || !slices.ContainsFunc(names, named) {
 		return nil
 	}
@@ -126,6 +131,28 @@ func readText(file project.TextFile, names []string) (uses []textUse) {
 		uses = append(uses, u)
 	}
 	return uses
+}
+
+// hasWord reports whether content has name and not just longer words with it. It may have
+// a dash before it, as in `${1:-name}`.
+func hasWord(content []byte, name string) bool {
+	part := func(c byte) bool {
+		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
+	}
+	if name == "" {
+		return true
+	}
+	for at := 0; ; {
+		i := bytes.Index(content[at:], []byte(name))
+		if i < 0 {
+			return false
+		}
+		start, end := at+i, at+i+len(name)
+		if (start == 0 || !part(content[start-1])) && (end == len(content) || !part(content[end]) && content[end] != '-') {
+			return true
+		}
+		at = start + 1
+	}
 }
 
 func (s *outputSearch) output() (flake, name string) { return s.flake, s.def.name }

@@ -303,6 +303,9 @@ func hasName(content []byte, name string) bool {
 	part := func(c byte) bool {
 		return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '-' || c == '\''
 	}
+	if name == "" {
+		return true
+	}
 	for at := 0; ; {
 		i := bytes.Index(content[at:], []byte(name))
 		if i < 0 {
