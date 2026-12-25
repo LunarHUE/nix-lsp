@@ -165,6 +165,11 @@ func (h *Handler) definitionsIn(ctx context.Context, doc *document, pos syntax.P
 	} else if input != nil {
 		return []Location{*input}, nil
 	}
+	if key, err := h.dataDefinition(ctx, doc, pos); err != nil {
+		return nil, err
+	} else if key != nil {
+		return []Location{*key}, nil
+	}
 	isHere := func(l Location) bool {
 		r := syntax.Range{Start: syntax.Position(l.Range.Start), End: syntax.Position(l.Range.End)}
 		return l.URI == doc.uri && rangesOverlap(r, syntax.Range{Start: pos, End: pos})
@@ -361,6 +366,7 @@ func (h *Handler) quickFixes(ctx context.Context, doc *document, shown []protoco
 		actions = append(actions, h.fixActions(ctx, doc, names, requested)...)
 		actions = append(actions, h.mistakeActions(ctx, doc, requested)...)
 		actions = append(actions, missingPackageActions(ctx, doc, shown, requested)...)
+		actions = append(actions, h.dataKeyActions(ctx, doc, names, shown, requested)...)
 	}
 	actions = append(actions, h.dedupeActions(ctx, doc, requested)...)
 	actions = append(actions, h.updateHashActions(ctx, doc, requested)...)

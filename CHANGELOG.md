@@ -14,6 +14,14 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
 - **A warning for a misspelled systemd setting.** systemd ignores a line such as
   `ProtectKernelTunable = true`, so the service runs without the protection. nixls says
   so (`unknown-systemd-setting`), with a quick fix.
+- **Values from JSON and TOML files.** Hover on `pin.hash`, where `pin` is
+  `lib.importJSON ./pin.json`, shows the value and the line it is on. Go to definition
+  opens that line, and `pin.` completes the keys. It also works for `importTOML`, and for
+  `fromJSON` and `fromTOML` of `readFile`. Values from files that may have secrets stay
+  hidden.
+- **A warning for a key that is not in the file.** `pin.hsah` gets `missing-data-key`,
+  with a quick fix when another key is one typing mistake away. Code that tests for the
+  key or has a fallback gets no warning.
 
 ## 0.0.12 - 2026-12-25
 

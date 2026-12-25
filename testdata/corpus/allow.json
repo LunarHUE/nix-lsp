@@ -10,6 +10,7 @@
     {"path": "NotAShelf__nyx/modules/core/roles/server/system/services/databases/garage.nix", "code": "systemd-wrong-section", "reason": "systemd really ignores this key here, so the finding is right"},
     {"path": "NotAShelf__nyx/hosts/erebus/system/login.nix", "code": "unknown-systemd-setting", "reason": "systemd has only StandardInput, so the finding is right"},
     {"path": "NotAShelf__nyx/modules/core/roles/graphical/system/services/login/greetd.nix", "code": "unknown-systemd-setting", "reason": "systemd has only StandardInput, so the finding is right"},
+    {"path": "numtide__devshell/templates/toml/shell.nix", "code": "missing-data-key", "reason": "flake.lock really lacks this input of flake.nix, so the finding is right"},
     {"path": "NixOS__nixfmt/test/diff/apply/in.nix", "code": "missing-import", "reason": "formatter test copied from nixpkgs without the files it imports"},
     {"path": "NixOS__nixfmt/test/diff/apply/out-pure.nix", "code": "missing-import", "reason": "formatter test copied from nixpkgs without the files it imports"},
     {"path": "NixOS__nixfmt/test/diff/apply/out.nix", "code": "missing-import", "reason": "formatter test copied from nixpkgs without the files it imports"},

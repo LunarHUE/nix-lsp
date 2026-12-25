@@ -69,6 +69,8 @@ func (h *Handler) contextCompletion(ctx context.Context, doc *document, file *sc
 		return h.localNameCompletion(cctx.Bindings, cctx)
 	case scopes.SetName:
 		return setNameCompletion(cctx)
+	case scopes.DataKey:
+		return h.dataKeyCompletion(doc, cctx)
 	case scopes.PathEntry:
 		return pathCompletion(filepath.Join(filepath.Dir(doc.path), cctx.Prefix[0]), cctx.Partial, cctx.Replace)
 	case scopes.ValueString:

@@ -169,10 +169,10 @@ func (f *File) NamedUses(tree *syntax.Tree, value syntax.Node) (b *Binding, uses
 // Abroad returns o without what only makes sense in the file it is from, which is in
 // folder.
 func (o Origin) Abroad(folder string) Origin {
-	if o.Kind == OriginPath {
+	if o.Kind == OriginPath || o.Kind == OriginData {
 		o.Path = AbsolutePath(folder, o.Path)
 	}
-	return Origin{Kind: o.Kind, Rest: o.Rest, Path: o.Path, Input: o.Input}
+	return Origin{Kind: o.Kind, Rest: o.Rest, Path: o.Path, TOML: o.TOML, Input: o.Input}
 }
 
 // AbsolutePath returns p, a path that a file in folder names, as an absolute one with
@@ -186,7 +186,7 @@ func AbsolutePath(folder, p string) string {
 
 // Same reports whether two origins from Abroad are the same place.
 func (o Origin) Same(other Origin) bool {
-	return o.Kind == other.Kind && o.Path == other.Path && o.Input == other.Input && slices.Equal(o.Rest, other.Rest)
+	return o.Kind == other.Kind && o.Path == other.Path && o.TOML == other.TOML && o.Input == other.Input && slices.Equal(o.Rest, other.Rest)
 }
 
 // Select returns the origin of the attributes at path of an origin from Abroad.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/codes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datadiag"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/datakeys"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/fetchers"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/flake"
@@ -48,6 +49,7 @@ type keeper interface {
 	SetOpen(source string, open bool)
 	Track(source string, refs []imports.Ref) []imports.Import
 	TrackLocks(source string, uses []project.LockUse) []project.LockChange
+	TrackFiles(source string, stamps map[string]string)
 	State() *project.State
 }
 
@@ -137,8 +139,12 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 		return Result{}, err
 	}
 	files := mistakes.FileRefs(tree)
-	found := disk.Track(path, slices.Concat(refs, files))
-	found, read := found[:len(refs)], found[len(refs):]
+	var data dataReads
+	if datakeys.Applies(file.Content()) {
+		data = dataReadsOf(tree, bindings, path)
+	}
+	found := disk.Track(path, slices.Concat(refs, files, data.refs))
+	found, read, dataFiles := found[:len(refs)], found[len(refs):len(refs)+len(files)], found[len(refs)+len(files):]
 	state := disk.State()
 	if state == nil {
 		state = &project.State{}
@@ -190,6 +196,13 @@ func desired(ctx context.Context, disk keeper, known *fileCache, snap *Snapshot,
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
 	for _, found := range checks.mistakes {
+		diagnostics = append(diagnostics, found.Diagnostic)
+	}
+	disk.TrackFiles(path, stampsOf(dataFiles))
+	if len(data.refs) > 0 {
+		key = "" // the diagnostics follow from the data files too
+	}
+	for _, found := range data.missing(tree, bindings, state, dataFiles) {
 		diagnostics = append(diagnostics, found.Diagnostic)
 	}
 	missing, err := missingPackages(ctx, state, file, path)

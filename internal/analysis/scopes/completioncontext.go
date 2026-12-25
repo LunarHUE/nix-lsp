@@ -44,6 +44,8 @@ const (
 	PathEntry
 	// LibAttr completes an attribute of nixpkgs' lib. Prefix is the path below it.
 	LibAttr
+	// DataKey completes a key of the JSON or TOML file that Import is from.
+	DataKey
 )
 
 // String returns a stable label for a completion kind, used in tests.
@@ -67,6 +69,8 @@ func (k CompletionKind) String() string {
 		return "PathEntry"
 	case LibAttr:
 		return "LibAttr"
+	case DataKey:
+		return "DataKey"
 	default:
 		return "None"
 	}
@@ -363,6 +367,8 @@ func sourceContext(cctx CompletionContext, file *File, base syntax.Node, path ..
 		return cctx, len(cctx.Names) > 0
 	case o.Kind == OriginImport:
 		cctx.Kind, cctx.Prefix, cctx.Import = SetName, nil, o
+	case o.Kind == OriginData:
+		cctx.Kind, cctx.Import = DataKey, o
 	default:
 		return CompletionContext{}, false
 	}

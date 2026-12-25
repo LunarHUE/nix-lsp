@@ -268,7 +268,7 @@ func (s *passedSearch) passedBy(c knownCall, q passedQuestion, path []string, wa
 		if o.Input == scopes.OtherNixpkgs || s.doc.state.FlakeOf(c.path).Dir != s.doc.state.FlakeOf(q.target).Dir {
 			return scopes.Origin{}, false, through, short
 		}
-	case scopes.OriginPath:
+	case scopes.OriginPath, scopes.OriginData:
 	case scopes.OriginValue, scopes.OriginUnknown:
 		return scopes.Origin{}, inside, through, short
 	default:

@@ -125,10 +125,14 @@ func (s *Snapshot) placeMarkdown(place eval.Definition, path []string) string {
 	if place.File == "" || err != nil {
 		return codeSpan(place.Name)
 	}
-	line := s.placeRange(file, path).Start.Line + 1
+	return fileLink(strings.TrimPrefix(place.Name, "./"), uri, s.placeRange(file, path).Start.Line)
+}
+
+// fileLink links to a line of the file at uri, which counts from 0.
+func fileLink(name, uri string, line int) string {
+	line++
 	// A parenthesis would end the link, and a bracket its text.
 	uri = strings.NewReplacer("(", "%28", ")", "%29").Replace(uri)
-	name := strings.TrimPrefix(place.Name, "./")
 	name = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "`", "\\`", "*", `\*`, "_", `\_`, "<", `\<`, "\n", " ").Replace(name)
 	return fmt.Sprintf("[%s:%d](%s#L%d)", name, line, uri, line)
 }

@@ -73,6 +73,7 @@ func TestArgumentOrigin(t *testing.T) {
 		{"left side", config + "{ x = cfg; } // { y = 1; }", "x", "config flock.k3s", false},
 		{"a right side that nobody knows", config + "{ x = cfg; } // other", "x", "unknown", false},
 		{"path", "{ x = ./lib; }", "x", "path lib", false},
+		{"path in a copy", "{ x = \"${./lib}/a\"; }", "x", "unknown", false},
 		{"the set itself", "{ x = ./lib; }", "", "set", true},
 		{"missing", "{ y = 1; }", "x", "unknown", false},
 	}

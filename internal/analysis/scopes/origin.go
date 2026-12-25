@@ -32,6 +32,8 @@ const (
 	OriginLib
 	// OriginPath is a path. Only ArgumentOrigin and the answers of Passed have it.
 	OriginPath
+	// OriginData is what a JSON or TOML file has, as Nix reads it.
+	OriginData
 )
 
 // Origin is where a value comes from. The zero value is unknown.
@@ -43,14 +45,16 @@ type Origin struct {
 	// OriginValue that is one.
 	Expr syntax.Node
 	// Rest holds the attributes selected from an import, package set, config or
-	// lib.
+	// lib, or from a data file.
 	Rest []string
 	// Args counts the arguments the value of an OriginImport is applied to, before
 	// Rest is selected.
 	Args int
-	// Path is where an OriginPath leads, with slashes. It is relative to the folder of
-	// the file unless it is absolute.
+	// Path is where an OriginPath leads, or the file of an OriginData, with slashes. It is
+	// relative to the folder of the file unless it is absolute.
 	Path string
+	// TOML reports that an OriginData is read as TOML, not as JSON.
+	TOML bool
 	// Input is the flake input that an OriginPackages is of, as a path in the lock with
 	// slashes. It is "" for the nixpkgs of the project, and OtherNixpkgs if the file does
 	// not say.
@@ -143,6 +147,9 @@ type originWalker struct {
 	merges bool
 	// paths makes it read paths.
 	paths bool
+	// copies makes it take the path of a copy in the store for the path of the original,
+	// which is right for the content of a file but not for what is around it.
+	copies bool
 }
 
 func newWalker(f *File) *originWalker {
@@ -151,7 +158,7 @@ func newWalker(f *File) *originWalker {
 
 // finish drops an answer that was cut short.
 func (w *originWalker) finish(o Origin) Origin {
-	if o = w.settled(o); w.fuel <= 0 || o.Kind == originMerge {
+	if o = w.settled(o); w.fuel <= 0 || o.Kind == originMerge || o.Kind == originText {
 		return Origin{}
 	}
 	return o
@@ -163,7 +170,11 @@ func (w *originWalker) origin(expr syntax.Node) Origin {
 	}
 	expr = syntax.Unwrap(expr)
 	if function, argument, ok := syntax.Application(expr); ok {
-		return w.apply(w.origin(function), argument)
+		f := w.origin(function)
+		if f.Kind == OriginUnknown {
+			f = w.readerOfWith(function)
+		}
+		return w.apply(f, argument)
 	}
 	switch expr.Kind() {
 	case "variable_expression", "identifier": // an inherited name is an identifier
@@ -186,6 +197,10 @@ func (w *originWalker) origin(expr syntax.Node) Origin {
 	case "path_expression":
 		if w.paths {
 			return w.literal(expr)
+		}
+	case "string_expression":
+		if w.copies {
+			return w.interpolated(expr)
 		}
 	}
 	return Origin{}
@@ -342,7 +357,7 @@ func (w *originWalker) selectName(o Origin, name string) Origin {
 			return o
 		}
 		fallthrough
-	case OriginImport, OriginConfig, OriginLib, originParameter:
+	case OriginImport, OriginConfig, OriginLib, OriginData, originParameter:
 		o.Rest = append(slices.Clip(o.Rest), name)
 		return o
 	}
@@ -401,7 +416,12 @@ func isSet(o Origin) bool {
 func (w *originWalker) apply(o Origin, argument syntax.Node) Origin {
 	argument = syntax.Unwrap(argument)
 	switch o = w.settled(o); o.Kind {
+	case OriginLib:
+		return w.data(o, argument)
 	case OriginGlobal:
+		if data := w.data(o, argument); data.Kind != OriginUnknown {
+			return data
+		}
 		if o.Name == "import" && argument.Kind() == "spath_expression" && argument.Text() == "<nixpkgs/lib>" {
 			return Origin{Kind: OriginLib}
 		}
@@ -414,6 +434,7 @@ func (w *originWalker) apply(o Origin, argument syntax.Node) Origin {
 		if n := len(o.Rest); n > 0 && o.Rest[n-1] == "callPackage" && argument.Kind() == "path_expression" {
 			return Origin{Kind: OriginImport, Expr: argument}
 		}
+		return w.data(o, argument)
 	case OriginImport:
 		if len(o.Rest) > 0 {
 			return Origin{}

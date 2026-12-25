@@ -75,6 +75,8 @@ type Keeper struct {
 	locksIdle  chan struct{}          // closed when runLocks ends, nil while it does not run
 	lockRuns   int                    // how often it ended
 	compared   map[string]bool        // only runLocks uses it
+
+	files map[string]map[string]string // the stamps from TrackFiles, by source
 }
 
 // record is what Track last found for a source. A workspace has one for every
@@ -150,6 +152,7 @@ func newKeeper(onChange func(Change), poll time.Duration) *Keeper {
 		broken:   map[string]bool{},
 		locks:    map[string]*lockRecord{},
 		compared: map[string]bool{},
+		files:    map[string]map[string]string{},
 		sweep:    sweepInterval,
 	}
 	close(k.idle)
@@ -292,9 +295,10 @@ func (k *Keeper) SetOpen(source string, open bool) {
 
 // Poll asks for a refresh if the root, the lock, the git index or an import of
 // an open file changed without a Touch, or if it is time to look for changes that
-// nobody reported. It also calls CheckLocks. The Keeper does all this by itself every two
-// seconds.
+// nobody reported. It also calls CheckLocks and CheckFiles. The Keeper does all this by
+// itself every two seconds.
 func (k *Keeper) Poll() {
+	k.CheckFiles()
 	k.mu.Lock()
 	k.checkLocksLocked()
 	start, state := k.start, k.state

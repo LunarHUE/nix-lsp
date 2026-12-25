@@ -173,6 +173,13 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   `serviceConfig.ProtectKernelTunable = true`, with a quick fix. systemd ignores such a
   line. The name has to be one typing mistake away from a single real setting, in a set
   that is certainly part of a NixOS unit. Names that systemd used to have get none.
+- A warning for a key that is not in the JSON or TOML file it is read from
+  (`missing-data-key`), with a quick fix when another key is one typing mistake away. It
+  covers `lib.importJSON`, `lib.importTOML`, and `builtins.fromJSON` and `fromTOML` of
+  `builtins.readFile`. The file that has the read must name the data file itself. A read
+  with `or`, a key that the code tests anywhere in the file, and code whose conditions
+  depend on the same data get none. Neither does a data file with a syntax error, a
+  duplicate key or a TOML date, one over 1 MiB, or one that git does not track.
 - Comments that silence diagnostics. `# nixls: ignore` covers its own line, or the next
   line of code when it stands alone. `# nixls: ignore-file` covers the file and goes
   above the first line of code. Both take a list of codes, as in
@@ -221,6 +228,12 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
 - Several flakes in one repository. The closest directory at or above a file that has a
   `flake.nix` with a `flake.lock` decides which nixpkgs release its options, packages,
   warnings and jumps come from. Evaluation always uses the root flake.
+- Values from JSON and TOML files. Hover on `pin.hash`, where `pin` is
+  `lib.importJSON ./pin.json`, shows the value and the line that has it.
+  Go-to-definition opens that line, and `pin.` completes the keys. The path can be put
+  together (`root + "/pin.json"`) or come from the callers of the file. A file whose path
+  has a word such as `secret`, `credential`, `token` or `.env` in it, or that sops
+  encrypted, never shows a value.
 - Hover on `flake.nix` inputs (declared url plus locked source, pinned
   ref, rev, and last-modified date from `flake.lock`), and go-to-definition on a
   `follows` target or an `outputs` formal jumps to the input's declaration.

@@ -45,6 +45,9 @@ func (s *State) Rel(path string) (string, bool) {
 	return relTo(s.realRoot, path)
 }
 
+// HasGit reports whether the workspace is in a git repository that could be read.
+func (s *State) HasGit() bool { return s.repo.tracked != nil }
+
 func (s *State) hasFile(path string) bool { return contains(s.Files, path) }
 
 func contains(sorted []string, path string) bool {
