@@ -85,7 +85,7 @@ files; `git add` before `nix build`).
 ## Hash bumps (Nix will fail loudly otherwise)
 
 - Any `go.mod` / `go.sum` change invalidates `vendorHash` in `flake.nix`.
-- Any `editors/vscode/package-lock.json` change invalidates `npmDepsHash`.
+- Any `editors/vscode/package-lock.json` change invalidates the hash of `npmDeps`.
 
 Recipe: set the stale hash to `nixpkgs.lib.fakeHash` in `flake.nix`, run
 `nix build .#nixls` (or `.#vsix` for the npm hash), copy the `got: sha256-...`

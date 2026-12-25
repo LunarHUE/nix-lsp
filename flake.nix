@@ -140,6 +140,9 @@
           inherit version;
           src = serverSrc;
           vendorHash = "sha256-cNKRQ5ArES8Ffpq1TB4VV6cvqbPSr32qzzIdQm+mcpE=";
+          # Without the version, which has the commit in it. With it, every commit
+          # downloads the same modules again.
+          overrideModAttrs = _: { name = "nixls-go-modules"; };
           subPackages = [ "cmd/nixls" ];
           env.CGO_ENABLED = "1";
           ldflags = [
@@ -212,7 +215,11 @@
           pname = "nixls-vsix";
           inherit version;
           src = "${vsixSrc}/editors/vscode";
-          npmDepsHash = "sha256-1HXQkEUMWBL3WikKIXb768tZZI7kR6scntBTrgZkjv4=";
+          npmDeps = pkgs.fetchNpmDeps {
+            name = "nixls-npm-deps"; # without the version, like the Go modules
+            src = "${vsixSrc}/editors/vscode";
+            hash = "sha256-1HXQkEUMWBL3WikKIXb768tZZI7kR6scntBTrgZkjv4=";
+          };
           npmBuildScript = "compile";
           dontNpmInstall = true;
           nativeBuildInputs = [
