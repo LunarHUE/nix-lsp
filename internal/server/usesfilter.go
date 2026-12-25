@@ -21,6 +21,7 @@ type need struct {
 	to      string
 	toWord  symbols.Word
 	onlyOwn bool
+	among   []string // if set, no other file has a use; sorted
 	// option has all names of an option. A file that a caller may pass a part of config to
 	// needs only the last one.
 	option []symbols.Word
@@ -36,6 +37,11 @@ func needOf(s search) need {
 		n.to = s.target
 	case *argumentSearch:
 		n.to = s.target
+		if s.from != nil {
+			n.own = s.from.path
+		}
+	case *passedUseSearch:
+		n.among = s.loaded
 	case *attrSearch:
 		n.own, n.to, n.onlyOwn = s.target, s.target, s.def.path == nil
 	case *optionSearch:
@@ -57,6 +63,10 @@ func (n *need) mayBeIn(path string, words symbols.Words) bool {
 	}
 	if !words.Has(symbols.Arguments) && slices.ContainsFunc(n.option, func(word symbols.Word) bool { return !words.Has(word) }) {
 		return false
+	}
+	if n.among != nil {
+		_, is := slices.BinarySearch(n.among, path)
+		return is
 	}
 	if n.onlyOwn || path == n.own {
 		return path == n.own

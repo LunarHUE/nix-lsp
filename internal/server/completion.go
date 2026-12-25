@@ -53,6 +53,9 @@ func (h *Handler) contextCompletion(ctx context.Context, doc *document, file *sc
 	if cctx.Import.Kind == scopes.OriginImport {
 		cctx.Names = h.importedNames(ctx, doc, cctx.Import)
 	}
+	if cctx.Passed != nil {
+		cctx.Names = h.passedNames(ctx, doc, *cctx.Passed)
+	}
 	for i := range cctx.Withs {
 		if set := &cctx.Withs[i]; set.Kind == scopes.OriginImport {
 			set.Names = h.importedNames(ctx, doc, set.Import)

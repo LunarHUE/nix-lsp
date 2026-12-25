@@ -269,6 +269,8 @@ untracked) import target has no fix, since `git add` cannot conjure the file.
   submodules such as `peers = [ { } ]`. After `=`, a boolean or enum option offers
   its values. Options that your own modules declare are included, read from the source
   without evaluation.
+- nixls follows the values that one file passes to another, also when the files come from
+  `builtins.readDir`.
 - Who else sets an option. Hover on an option that a module sets lists the other places in
   the same configuration that set it, their priority (`mkForce`, `mkDefault` and so on),
   and which one wins when that is certain.

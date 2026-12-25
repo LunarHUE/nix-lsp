@@ -115,6 +115,9 @@ func (h *Handler) searchesAt(ctx context.Context, doc *document, pos syntax.Posi
 		}
 		declared = append(declared, location)
 		searches = append(searches, &attrSearch{h: h, target: at.path, at: location, def: def})
+		if s := h.passedUses(ctx, doc, at, def); len(s.loaded) > 0 {
+			searches = append(searches, s)
+		}
 		if flake, ok := closestFlake(at, at.path); ok {
 			searches = append(searches, &outputSearch{from: at, flake: flake, target: at.path, def: def, outputs: newOutputsReader(ctx, at, flake)})
 		}
@@ -140,12 +143,28 @@ func (h *Handler) searchesAt(ctx context.Context, doc *document, pos syntax.Posi
 			add(at, file, syntax.Position(to.Range.End))
 		}
 	}
-	if argument, ok := argumentAt(doc, names, pos); ok {
-		searches = append(searches, argument)
-	}
 	with, err := h.scopesOf(ctx, doc)
 	if err != nil {
 		return nil, nil, err
+	}
+	place, passed, _ := h.passedAt(ctx, doc, with, pos)
+	if argument, ok := argumentAt(doc, names, pos); ok {
+		if place.found {
+			argument.from = &use{path: place.path, r: place.r}
+		}
+		searches = append(searches, argument)
+	} else if place.found && len(passed.Path) > 0 {
+		at, err := h.document(ctx, place.location(doc).URI)
+		if err != nil {
+			return nil, nil, err
+		}
+		if at != nil {
+			file, err := at.file.Scopes(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			add(at, file, place.r.End)
+		}
 	}
 	if name, ok := optionAt(doc.tree, with, pos); ok {
 		searches = append(searches, &optionSearch{h: h, loc: name.loc, from: use{path: doc.path, r: name.r, declares: name.declares}})

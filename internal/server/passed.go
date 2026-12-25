@@ -12,6 +12,7 @@ import (
 	"weak"
 
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/facts"
+	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/rename"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/symbols"
@@ -40,6 +41,7 @@ type passedArguments struct {
 	callers   map[string]callerList // by the path of the file that is called
 	closed    map[closedCaller]callerList
 	answers   map[passedQuestion]passedAnswer
+	places    map[passedQuestion]passedPlace
 	overrides map[string]bool // by the name of an argument
 }
 
@@ -112,7 +114,7 @@ func (h *Handler) scopesOf(ctx context.Context, doc *document) (*scopes.File, er
 	if doc.isFlake() {
 		return names, nil
 	}
-	search := &passedSearch{h: h, ctx: ctx, doc: doc, files: map[string]*callerFile{}}
+	search := h.passedSearch(ctx, doc)
 	return names.WithPassed(func(p scopes.Parameter) scopes.Origin { return search.ask(doc.path, p, nil).origin }), nil
 }
 
@@ -124,6 +126,10 @@ type passedSearch struct {
 	files map[string]*callerFile
 }
 
+func (h *Handler) passedSearch(ctx context.Context, doc *document) *passedSearch {
+	return &passedSearch{h: h, ctx: ctx, doc: doc, files: map[string]*callerFile{}}
+}
+
 // callerFile is a file that may call another one.
 type callerFile struct {
 	path     string
@@ -131,6 +137,24 @@ type callerFile struct {
 	mentions pathMentions
 	// calls holds the calls of a target, by its path.
 	calls map[string][]call
+	// literals has the paths without a value in them, if walked is set.
+	literals []syntax.Node
+	walked   bool
+}
+
+func (f *callerFile) pathLiterals(tree *syntax.Tree) []syntax.Node {
+	if !f.walked {
+		f.walked = true
+		tree.Walk(func(n syntax.Node) bool {
+			if n.Kind() == "path_expression" {
+				if _, static := imports.RefOf(n); static {
+					f.literals = append(f.literals, n)
+				}
+			}
+			return true
+		})
+	}
+	return f.literals
 }
 
 // trail is the way from the question of the user to this one.
@@ -379,10 +403,7 @@ func (s *passedSearch) readCallers(path, target string) callerList {
 	if path == target {
 		listed, built = notListed, nil // a file that loads whole folders leaves itself out
 	}
-	if listed != notListed && !s.readsOthers(in, listed, target) || len(built) > 0 && s.loadsBuilt(in, built, target) {
-		return callerList{}
-	}
-	if count == 0 {
+	if count == 0 && listed == notListed && len(built) == 0 {
 		return list
 	}
 	calls, ok := s.callsIn(path, in, target)
@@ -413,9 +434,21 @@ func (s *passedSearch) callsIn(path string, in *callerFile, target string) ([]ca
 	if err != nil {
 		return nil, false
 	}
-	count, _, _ := in.mentions.of(target)
-	calls, ok := callsOf(path, names, tree, target, count)
+	count, listed, built := in.mentions.of(target)
+	if path == target {
+		listed, built = notListed, nil // a file that loads whole folders leaves itself out
+	}
+	t := s.tracer(in, names, tree, target)
+	calls, ok := t.callsOf(path, target, count, in.pathLiterals(tree))
+	if ok && (listed != notListed || len(built) > 0) {
+		var more []call
+		more, ok = t.builtCalls(built, listed)
+		calls = append(calls, more...)
+	}
 	if ok {
+		if calls == nil {
+			calls = []call{}
+		}
 		in.calls[target] = calls
 	}
 	return calls, ok
@@ -546,27 +579,6 @@ func (s *passedSearch) callsOf(c knownCall, target string) (*callerFile, []call,
 	return in, calls, names
 }
 
-func (s *passedSearch) readsOthers(in *callerFile, listed listing, target string) bool {
-	if listed == treeListed {
-		return false
-	}
-	tree, err := in.file.Tree(s.ctx)
-	if err != nil {
-		return false
-	}
-	names, err := in.file.Scopes(s.ctx)
-	return err == nil && readsOthers(names, tree, in.path, listedIn(target))
-}
-
-func (s *passedSearch) loadsBuilt(in *callerFile, at []int, target string) bool {
-	tree, err := in.file.Tree(s.ctx)
-	if err != nil {
-		return true
-	}
-	names, err := in.file.Scopes(s.ctx)
-	return err != nil || loadsBuilt(names, tree, at, target)
-}
-
 // follow drops what the changes since the last call may have made wrong, and returns the
 // version of the rest. k.mu is held.
 func (k *passedArguments) follow(snap *Snapshot, places any) uint64 {
@@ -597,7 +609,7 @@ func (k *passedArguments) follow(snap *Snapshot, places any) uint64 {
 
 func (k *passedArguments) clear() {
 	k.callers, k.answers, k.overrides = map[string]callerList{}, map[passedQuestion]passedAnswer{}, map[string]bool{}
-	k.closed = map[closedCaller]callerList{}
+	k.closed, k.places = map[closedCaller]callerList{}, map[passedQuestion]passedPlace{}
 }
 
 func openFiles(snap *Snapshot) map[string]openFile {
@@ -624,7 +636,11 @@ func (k *passedArguments) edited(path string, now *facts.File, overrides bool) {
 	if overrides {
 		clear(k.overrides)
 	}
-	maps.DeleteFunc(k.answers, func(_ passedQuestion, a passedAnswer) bool {
-		return overrides && a.overridable || slices.ContainsFunc(a.through, func(target string) bool { return changed[target] })
+	stale := func(overridable bool, through []string) bool {
+		return overrides && overridable || slices.ContainsFunc(through, func(target string) bool { return changed[target] })
+	}
+	maps.DeleteFunc(k.answers, func(_ passedQuestion, a passedAnswer) bool { return stale(a.overridable, a.through) })
+	maps.DeleteFunc(k.places, func(_ passedQuestion, p passedPlace) bool {
+		return stale(p.overridable, p.through) || slices.Contains(p.reads, path)
 	})
 }

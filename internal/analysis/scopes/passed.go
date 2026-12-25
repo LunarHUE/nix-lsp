@@ -1,6 +1,7 @@
 package scopes
 
 import (
+	"iter"
 	"path"
 	"path/filepath"
 	"slices"
@@ -148,6 +149,179 @@ func (f *File) ParameterOf(expr syntax.Node) (p Parameter, ok bool) {
 	})
 	file.Origin(expr)
 	return p, ok
+}
+
+// ParameterAt returns the parameter that path selected from base is. It is stricter than
+// ParameterOf: a value that is made from a parameter does not count.
+func (f *File) ParameterAt(base syntax.Node, path ...string) (Parameter, bool) {
+	if f == nil || base.IsZero() {
+		return Parameter{}, false
+	}
+	w := newWalker(f.WithPassed(nobodyPasses))
+	o := w.selectFrom(base, w.origin(base), path)
+	return Parameter{Args: o.Args, Path: o.Rest}, o.Kind == originParameter && w.fuel > 0
+}
+
+func nobodyPasses(Parameter) Origin { return Origin{} }
+
+// ParameterNamed returns the parameter that b, a name in the head of a function, is.
+func (f *File) ParameterNamed(b *Binding) (Parameter, bool) {
+	if b.Kind != Param && b.Kind != FormalParam && b.Kind != AtPattern {
+		return Parameter{}, false
+	}
+	args, ok := f.ArgumentsBefore(b.DefScope)
+	p := Parameter{Args: args}
+	if b.Kind == FormalParam {
+		p.Path = []string{b.Name}
+	}
+	return p, ok
+}
+
+// ParameterUses returns the places that name an attribute of a parameter, or a formal,
+// called name, with the parameter that each of them is.
+func (f *File) ParameterUses(tree *syntax.Tree, name string) iter.Seq2[Parameter, []syntax.Range] {
+	return func(yield func(Parameter, []syntax.Range) bool) {
+		for _, b := range f.Bindings {
+			if b.Name != name || b.Kind != FormalParam {
+				continue
+			}
+			p, ok := f.ParameterNamed(b)
+			if !ok {
+				continue
+			}
+			at := []syntax.Range{b.NameRange}
+			for _, r := range b.Var.Refs {
+				at = append(at, r.Range)
+			}
+			if !yield(p, at) {
+				return
+			}
+		}
+		more := true
+		selected := func(base syntax.Node, path []string, at syntax.Range) {
+			if !more || path[len(path)-1] != name {
+				return
+			}
+			if p, ok := f.ParameterAt(base, path...); ok {
+				more = yield(p, []syntax.Range{at})
+			}
+		}
+		tree.Walk(func(n syntax.Node) bool {
+			switch n.Kind() {
+			case "select_expression":
+				var path []string
+				for _, segment := range syntax.AttrPathOf(n.ChildByFieldName("attrpath")) {
+					name, ok := segment.Static()
+					if !ok {
+						break
+					}
+					path = append(path, name)
+					selected(n.ChildByFieldName("expression"), path, segment.Range())
+				}
+			case "inherit_from":
+				for _, attr := range syntax.AttrPathOf(n.ChildByFieldName("attrs")) {
+					if name, ok := attr.Static(); ok {
+						selected(n.ChildByFieldName("expression"), []string{name}, attr.Range())
+					}
+				}
+			}
+			return more
+		})
+	}
+}
+
+// ArgumentPlace is where an argument of a call gets the attribute at a path.
+type ArgumentPlace struct {
+	// Range is the name that the call gives the value to, if Here is set.
+	Range syntax.Range
+	Here  bool
+	// Names are those of the value, if it is a set of this file.
+	Names []string
+	// Import or Passed have the value if it is not in this file. If Here is not set they
+	// have its place too. Passed is a parameter of this file.
+	Import Origin
+	Passed *Parameter
+}
+
+// ResolveArgument returns where an argument of a call gets the attribute at path. For no
+// path that is the name of the argument, or else the argument itself.
+func (f *File) ResolveArgument(argument syntax.Node, path []string) (at ArgumentPlace, ok bool) {
+	w := newWalker(f.WithPassed(nobodyPasses))
+	w.merges = true
+	argument = syntax.Unwrap(argument)
+	o := w.origin(argument)
+	if len(path) == 0 && o.Kind != originParameter {
+		at.Range, at.Here = argument.Range(), true
+		if argument.Kind() == "variable_expression" {
+			if r := f.ReferenceAt(at.Range.Start); r != nil && r.Target != nil && r.Target.Kind != Builtin {
+				at.Range = r.Target.NameRange
+			}
+		}
+	}
+	for i, name := range path {
+		if o, ok = w.holder(o, name); !ok {
+			return ArgumentPlace{}, false
+		}
+		if o.Kind != OriginValue {
+			o.Rest, at.Here = slices.Concat(o.Rest, path[i:]), false
+			break
+		}
+		at.Range, o, at.Here = w.step(o.set, name)
+		if !at.Here {
+			return ArgumentPlace{}, false
+		}
+	}
+	switch o.Kind {
+	case originParameter:
+		at.Passed = &Parameter{Args: o.Args, Path: o.Rest}
+	case OriginImport:
+		at.Import = o
+	default:
+		at.Names = o.mergedNames()
+	}
+	return at, w.fuel > 0
+}
+
+// holder returns the part of a merge that name comes from: a set of this file that has
+// it, or a parameter or import that no set after it overrides.
+func (w *originWalker) holder(o Origin, name string) (Origin, bool) {
+	switch o.Kind {
+	case originMerge:
+		left, right := o.merged[0], o.merged[1]
+		if in, ok := w.holder(right, name); ok {
+			return in, in.Kind == OriginValue // whether another one has it, this file cannot tell
+		}
+		if !right.lacks() {
+			return Origin{}, false
+		}
+		return w.holder(left, name)
+	case OriginValue:
+		_, _, has := w.step(o.set, name)
+		return o, has
+	}
+	return o, o.Kind == originParameter || o.Kind == OriginImport
+}
+
+// lacks reports whether all names of o are known, so that one that holder did not find is
+// not in it.
+func (o Origin) lacks() bool {
+	if o.Kind == originMerge {
+		return o.merged[0].lacks() && o.merged[1].lacks()
+	}
+	return o.complete()
+}
+
+func (o Origin) mergedNames() []string {
+	if o.Kind != originMerge {
+		return o.Names()
+	}
+	names := o.merged[0].mergedNames()
+	for _, name := range o.merged[1].mergedNames() {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // NamedUses returns the binding that gives a name to value, with the expressions that use

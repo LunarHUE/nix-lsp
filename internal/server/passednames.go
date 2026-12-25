@@ -1,11 +1,9 @@
 package server
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/wesleybaldwin/nix-lsp/internal/analysis/imports"
 	"github.com/wesleybaldwin/nix-lsp/internal/analysis/scopes"
 	"github.com/wesleybaldwin/nix-lsp/internal/syntax"
 )
@@ -133,36 +131,4 @@ func endingOf(names *scopes.File, test syntax.Node) (string, bool) {
 		return "", false
 	}
 	return syntax.StaticName(ending)
-}
-
-// readsOthers reports whether the file lists folder only to load files from it by paths
-// that start with the literal folder. mentionsOf has those paths, and buildsOther says
-// what they lead to.
-func readsOthers(names *scopes.File, tree *syntax.Tree, source, folder string) bool {
-	built, other := false, false
-	tree.Walk(func(n syntax.Node) bool {
-		if n.Kind() != "path_expression" {
-			return true
-		}
-		ref, static := imports.RefOf(n)
-		if !static {
-			built = built || strings.HasPrefix(filepath.Join(filepath.Dir(source), filepath.FromSlash(n.Text())), folder+string(filepath.Separator))
-			return true
-		}
-		if filepath.Join(filepath.Dir(source), filepath.FromSlash(ref.Literal)) != folder {
-			return true
-		}
-		n = outOfParens(n)
-		if function, argument, ok := syntax.Application(n.Parent()); ok && argument == n && takesSources(names, function) {
-			return true
-		}
-		parent := n.Parent()
-		if parent.Kind() == "binary_expression" && parent.ChildByFieldName("operator").Text() == "+" && parent.ChildByFieldName("left") == n {
-			built = true
-		} else {
-			other = true
-		}
-		return true
-	})
-	return built && !other
 }

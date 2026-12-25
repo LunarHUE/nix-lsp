@@ -105,10 +105,12 @@ type CompletionContext struct {
 	// Taken holds the names that the set already defines at this path.
 	Taken map[string]bool
 	// Bindings are the candidates of a ScopeName or BareName, and Names those of a
-	// SetName. When its set comes from another file, Import says which.
+	// SetName. When its set comes from another file, Import says which. When a caller
+	// passes it, Passed says what it is there.
 	Bindings []*Binding
 	Names    []string
 	Import   Origin
+	Passed   *Parameter
 	// Withs holds the known sets that a `with` brings in at a BareName, innermost
 	// first.
 	Withs []WithSet
@@ -370,7 +372,11 @@ func sourceContext(cctx CompletionContext, file *File, base syntax.Node, path ..
 	case o.Kind == OriginData:
 		cctx.Kind, cctx.Import = DataKey, o
 	default:
-		return CompletionContext{}, false
+		p, ok := file.ParameterAt(base, path...)
+		if !ok || file.passed == nil {
+			return CompletionContext{}, false
+		}
+		cctx.Kind, cctx.Passed = SetName, &p
 	}
 	return cctx, true
 }

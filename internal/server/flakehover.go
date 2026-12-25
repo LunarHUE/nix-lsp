@@ -28,8 +28,8 @@ type MarkupContent struct {
 // input, a path literal, a command in a shell script, a key of a JSON or TOML file, the
 // name of a Go test, an attribute of a derivation, a name in lib or an argument of a
 // known function, a nixpkgs package, a NixOS option, a builtin, and what a local name is
-// bound to. Where a name comes from is added below. Every other position returns null,
-// unless other places set the option there.
+// bound to, or what the callers of the file pass for it. Where a name comes from is added
+// below. Every other position returns null, unless other places set the option there.
 func (h *Handler) hover(ctx context.Context, params json.RawMessage) (any, error) {
 	decoded, err := decode[textDocumentPositionParams]("hover", params)
 	if err != nil {
@@ -97,7 +97,7 @@ func (h *Handler) hoverAt(ctx context.Context, doc *document, pos syntax.Positio
 	if use, ok := file.BuiltinAt(doc.tree, pos); ok {
 		return wrapValueHover(builtinMarkdown(file.Dialect, use.Builtin, use.Name), use.Range), nil
 	}
-	if hover := withSources(valueHoverAt(file, pos), doc, file, pos); hover != nil {
+	if hover := withSources(h.passedHover(ctx, doc, file, pos, valueHoverAt(file, pos)), doc, file, pos); hover != nil {
 		return hover, nil
 	}
 	return nil, nil

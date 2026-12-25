@@ -31,6 +31,7 @@ type pathMentions struct {
 type pathPattern struct {
 	start, middle, end string
 	added              bool // it is a sum with a value, which has its own slash
+	deep               bool // it has several values with a slash between them
 	at                 int  // the offset in the file
 }
 
@@ -51,7 +52,7 @@ func (p *pathPattern) leadsTo(target string, texts []string) bool {
 		rest = rest[i+len(p.middle):]
 	}
 	anywhere := p.start == "" && p.middle == ""
-	if anywhere && strings.Contains(p.end, "/") || !anywhere && !strings.Contains(strings.Trim(strings.TrimSuffix(rest, p.end), "/"), "/") {
+	if anywhere && strings.Contains(p.end, "/") || !anywhere && (p.deep || !strings.Contains(strings.Trim(strings.TrimSuffix(rest, p.end), "/"), "/")) {
 		return true
 	}
 	return slices.ContainsFunc(texts, func(text string) bool {
@@ -112,7 +113,8 @@ func mentionsOf(source string, content []byte) pathMentions {
 				if strings.HasSuffix(literal, "/") {
 					to += "/"
 				}
-				m.built = append(m.built, pathPattern{start: to, end: afterValue(content[tokens[i+1].Start:]), at: t.Start})
+				end, deep := afterValue(content[tokens[i+1].Start:])
+				m.built = append(m.built, pathPattern{start: to, end: end, deep: deep, at: t.Start})
 				continue
 			case word(i+1) == "+" && is(i+2, syntax.TokenStringOpen):
 				built, whole := builtBy(tokens[i+2:], content)
@@ -166,9 +168,10 @@ func builtBy(tokens []syntax.Token, content []byte) (p pathPattern, whole bool) 
 				}
 				return p, true
 			}
-			for _, text := range texts[:values] {
-				if i := strings.LastIndexByte(text, '/'); strings.HasPrefix(text, "/") && i > 0 {
-					p.middle = text[:i+1]
+			for i, text := range texts[:values] {
+				p.deep = p.deep || i > 0 && strings.Contains(text, "/")
+				if last := strings.LastIndexByte(text, '/'); strings.HasPrefix(text, "/") && last > 0 {
+					p.middle, p.deep = text[:last+1], false
 				}
 			}
 			return p, false
@@ -204,9 +207,9 @@ func spellsFile(word func(int) string, i int, p pathPattern, whole bool) bool {
 	return false
 }
 
-// afterValue returns what is left of a path after the value that text starts with, or ""
-// if that has another value in it.
-func afterValue(text []byte) string {
+// afterValue returns what is left of a path after the value that text starts with, or
+// after the last value of the path. deep says that there is a slash between two of them.
+func afterValue(text []byte) (end string, deep bool) {
 	depth := 0
 	for _, t := range syntax.Lex(text) {
 		switch t.Kind {
@@ -223,13 +226,13 @@ func afterValue(text []byte) string {
 			if end < 0 {
 				end = len(rest)
 			}
-			if bytes.HasPrefix(rest[end:], []byte("${")) {
-				return ""
+			if !bytes.HasPrefix(rest[end:], []byte("${")) {
+				return string(rest[:end]), deep
 			}
-			return string(rest[:end])
+			deep = deep || bytes.IndexByte(rest[:end], '/') >= 0
 		}
 	}
-	return ""
+	return "", deep
 }
 
 // listing says how code lists the folder that a file is in.
@@ -282,6 +285,42 @@ func (m *pathMentions) valueAt(at int, target string) string {
 	return target
 }
 
+// files returns those of files, which are sorted, that a path in m may lead to.
+func (m *pathMentions) files(files []string) (found []string) {
+	add := func(to string) {
+		if at, ok := slices.BinarySearch(files, filepath.FromSlash(to)); ok {
+			found = append(found, files[at])
+		}
+	}
+	below := func(folder string, may func(string) bool) {
+		folder = filepath.FromSlash(folder)
+		at, _ := slices.BinarySearch(files, folder)
+		for ; at < len(files) && strings.HasPrefix(files[at], folder); at++ {
+			if may(files[at]) {
+				found = append(found, files[at])
+			}
+		}
+	}
+	for _, to := range m.paths {
+		add(to)
+		add(path.Join(to, "default.nix"))
+		if m.reads {
+			below(strings.TrimSuffix(to, "/")+"/", func(file string) bool { return filepath.ToSlash(listedIn(file)) == to })
+		}
+	}
+	for _, p := range m.built {
+		if p.start == "" {
+			continue // it may lead to any file
+		}
+		below(p.start, func(file string) bool {
+			file = filepath.ToSlash(file)
+			return p.leadsTo(file, m.texts) || path.Base(file) == "default.nix" && p.leadsTo(path.Dir(file), m.texts)
+		})
+	}
+	slices.Sort(found)
+	return slices.Compact(found)
+}
+
 // listedIn returns the folder whose list has the file target, or the folder that it
 // stands for.
 func listedIn(target string) string {
@@ -323,28 +362,33 @@ type call struct {
 	packaged bool
 }
 
-// callsOf returns the calls of target in a file that has count paths to it. It is not ok
-// if one of them is used in another way.
-func callsOf(source string, names *scopes.File, tree *syntax.Tree, target string, count int) (calls []call, ok bool) {
+// callsOf returns the calls of target in a file that has count paths to it, which are among
+// literals. It is not ok if one of them is used in another way.
+func (t *tracer) callsOf(source, target string, count int, literals []syntax.Node) (calls []call, ok bool) {
 	file := filepath.Clean(target)
 	var at []syntax.Node
-	tree.Walk(func(n syntax.Node) bool {
-		if n.Kind() == "path_expression" {
-			if ref, static := imports.RefOf(n); static && leads(source, ref.Literal, target) {
-				at = append(at, n)
-			}
+	for _, n := range literals {
+		if ref, _ := imports.RefOf(n); leads(source, ref.Literal, target) {
+			at = append(at, n)
 		}
-		return true
-	})
+	}
 	if len(at) != count {
 		return nil, false // in a part that has a syntax error, or an absolute path
 	}
 	for _, n := range at {
 		ref, _ := imports.RefOf(n)
 		folder := filepath.Join(filepath.Dir(source), filepath.FromSlash(ref.Literal)) != file
-		c, is, readable := callAt(names, tree, n, folder)
+		c, is, readable := callAt(t.names, t.tree, n, folder)
 		if !readable {
-			return nil, false
+			// load "name" ./a.nix, where the function load does more than to import it
+			found, ok := t.follow(n, filepath.ToSlash(filepath.Join(filepath.Dir(source), filepath.FromSlash(ref.Literal))), nil, 0)
+			if !ok {
+				return nil, false
+			}
+			for _, l := range found {
+				calls = append(calls, l.call)
+			}
+			continue
 		}
 		if is {
 			calls = append(calls, c)
@@ -491,28 +535,6 @@ func takesSources(names *scopes.File, function syntax.Node) bool {
 	text := syntax.Unwrap(function).Text()
 	name := strings.ToLower(text[strings.LastIndexByte(text, '.')+1:])
 	return strings.Contains(name, "source") || strings.Contains(name, "src") || name == "filter" // that of a source
-}
-
-// loadsBuilt reports whether one of the paths that are put together at the offsets in at
-// may be used to load target.
-func loadsBuilt(names *scopes.File, tree *syntax.Tree, at []int, target string) bool {
-	targets := []string{filepath.ToSlash(target)}
-	if path.Base(targets[0]) == "default.nix" {
-		targets = append(targets, path.Dir(targets[0]))
-	}
-	return slices.ContainsFunc(at, func(offset int) bool {
-		var n syntax.Node
-		tree.WalkNear(offset, offset, func(inner syntax.Node) bool {
-			switch inner.Kind() {
-			case "string_expression", "indented_string_expression", "path_expression":
-				if inner.StartByte() == offset {
-					n = inner
-				}
-			}
-			return n.IsZero()
-		})
-		return n.IsZero() || !readAsText(names, n) && !buildsOther(names, tree, n, targets)
-	})
 }
 
 // readAsText reports whether the path that n is a part of goes straight to a

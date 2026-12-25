@@ -157,8 +157,9 @@ func (h *Handler) definition(ctx context.Context, params json.RawMessage) (any, 
 }
 
 // definitionsIn adds to definitionIn every place that sets an option, the flake's own
-// outputs and nixpkgs. What it finds in the workspace wins, unless that is only the
-// name at pos itself, as for an option that a module sets or `inherit (pkgs) hello;`.
+// outputs, nixpkgs, and what the callers of the file pass. What it finds in the workspace
+// wins, unless that is only the name at pos itself, as for an option that a module sets
+// or `inherit (pkgs) hello;`.
 func (h *Handler) definitionsIn(ctx context.Context, doc *document, pos syntax.Position) ([]Location, error) {
 	if input, err := h.definitionInFlake(ctx, doc, pos); err != nil {
 		return nil, err
@@ -196,6 +197,11 @@ func (h *Handler) definitionsIn(ctx context.Context, doc *document, pos syntax.P
 		return found, err
 	}
 	if found, err := h.nixpkgsDefinition(ctx, doc, pos); err != nil {
+		return nil, err
+	} else if found != nil {
+		return []Location{*found}, nil
+	}
+	if found, err := h.passedDefinition(ctx, doc, pos); err != nil {
 		return nil, err
 	} else if found != nil {
 		return []Location{*found}, nil

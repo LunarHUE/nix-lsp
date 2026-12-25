@@ -48,6 +48,11 @@ All notable changes to nixls and its VS Code extension. Format loosely follows
   nix-darwin module, hover lists the other places in the same configuration that set it,
   with their value and priority. It says which one wins when that is certain. Find
   references lists the same places for options that the workspace does not declare.
+- **nixls follows values into files that a folder listing loads.** When a file loads its
+  neighbours with `builtins.readDir` and passes them a set, hover on an argument in a
+  loaded file shows the value and who passes it. Go to definition opens that place,
+  `packages.` completes the names, and find references on the attribute lists its uses in
+  the loaded files. When nixls cannot tell who loads a file, it says nothing.
 
 ## 0.0.12 - 2026-12-25
 

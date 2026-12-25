@@ -261,6 +261,9 @@ func localValue(names *scopes.File, node syntax.Node) syntax.Node {
 type argumentSearch struct {
 	target, name string
 	args         int // the arguments that the file takes before the one with name
+	// from is where the callers pass it, if that is known. The path to the file can be
+	// computed there.
+	from *use
 }
 
 // argumentAt returns the search for the argument at pos, if callers pass it by name.
@@ -276,7 +279,7 @@ func argumentAt(doc *document, names *scopes.File, pos syntax.Position) (*argume
 	n := syntax.Unwrap(doc.tree.Body())
 	for args := 0; n.Kind() == "function_expression"; args++ {
 		if n.Range() == b.DefScope.Range {
-			return &argumentSearch{doc.path, b.Name, args}, true
+			return &argumentSearch{target: doc.path, name: b.Name, args: args}, true
 		}
 		n = syntax.Unwrap(n.ChildByFieldName("body"))
 	}
@@ -286,7 +289,7 @@ func argumentAt(doc *document, names *scopes.File, pos syntax.Position) (*argume
 func (s *argumentSearch) names() []string { return []string{s.name} }
 
 func (s *argumentSearch) mayUse(path string, content []byte) bool {
-	return mayLead(path, content, s.target)
+	return s.from != nil && s.from.path == path || mayLead(path, content, s.target)
 }
 
 func (s *argumentSearch) find(ctx context.Context, doc *document) ([]use, error) {
@@ -305,6 +308,9 @@ func (s *argumentSearch) find(ctx context.Context, doc *document) ([]use, error)
 		}
 		return true
 	})
+	if s.from != nil && s.from.path == doc.path && !slices.Contains(ranges, s.from.r) {
+		ranges = append(ranges, s.from.r)
+	}
 	return usesAt(doc, ranges), nil
 }
 

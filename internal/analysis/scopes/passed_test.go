@@ -1,6 +1,7 @@
 package scopes
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -138,5 +139,77 @@ func TestBuiltPaths(t *testing.T) {
 				t.Errorf("%s\n got %q\nwant %q", tc.src, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestParameterAt(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"{ a, ... }: a.b.c", "0 a.b.c"},
+		{"ctx: ctx.a", "0 a"},
+		{"{ a, ... }@ctx: ctx.a", "0 a"},
+		{"x: { a }: a.b", "1 a.b"},
+		{"ctx: let inherit (ctx) a; in a.b", "0 a.b"},
+		{"{ a }: (f a).b", ""},
+		{"{ a }: { g = a: a.b; }.g", ""},
+		{"{ pkgs }: pkgs.a", ""},
+		{"{ a }: (a // { }).b", ""},
+		{"let a = a; in a.b", ""},
+	} {
+		f := analyze(t, tc.src)
+		p, ok := f.ParameterAt(innermost(f))
+		got := ""
+		if ok {
+			got = fmt.Sprint(p.Args, " ", strings.Join(p.Path, "."))
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
+func TestResolveArgument(t *testing.T) {
+	for _, tc := range []struct {
+		src, path string
+		at        string // the text of the place, or what goes on
+		names     string
+	}{
+		{"{ a = { b = 1; c = 2; }; }", "a", "a", "b c"},
+		{"{ a = { b = 1; c = 2; }; }", "a.b", "b", ""},
+		{"{ a.b = 1; a.c = 2; }", "a.c", "a.c", ""},
+		{"{ a = 1; } // { a = { x = 1; }; }", "a", "a", "x"},
+		{"{ a = 1; } // { b = 1; }", "a", "a", ""},
+		{"{ a = 1; } // other", "a", "", ""},
+		{"{ a = 1; } // { ${n} = 1; }", "a", "", ""},
+		{"other // { a = 1; }", "a", "a", ""},
+		{"{ a = 1; }", "b", "", ""},
+		{"{ a = f 1; }", "a.b", "", ""},
+		{"{ x }: x // { a = 1; }", "b", "passed x.b", ""},
+		{"{ x, ... }@args: { a = 1; } // args", "a", "", ""},
+		{"{ x }: { inherit x; }", "x", "x", ""},
+		{"{ x }: { inherit x; }", "x.y", "passed x.y", ""},
+		{"{ a = import ./a.nix; }", "a.b", "import b", ""},
+		{"let s = { a = 1; }; in s", "", "s", "a"},
+		{"{ a = 1; }", "", "{ a = 1; }", "a"},
+	} {
+		f := analyze(t, tc.src)
+		n := innermost(f)
+		var path []string
+		if tc.path != "" {
+			path = strings.Split(tc.path, ".")
+		}
+		p, ok := f.ResolveArgument(n, path)
+		got := ""
+		switch {
+		case !ok:
+		case p.Here:
+			got = textAt(tc.src, p.Range)
+		case p.Passed != nil:
+			got = "passed " + strings.Join(p.Passed.Path, ".")
+		case p.Import.Kind == OriginImport:
+			got = "import " + strings.Join(p.Import.Rest, ".")
+		}
+		if got != tc.at || strings.Join(p.Names, " ") != tc.names {
+			t.Errorf("%s at %q: got %q with %v, want %q with %q", tc.src, tc.path, got, p.Names, tc.at, tc.names)
+		}
 	}
 }
